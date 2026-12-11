@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Party Lobby: play social deduction and party games with friends</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎉</text></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand" data-link>🎉 Party Lobby</a>
+    <div class="conn" id="conn" title="Connection status"><span class="dot"></span><span id="conn-text">Connecting…</span></div>
+  </header>
+  <main id="app"></main>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/games.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

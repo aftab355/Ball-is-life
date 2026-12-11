@@ -1,0 +1,53 @@
+# Party Lobby
+
+A real-time web app for hosting small party games with friends. Players pick a nickname, host a lobby (or join one from the live list on the homepage), share the four-letter code or invite link, and play.
+
+## Games
+
+| Game | Players | How it plays |
+| --- | --- | --- |
+| 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). The Mafia pick a victim at night; everyone debates and votes someone out by day. |
+| 🎭 **Imposter** | 3–12 | Everyone gets the same secret word except one player, who gets a similar word and **doesn't know** they're the imposter. Two rounds of typed clues, then a vote. |
+| 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other against a 6-minute timer, then vote. The spy can win by guessing the location. |
+| 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
+| 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
+
+## Features
+
+- **Live lobby list** on the homepage, pushed over WebSockets as lobbies open, fill and start. Private lobbies are hidden and can only be joined with the code or link.
+- **The server holds all game state**: each player receives only their own view, so roles, words, the location and the spy can't be read from the browser.
+- **Reconnects**: a secret token in `localStorage` restores your seat (and your role) after a refresh or a dropped connection.
+- **Host controls**: change game, public/private and max players; kick players; force the next phase if someone is AFK; play again or return to the lobby. If the host leaves, another player becomes host.
+- **Room chat** for every game, plus invite-link copying.
+
+## Run it
+
+```bash
+npm install
+npm start          # http://localhost:3000  (set PORT to change)
+npm test           # game-logic unit tests + socket integration test
+```
+
+Requires Node 18+.
+
+## Structure
+
+```
+server/index.js        Express + Socket.IO: identity, rooms, lobby feed, event handlers
+server/games/*.js      One module per game: init / action / check / advance / view (+ tick)
+server/games/data.js   Word pairs, locations and prompts
+public/                Static single-page client (no build step)
+  app.js               Routing, homepage, lobby and room UI
+  games.js             Per-game renderers
+test/                  node:test suites
+```
+
+### Adding a game
+
+Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minPlayers, maxPlayers, init, action, check, advance, view }`, register it in `server/games/index.js`, and add a renderer with the same `id` in `public/games.js`. `check` receives `ctx.present` (connected players) so phases never wait on someone who has dropped.
+
+## Limitations
+
+- State is kept in memory: restarting the server ends all games, and it runs as a single process (no horizontal scaling without a shared adapter such as Redis).
+- There are no accounts. Names aren't unique, and there's no moderation beyond host kick and chat rate-limiting.
+- Talking happens over voice or the built-in chat. Mafia has no private Mafia-only chat channel; the Mafia coordinate by seeing each other's night votes.
