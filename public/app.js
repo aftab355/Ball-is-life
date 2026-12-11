@@ -19,6 +19,7 @@
     view: null, // 'home' | 'room' | 'name'
     selectedGame: 'mafia',
     crossed: new Set(), // Secret Location notes
+    guessMode: false, // spy has switched from notes to guessing
   };
 
   // ---------------- utilities ----------------
@@ -83,7 +84,7 @@
     const path = roomCodeFromPath();
     if (path !== room.code) return;
     // Clear Secret Location notes whenever a new game starts.
-    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) state.crossed = new Set();
+    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; }
     state.room = room;
     if (state.view !== 'room') renderRoomShell();
     updateRoom();
@@ -338,6 +339,7 @@
       html = render(r.view, {
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
+        guessMode: state.guessMode,
       });
     }
     if (isHost) {
@@ -399,6 +401,10 @@
       case 'cross':
         if (state.crossed.has(val)) state.crossed.delete(val); else state.crossed.add(val);
         cmdEl.classList.toggle('crossed');
+        break;
+      case 'guess-mode':
+        state.guessMode = !state.guessMode;
+        updateRoom();
         break;
     }
   });

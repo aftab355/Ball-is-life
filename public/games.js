@@ -156,12 +156,23 @@
       out.push(`<div class="banner neutral">🎯 ${esc(ctx.name(v.accused))} was accused, and they <b>are</b> the spy! ${v.isSpy ? 'Make your one guess below.' : 'They get one guess at the location…'}</div>`);
     }
 
-    const canGuess = v.isSpy && (v.phase === 'question' || v.phase === 'spyGuess');
-    out.push(`<div class="panel"><h3>${canGuess ? 'Guess the location (one try only)' : 'Possible locations'}</h3>
-      <p class="small muted">${canGuess ? 'A correct guess wins it for you; a wrong guess loses it.' : 'Click to cross locations off while you think.'}</p>
-      <div class="loc-grid">${v.locations.map((l) => canGuess
-        ? actBtn(esc(l), { type: 'guess', location: l }, { confirm: `Final answer: is the location "${l}"?` })
-        : `<button class="btn ${ctx.crossed.has(l) ? 'crossed' : ''}" data-cmd="cross" data-value="${esc(l)}">${esc(l)}</button>`).join('')}</div></div>`);
+    const crossBtn = (l) => `<button class="btn ${ctx.crossed.has(l) ? 'crossed' : ''}" data-cmd="cross" data-value="${esc(l)}">${esc(l)}</button>`;
+    if (v.isSpy) {
+      const canGuess = v.phase === 'question' || v.phase === 'spyGuess';
+      const guessing = canGuess && (ctx.guessMode || v.phase === 'spyGuess');
+      out.push(`<div class="panel"><div class="row"><h3 style="margin:0">${guessing ? '🎯 Make your guess (one try only)' : 'Possible locations'}</h3><div class="spacer"></div>
+          ${canGuess && v.phase !== 'spyGuess' ? `<button class="btn small ${guessing ? '' : 'primary'}" data-cmd="guess-mode">${guessing ? '← Back to notes' : "🎯 I'm ready to guess"}</button>` : ''}</div>
+        <p class="small muted">${guessing
+          ? 'Tap the location you think it is. A correct guess wins the game for you; a wrong guess loses it.'
+          : 'Tap to cross off places the answers rule out. This only changes your screen.'}</p>
+        <div class="loc-grid">${v.locations.map((l) => guessing
+          ? actBtn(esc(l), { type: 'guess', location: l }, { confirm: `Final answer: is the location "${l}"?`, cls: ctx.crossed.has(l) ? 'crossed' : '' })
+          : crossBtn(l)).join('')}</div></div>`);
+    } else {
+      out.push(`<div class="panel"><h3>The spy's list</h3>
+        <p class="small muted">The spy is guessing from these locations. Ask and answer so your group can tell you know the place, but without narrowing it down to <b>${esc(v.location)}</b> for the spy.</p>
+        <div class="loc-grid">${v.locations.map((l) => `<div class="btn ${l === v.location ? 'selected' : ''}" style="cursor:default">${l === v.location ? '📍 ' : ''}${esc(l)}</div>`).join('')}</div></div>`);
+    }
     return out.join('');
   }
 
