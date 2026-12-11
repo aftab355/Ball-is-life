@@ -25,6 +25,13 @@
       .join('')}</table>`;
   }
 
+  // Countdown header with an early "start the vote" button.
+  function discussPanel(title, endsAt, body, confirmText, canCall = true) {
+    return `<div class="panel stack"><div class="row"><h2 style="margin:0">${title}</h2><div class="spacer"></div><span class="timer" data-countdown="${endsAt}">--:--</span></div>
+      ${body}
+      <div class="row">${canCall ? actBtn('🗳️ Start the vote now', { type: 'callVote' }, { confirm: confirmText }) : ''}<span class="muted small">Voting opens automatically when the timer ends.</span></div></div>`;
+  }
+
   function winnerOf(scores) {
     const max = Math.max(...Object.values(scores));
     return Object.keys(scores).filter((id) => scores[id] === max);
@@ -49,7 +56,14 @@
     if (!v.over) {
       const phaseTitle = v.phase === 'night' ? `🌙 Night ${v.round}` : `☀️ Day ${v.round}`;
       let body = '';
-      if (!you.alive) body = '<p class="muted">Spectating.</p>';
+      if (v.phase === 'day' && v.dayStage === 'discuss') {
+        out.push(discussPanel(`☀️ Day ${v.round}: discussion`, v.endsAt,
+          you.alive
+            ? '<p class="muted">Talk it out in person: who is acting suspicious? When the timer runs out, everyone alive votes in the app.</p>'
+            : '<p class="muted">You are out, so listen in but stay quiet.</p>',
+          'End the discussion and start voting now?', you.alive));
+        body = null;
+      } else if (!you.alive) body = '<p class="muted">Spectating.</p>';
       else if (v.phase === 'night') {
         if (you.role === 'mafia') {
           const votes = Object.entries(v.mafiaVotes || {}).map(([m, t]) => `${esc(ctx.name(m))} → <b>${esc(ctx.name(t))}</b>`).join('<br>');
@@ -63,12 +77,13 @@
       } else {
         const voted = Object.keys(v.dayVotes || {}).length;
         const tally = Object.entries(v.dayVotes || {}).map(([a, t]) => `${esc(ctx.name(a))} → ${t === 'skip' ? '<i>skip</i>' : `<b>${esc(ctx.name(t))}</b>`}`).join('<br>');
-        body = `<p>Discuss in the chat, then vote someone out. Most votes is eliminated; a tie means nobody is.</p>
+        body = `<p>Vote someone out. Most votes is eliminated; a tie means nobody is.</p>
+          ${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} started the vote.</p>` : ''}
           ${playerChoices(ctx, v.alive, 'vote', v.myChoice, [ctx.me])}
           <div style="margin-top:8px">${actBtn('Skip vote', { type: 'vote', target: 'skip' }, { selected: v.myChoice === 'skip', cls: 'small' })}</div>
           <p class="small muted">${voted}/${v.alive.length} voted${tally ? `<br>${tally}` : ''}</p>`;
       }
-      out.push(`<div class="panel"><h2>${phaseTitle}</h2>${body}</div>`);
+      if (body !== null) out.push(`<div class="panel"><h2>${phaseTitle}${v.dayStage === 'vote' ? ': vote' : ''}</h2>${body}</div>`);
     }
 
     if (v.findings && v.findings.length) {
@@ -94,35 +109,22 @@
       const won = caught !== amImposter;
       out.push(`<div class="banner ${won ? 'good' : 'bad'}">${caught ? `🎯 The imposter, ${esc(ctx.name(v.imposter))}, was caught!` : `🎭 The imposter, ${esc(ctx.name(v.imposter))}, got away!`} ${amImposter ? '(That was you!)' : ''}</div>`);
       out.push(`<div class="panel"><div class="row"><div><div class="muted small">Crew word</div><div style="font-size:22px;font-weight:800">${esc(v.crewWord)}</div></div><div class="spacer"></div><div><div class="muted small">Imposter word</div><div style="font-size:22px;font-weight:800">${esc(v.imposterWord)}</div></div></div>
-        <h3 style="margin-top:14px">Votes</h3>${Object.entries(v.result.counts).sort((a, b) => b[1] - a[1]).map(([id, c]) => `<div>${esc(ctx.name(id))}: <b>${c}</b></div>`).join('') || '<p class="muted">No votes.</p>'}</div>`);
-    } else {
-      out.push(`<div class="card-secret"><div class="muted small">Category: ${esc(v.category)}</div><div class="big">${esc(v.word)}</div>
-        <div class="small muted">Everyone has this word… except one player, who has a slightly different word. It could be you.</div></div>`);
+        <h3 style="margin-top:14px">Votes</h3>${Object.entries(v.votes).map(([a, t]) => `<div class="small">${esc(ctx.name(a))} → <b>${esc(ctx.name(t))}</b></div>`).join('') || '<p class="muted">No votes.</p>'}</div>`);
+      return out.join('');
     }
+    out.push(`<div class="card-secret"><div class="muted small">Category: ${esc(v.category)}</div><div class="big">${esc(v.word)}</div>
+      <div class="small muted">Everyone has this word… except one player, who has a slightly different word. It could be you.</div></div>`);
 
-    const rounds = [];
-    for (let r = 1; r <= v.totalRounds; r++) {
-      const cs = v.clues.filter((c) => c.round === r);
-      if (!cs.length) continue;
-      rounds.push(`<div><div class="muted small">Round ${r}</div>${cs.map((c) => `<div>${ctx.avatar(c.pid, 20)} <b>${esc(ctx.name(c.pid))}</b>: ${esc(c.text)}</div>`).join('')}</div>`);
-    }
-
-    if (v.phase === 'clues') {
-      const mine = v.current === ctx.me;
-      out.push(`<div class="panel stack"><h2>Clue round ${v.round} of ${v.totalRounds}</h2>
-        <p class="muted">Give a short clue about your word. Be specific enough to prove you're crew, but vague enough not to give it away.</p>
-        ${mine
-          ? `<form data-form="clue" class="row"><input id="clue-input" type="text" maxlength="40" placeholder="Your clue (one word or a short phrase)" autocomplete="off" required style="flex:1"><button class="btn primary">Submit clue</button></form>`
-          : `<p>⏳ Waiting for <b>${esc(ctx.name(v.current))}</b> to give a clue…</p>`}
-        ${rounds.join('') || '<p class="muted small">No clues yet.</p>'}</div>`);
-    } else {
-      if (v.phase === 'vote') {
-        out.push(`<div class="panel stack"><h2>🗳️ Who is the imposter?</h2>
-          <p class="muted">Vote for the player whose clues didn't fit. A tie means the imposter escapes.</p>
-          ${playerChoices(ctx, v.order, 'vote', v.myVote, [ctx.me])}
-          <p class="small muted">${v.votedCount}/${v.order.length} voted</p></div>`);
-      }
-      out.push(`<div class="panel"><h3>All clues</h3>${rounds.join('') || '<p class="muted">No clues were given.</p>'}</div>`);
+    const order = `<div class="small"><span class="muted">Asking order:</span> ${v.order.map((id, i) => `${i === 0 ? '<b>' : ''}${esc(ctx.name(id))}${i === 0 ? '</b>' : ''}`).join(' → ')}</div>`;
+    if (v.phase === 'discuss') {
+      out.push(discussPanel('🗣️ Discuss', v.endsAt,
+        `<p class="muted">Take turns asking each other questions about the word, out loud. Answer well enough to prove you're crew, but vaguely enough that the imposter can't guess it. <b>${esc(ctx.name(v.order[0]))}</b> asks first.</p>${order}`,
+        'End the discussion and start voting now?'));
+    } else if (v.phase === 'vote') {
+      out.push(`<div class="panel stack"><h2>🗳️ Who is the imposter?</h2>
+        ${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} started the vote.</p>` : '<p class="muted small">Time is up!</p>'}
+        ${playerChoices(ctx, v.order, 'vote', v.myVote, [ctx.me])}
+        <p class="small muted">${v.votedCount}/${v.order.length} voted. A tie means the imposter escapes.</p></div>`);
     }
     return out.join('');
   }
@@ -143,9 +145,9 @@
       : `<div class="card-secret"><div class="muted small">Location</div><div class="big">📍 ${esc(v.location)}</div><div class="small">Your role: <b>${esc(v.role)}</b>. One player is the spy and doesn't know where you are.</div></div>`);
 
     if (v.phase === 'question') {
-      out.push(`<div class="panel stack"><div class="row"><h2 style="margin:0">Questioning</h2><div class="spacer"></div><span class="timer" data-countdown="${v.endsAt}">--:--</span></div>
-        <p class="muted">Take turns asking each other questions about the location, in the chat or out loud. <b>${esc(ctx.name(v.firstAsker))}</b> asks first, then whoever answers asks next. Don't be so obvious that the spy works it out!</p>
-        <div class="row">${actBtn('🚨 Call a vote now', { type: 'callVote' }, { confirm: 'Stop questioning and vote on who the spy is?' })}<span class="muted small">When the timer ends, a vote starts automatically.</span></div></div>`);
+      out.push(discussPanel('🗣️ Questioning', v.endsAt,
+        `<p class="muted">Take turns asking each other questions about the location, out loud. <b>${esc(ctx.name(v.firstAsker))}</b> asks first, then whoever answers asks next. Don't be so obvious that the spy works it out!</p>`,
+        'Stop questioning and vote on who the spy is?'));
     } else if (v.phase === 'vote') {
       out.push(`<div class="panel stack"><h2>🗳️ Who is the spy?</h2>${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} called a vote.</p>` : '<p class="muted small">Time is up!</p>'}
         ${playerChoices(ctx, v.players, 'vote', v.myVote, [ctx.me])}

@@ -1,14 +1,14 @@
 # Party Lobby
 
-A real-time web app for hosting small party games with friends. Players pick a nickname, host a lobby (or join one from the live list on the homepage), share the four-letter code or invite link, and play.
+A real-time web app for hosting small party games with friends who are together in person (or on a call). Talking happens out loud; the app hands out secret roles and words, runs the clock, and takes the votes. Players pick a nickname, host a lobby (or join one from the live list on the homepage), share the four-letter code or invite link, and play.
 
 ## Games
 
 | Game | Players | How it plays |
 | --- | --- | --- |
-| 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). The Mafia pick a victim at night; everyone debates and votes someone out by day. |
-| 🎭 **Imposter** | 3–12 | Everyone gets the same secret word except one player, who gets a similar word and **doesn't know** they're the imposter. Two rounds of typed clues, then a vote. |
-| 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other against a 6-minute timer, then vote. The spy can win by guessing the location. |
+| 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). Night actions happen secretly in the app; each day is a timed out-loud discussion followed by an in-app vote. |
+| 🎭 **Imposter** | 3–12 | Everyone gets the same secret word except one player, who gets a similar word and **doesn't know** they're the imposter. Ask each other questions out loud until the timer ends, then vote. |
+| 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other out loud against the timer, then vote. The spy can win by guessing the location. |
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
 
@@ -17,6 +17,7 @@ A real-time web app for hosting small party games with friends. Players pick a n
 - **Live lobby list** on the homepage, pushed over WebSockets as lobbies open, fill and start. Private lobbies are hidden and can only be joined with the code or link.
 - **The server holds all game state**: each player receives only their own view, so roles, words, the location and the spy can't be read from the browser.
 - **Reconnects**: a secret token in `localStorage` restores your seat (and your role) after a refresh or a dropped connection.
+- **Discussion timers**: for Mafia, Imposter and Secret Location the host picks the discussion length in the lobby. Voting opens when it runs out, or earlier if any player taps "Start the vote now".
 - **Host controls**: change game, public/private and max players; kick players; force the next phase if someone is AFK; play again or return to the lobby. If the host leaves, another player becomes host.
 - **Room chat** for every game, plus invite-link copying.
 
@@ -50,4 +51,4 @@ Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minP
 
 - State is kept in memory: restarting the server ends all games, and it runs as a single process (no horizontal scaling without a shared adapter such as Redis).
 - There are no accounts. Names aren't unique, and there's no moderation beyond host kick and chat rate-limiting.
-- Talking happens over voice or the built-in chat. Mafia has no private Mafia-only chat channel; the Mafia coordinate by seeing each other's night votes.
+- Talking happens in person or over voice. Mafia has no private Mafia-only chat; the Mafia coordinate by seeing each other's night votes in the app.

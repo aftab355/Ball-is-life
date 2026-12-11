@@ -56,6 +56,10 @@ test('host, list, join, play and reconnect over sockets', async (t) => {
   assert.ok((await b.call('room:join', { code: created.code })).ok);
   assert.strictEqual((await a.call('room:start')).ok, false, 'only the host can start');
 
+  assert.strictEqual((await host.call('room:settings', { minutes: 7 })).ok, false, 'only listed durations');
+  assert.strictEqual((await a.call('room:settings', { minutes: 5 })).ok, false, 'only the host changes settings');
+  assert.ok((await host.call('room:settings', { minutes: 5 })).ok);
+
   const views = {};
   for (const c of [host, a, b]) c.on('room', (r) => { if (r.view) views[c.pid] = r.view; });
   const started = host.next('room', (r) => r.state === 'playing');
@@ -64,6 +68,8 @@ test('host, list, join, play and reconnect over sockets', async (t) => {
   await new Promise((r) => setTimeout(r, 100));
 
   // Each player sees a word; exactly one differs, and no one is told the imposter.
+  const hostView = views[host.pid];
+  assert.ok(Math.abs(hostView.endsAt - Date.now() - 5 * 60 * 1000) < 5000, 'game uses the chosen 5-minute timer');
   const words = Object.values(views).map((v) => v.word);
   assert.strictEqual(new Set(words).size, 2);
   assert.ok(Object.values(views).every((v) => v.imposter === undefined));

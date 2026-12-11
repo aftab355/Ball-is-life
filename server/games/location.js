@@ -2,8 +2,6 @@
 const { shuffle, tally, assert, pick } = require('./util');
 const { LOCATIONS } = require('./data');
 
-const ROUND_MS = 6 * 60 * 1000;
-
 function init(players, settings = {}) {
   const loc = pick(LOCATIONS);
   const spy = pick(players).id;
@@ -18,7 +16,7 @@ function init(players, settings = {}) {
     roles,
     players: players.map((p) => p.id),
     firstAsker: pick(players).id,
-    endsAt: now + ROUND_MS,
+    endsAt: now + (settings.minutes || 6) * 60 * 1000,
     votes: {},
     calledBy: null,
     result: null,
@@ -86,7 +84,11 @@ function check(s, ctx) {
   }
 }
 
-function tick(s, ctx) { check(s, ctx); }
+function tick(s, ctx) {
+  const before = s.phase;
+  check(s, ctx);
+  return s.phase !== before;
+}
 
 function advance(s, ctx) {
   if (s.over) return;
@@ -123,5 +125,6 @@ module.exports = {
   description: 'Everyone knows the secret location except the spy. Ask each other questions to find the spy before they work out where you are.',
   minPlayers: 3,
   maxPlayers: 10,
+  timer: { label: 'Questioning time', defaultMinutes: 6, options: [3, 4, 5, 6, 7, 8, 10, 12] },
   init, action, check, tick, advance, view,
 };

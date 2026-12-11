@@ -92,7 +92,8 @@ function createApp() {
       hostId: room.hostId,
       state: room.state,
       gameType: room.gameType,
-      game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers },
+      minutes: room.minutes,
+      game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers, timer: g.timer || null },
       players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id) })),
       names: room.allNames,
     };
@@ -205,9 +206,7 @@ function createApp() {
       if (room.state !== 'playing' || !room.game) continue;
       const g = games.byId[room.gameType];
       if (!g.tick) continue;
-      const before = room.game.phase;
-      g.tick(room.game, ctxFor(room));
-      if (room.game.phase !== before) afterGameChange(room);
+      if (g.tick(room.game, ctxFor(room))) afterGameChange(room);
     }
   }, 1000);
   tickInterval.unref();
@@ -263,6 +262,7 @@ function createApp() {
         code: newCode(),
         name: cleanText(name, 40) || `${socket.data.name}'s lobby`,
         gameType: g.id,
+        minutes: g.timer ? g.timer.defaultMinutes : null,
         isPublic: isPublic !== false,
         maxPlayers: max,
         hostId: socket.data.id,
@@ -301,15 +301,23 @@ function createApp() {
       removePlayer(room, id, 'was removed by the host');
     });
 
-    on('room:settings', ({ gameType, isPublic, maxPlayers, name }) => {
+    on('room:settings', ({ gameType, isPublic, maxPlayers, name, minutes }) => {
       const room = currentRoom(socket);
       requireHost(room, socket);
       if (room.state === 'playing') throw new GameError('Finish the current game first.');
       if (gameType !== undefined) {
         if (!games.byId[gameType]) throw new GameError('Unknown game.');
-        if (gameType !== room.gameType) { room.gameType = gameType; room.game = null; room.gameIds = []; room.state = 'lobby'; }
+        if (gameType !== room.gameType) {
+          room.gameType = gameType; room.game = null; room.gameIds = []; room.state = 'lobby';
+          const t = games.byId[gameType].timer;
+          room.minutes = t ? t.defaultMinutes : null;
+        }
       }
       const g = games.byId[room.gameType];
+      if (minutes !== undefined) {
+        if (!g.timer || !g.timer.options.includes(Number(minutes))) throw new GameError('Pick one of the listed times.');
+        room.minutes = Number(minutes);
+      }
       if (isPublic !== undefined) room.isPublic = !!isPublic;
       if (name !== undefined) room.name = cleanText(name, 40) || room.name;
       const wanted = maxPlayers !== undefined ? Number(maxPlayers) || g.maxPlayers : room.maxPlayers;
@@ -328,7 +336,7 @@ function createApp() {
       const ps = connectedPlayers(room);
       if (ps.length < g.minPlayers) throw new GameError(`${g.name} needs at least ${g.minPlayers} players.`);
       if (ps.length > g.maxPlayers) throw new GameError(`${g.name} supports at most ${g.maxPlayers} players.`);
-      room.game = g.init(ps.map((p) => ({ id: p.id, name: p.name })), { now: Date.now() });
+      room.game = g.init(ps.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes });
       room.gameIds = ps.map((p) => p.id);
       room.state = 'playing';
       systemMessage(room, `${g.emoji} ${g.name} has started!`);

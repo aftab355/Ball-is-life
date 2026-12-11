@@ -8,7 +8,7 @@ const ROLE_INFO = {
   villager: { label: 'Villager', team: 'town', blurb: 'Find the Mafia and vote them out during the day.' },
 };
 
-function init(players) {
+function init(players, settings = {}) {
   const n = players.length;
   const mafiaCount = Math.max(1, Math.floor(n / 4));
   const deck = [];
@@ -28,6 +28,10 @@ function init(players) {
     save: undefined,
     investigate: undefined,
     dayVotes: {},
+    dayMs: (settings.minutes || 3) * 60 * 1000,
+    dayStage: null, // 'discuss' | 'vote' during the day
+    endsAt: null,
+    calledBy: null,
     log: [{ round: 1, text: 'Night 1 falls. Everyone close your eyes…' }],
     findings: {}, // detectiveId -> [{target, isMafia, round}]
     winner: null,
@@ -60,7 +64,14 @@ function action(s, pid, act, ctx) {
       assert(false, 'That action is not available at night.');
     }
   } else if (s.phase === 'day') {
+    if (act.type === 'callVote') {
+      assert(s.dayStage === 'discuss', 'Voting has already started.');
+      s.dayStage = 'vote';
+      s.calledBy = pid;
+      return check(s, ctx);
+    }
     assert(act.type === 'vote', 'Vote during the day.');
+    assert(s.dayStage === 'vote', 'Voting has not started yet. Keep discussing!');
     assert(target === 'skip' || isAlive(s, target), 'Pick a living player, or skip.');
     s.dayVotes[pid] = target;
   }
@@ -108,6 +119,9 @@ function resolveNight(s, ctx) {
   if (checkWin(s)) return;
   s.phase = 'day';
   s.dayVotes = {};
+  s.dayStage = 'discuss';
+  s.calledBy = null;
+  s.endsAt = ctx.now + s.dayMs;
   s.log.push({ round: s.round, text: `Day ${s.round}: discuss, then vote on who to eliminate.` });
 }
 
@@ -122,6 +136,8 @@ function resolveDay(s, ctx) {
     s.log.push({ round: s.round, text: 'The vote was tied or skipped. Nobody was eliminated.' });
   }
   s.dayVotes = {};
+  s.dayStage = null;
+  s.endsAt = null;
   if (checkWin(s)) return;
   s.round += 1;
   s.phase = 'night';
@@ -132,6 +148,10 @@ function check(s, ctx) {
   if (s.over) return;
   if (s.phase === 'night' && nightDone(s, ctx)) resolveNight(s, ctx);
   else if (s.phase === 'day') {
+    if (s.dayStage === 'discuss') {
+      if (ctx.now < s.endsAt) return;
+      s.dayStage = 'vote';
+    }
     const voters = s.alive.filter((id) => ctx.present.has(id));
     if (voters.every((id) => id in s.dayVotes)) resolveDay(s, ctx);
   }
@@ -140,7 +160,14 @@ function check(s, ctx) {
 function advance(s, ctx) {
   if (s.over) return;
   if (s.phase === 'night') resolveNight(s, ctx);
+  else if (s.phase === 'day' && s.dayStage === 'discuss') s.dayStage = 'vote';
   else if (s.phase === 'day') resolveDay(s, ctx);
+}
+
+function tick(s, ctx) {
+  const before = s.phase + s.dayStage;
+  check(s, ctx);
+  return s.phase + s.dayStage !== before;
 }
 
 function view(s, pid) {
@@ -169,6 +196,7 @@ function view(s, pid) {
     if (role === 'detective') v.myChoice = s.investigate;
   }
   if (s.phase === 'day') {
+    Object.assign(v, { dayStage: s.dayStage, endsAt: s.endsAt, calledBy: s.calledBy });
     v.dayVotes = s.dayVotes; // public vote
     v.myChoice = s.dayVotes[pid];
   }
@@ -179,8 +207,9 @@ module.exports = {
   id: 'mafia',
   name: 'Mafia',
   emoji: '🕵️',
-  description: 'A hidden Mafia eliminates townsfolk each night. By day, everyone debates and votes someone out.',
+  description: 'A hidden Mafia eliminates townsfolk each night in the app. By day, everyone debates out loud against the clock, then votes someone out.',
   minPlayers: 4,
   maxPlayers: 16,
-  init, action, check, advance, view,
+  timer: { label: 'Day discussion time', defaultMinutes: 3, options: [1, 2, 3, 4, 5, 6, 8, 10] },
+  init, action, check, tick, advance, view,
 };

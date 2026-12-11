@@ -34,6 +34,9 @@ test('mafia: role distribution and a town win', () => {
       for (const d of s.alive.filter((id) => s.roles[id] === 'doctor')) act(g, s, d, { type: 'save', target }, ctx);
       for (const d of s.alive.filter((id) => s.roles[id] === 'detective')) act(g, s, d, { type: 'investigate', target: s.alive.find((x) => x !== d) }, ctx);
     } else {
+      assert.strictEqual(s.dayStage, 'discuss');
+      assert.throws(() => act(g, s, s.alive[0], { type: 'vote', target: 'skip' }, ctx), /not started/);
+      act(g, s, s.alive[0], { type: 'callVote' }, ctx);
       const victim = s.alive.find((id) => s.roles[id] === 'mafia');
       for (const v of s.alive.slice()) if (s.phase === 'day') act(g, s, v, { type: 'vote', target: v === victim ? 'skip' : victim }, ctx);
     }
@@ -63,25 +66,52 @@ test('mafia: absent players do not stall the night', () => {
   assert.strictEqual(s.phase, 'day');
 });
 
-test('imposter: clue turns, voting, and catching the imposter', () => {
+test('mafia: day discussion timer opens voting when it runs out', () => {
+  const g = games.byId.mafia;
+  const ps = mkPlayers(4);
+  const s = g.init(ps, { minutes: 1 });
+  g.advance(s, ctxFor(ps, { now: 5000 }));
+  assert.strictEqual(s.phase, 'day');
+  assert.strictEqual(s.endsAt, 5000 + 60 * 1000);
+  assert.strictEqual(g.tick(s, ctxFor(ps, { now: 6000 })), false);
+  assert.strictEqual(g.tick(s, ctxFor(ps, { now: s.endsAt })), true);
+  assert.strictEqual(s.dayStage, 'vote');
+});
+
+test('imposter: discussion timer, voting, and catching the imposter', () => {
   const g = games.byId.imposter;
   const ps = mkPlayers(4);
-  const ctx = ctxFor(ps);
-  const s = g.init(ps);
+  const s = g.init(ps, { now: 1000, minutes: 2 });
   const imp = s.imposter;
   const crew = ps.find((p) => p.id !== imp).id;
+  assert.strictEqual(s.endsAt, 1000 + 2 * 60 * 1000);
   assert.notStrictEqual(g.view(s, imp).word, g.view(s, crew).word);
   assert.strictEqual(g.view(s, imp).imposter, undefined, 'imposter identity is hidden until the end');
-  const notTurn = s.order[1];
-  assert.throws(() => act(g, s, notTurn, { type: 'clue', text: 'x' }, ctx), /not your turn/);
-  const first = s.order[0];
-  const word = g.view(s, first).word;
-  assert.throws(() => act(g, s, first, { type: 'clue', text: 'my ' + word }, ctx), /can't say your word/);
-  for (let i = 0; i < 8; i++) act(g, s, s.order[s.turn], { type: 'clue', text: 'clue' + i }, ctx);
+  assert.throws(() => act(g, s, crew, { type: 'vote', target: imp }, ctxFor(ps, { now: 2000 })), /not started/);
+  assert.strictEqual(g.tick(s, ctxFor(ps, { now: 2000 })), false);
+  assert.strictEqual(g.tick(s, ctxFor(ps, { now: s.endsAt })), true);
   assert.strictEqual(s.phase, 'vote');
+  const ctx = ctxFor(ps, { now: s.endsAt + 1 });
   for (const p of ps) act(g, s, p.id, { type: 'vote', target: p.id === imp ? crew : imp }, ctx);
   assert.ok(s.over);
   assert.strictEqual(s.result.caught, true);
+});
+
+test('imposter: anyone can start the vote early; ties let the imposter escape', () => {
+  const g = games.byId.imposter;
+  const ps = mkPlayers(4);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps, { now: Date.now() });
+  act(g, s, 'p2', { type: 'callVote' }, ctx);
+  assert.strictEqual(s.phase, 'vote');
+  assert.strictEqual(s.calledBy, 'p2');
+  act(g, s, 'p0', { type: 'vote', target: 'p1' }, ctx);
+  act(g, s, 'p1', { type: 'vote', target: 'p0' }, ctx);
+  act(g, s, 'p2', { type: 'vote', target: 'p3' }, ctx);
+  act(g, s, 'p3', { type: 'vote', target: 'p2' }, ctx);
+  assert.ok(s.over);
+  assert.strictEqual(s.result.accused, null);
+  assert.strictEqual(s.result.caught, false);
 });
 
 test('location: spy guessing and the timer forcing a vote', () => {

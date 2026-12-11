@@ -1,57 +1,42 @@
 'use strict';
-const { shuffle, tally, assert, pick, cleanText } = require('./util');
+const { shuffle, tally, assert, pick } = require('./util');
 const { WORD_PAIRS } = require('./data');
 
-const CLUE_ROUNDS = 2;
-
-function init(players) {
+// Players talk in person: the app hands out the words, runs the clock and takes the vote.
+function init(players, settings = {}) {
   const [category, a, b] = pick(WORD_PAIRS);
   const [crewWord, imposterWord] = Math.random() < 0.5 ? [a, b] : [b, a];
+  const now = settings.now || Date.now();
   return {
-    phase: 'clues',
+    phase: 'discuss',
     category, crewWord, imposterWord,
     imposter: pick(players).id,
-    order: shuffle(players.map((p) => p.id)),
-    round: 1,
-    turn: 0,
-    clues: [],
+    order: shuffle(players.map((p) => p.id)), // suggested asking order; first player starts
+    endsAt: now + (settings.minutes || 3) * 60 * 1000,
+    calledBy: null,
     votes: {},
     result: null,
     over: false,
   };
 }
 
-function currentPlayer(s) { return s.order[s.turn]; }
-
-function nextTurn(s, ctx) {
-  // Skip players who are not connected so the game never stalls.
-  for (;;) {
-    s.turn += 1;
-    if (s.turn >= s.order.length) {
-      s.turn = 0;
-      s.round += 1;
-      if (s.round > CLUE_ROUNDS) { s.phase = 'vote'; return; }
-    }
-    if (ctx.present.has(currentPlayer(s))) return;
-  }
+function startVote(s, by) {
+  s.phase = 'vote';
+  s.calledBy = by || null;
 }
 
 function action(s, pid, act, ctx) {
   assert(!s.over, 'The game is over.');
-  if (s.phase === 'clues') {
-    assert(act.type === 'clue', 'Submit a clue.');
-    assert(currentPlayer(s) === pid, "It's not your turn.");
-    const text = cleanText(act.text, 40);
-    assert(text.length > 0, 'Your clue cannot be empty.');
-    const myWord = pid === s.imposter ? s.imposterWord : s.crewWord;
-    assert(!text.toLowerCase().includes(myWord.toLowerCase()), "You can't say your word!");
-    s.clues.push({ pid, round: s.round, text });
-    nextTurn(s, ctx);
-  } else if (s.phase === 'vote') {
-    assert(act.type === 'vote', 'Vote for who you think is the imposter.');
+  if (act.type === 'callVote') {
+    assert(s.phase === 'discuss', 'Voting has already started.');
+    startVote(s, pid);
+  } else if (act.type === 'vote') {
+    assert(s.phase === 'vote', 'Voting has not started yet.');
     assert(s.order.includes(act.target), 'Pick a player.');
     assert(act.target !== pid, "You can't vote for yourself.");
     s.votes[pid] = act.target;
+  } else {
+    assert(false, 'Unknown action.');
   }
   check(s, ctx);
 }
@@ -66,17 +51,24 @@ function resolve(s) {
 
 function check(s, ctx) {
   if (s.over) return;
-  if (s.phase === 'clues' && !ctx.present.has(currentPlayer(s))) nextTurn(s, ctx);
+  if (s.phase === 'discuss' && ctx.now >= s.endsAt) startVote(s, null);
   if (s.phase === 'vote') {
     const voters = s.order.filter((id) => ctx.present.has(id));
     if (voters.every((id) => id in s.votes)) resolve(s);
   }
 }
 
+function tick(s, ctx) {
+  const before = s.phase;
+  check(s, ctx);
+  return s.phase !== before;
+}
+
 function advance(s, ctx) {
   if (s.over) return;
-  if (s.phase === 'clues') nextTurn(s, ctx);
+  if (s.phase === 'discuss') startVote(s, null);
   else if (s.phase === 'vote') resolve(s);
+  check(s, ctx);
 }
 
 function view(s, pid) {
@@ -85,10 +77,8 @@ function view(s, pid) {
     category: s.category,
     word: pid === s.imposter ? s.imposterWord : s.crewWord,
     order: s.order,
-    round: s.round,
-    totalRounds: CLUE_ROUNDS,
-    current: s.phase === 'clues' ? currentPlayer(s) : null,
-    clues: s.clues,
+    endsAt: s.endsAt,
+    calledBy: s.calledBy,
     votedCount: Object.keys(s.votes).length,
     myVote: s.votes[pid],
     over: s.over,
@@ -103,8 +93,9 @@ module.exports = {
   id: 'imposter',
   name: 'Imposter',
   emoji: '🎭',
-  description: 'Everyone gets the same secret word except one player, who gets a similar one and does not know they are the imposter. Give clues, then vote.',
+  description: 'Everyone gets the same secret word except one player, who gets a similar one and does not know they are the imposter. Ask each other questions out loud, then vote.',
   minPlayers: 3,
   maxPlayers: 12,
-  init, action, check, advance, view,
+  timer: { label: 'Discussion time', defaultMinutes: 3, options: [1, 2, 3, 4, 5, 6, 8, 10] },
+  init, action, check, tick, advance, view,
 };

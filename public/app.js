@@ -310,6 +310,10 @@
             <div class="emoji">${x.emoji}</div><div class="title">${esc(x.name)}</div><div class="desc">${x.minPlayers}–${x.maxPlayers} players</div>
           </button>`).join('')}</div>
         <p>${esc(g.description)}</p>
+        ${g.timer ? (isHost
+          ? `<label class="row small">⏱️ ${esc(g.timer.label)}
+              <select data-cmd="set-minutes" style="width:auto">${g.timer.options.map((m) => `<option value="${m}" ${m === r.minutes ? 'selected' : ''}>${m} min</option>`).join('')}</select></label>`
+          : `<p class="small muted">⏱️ ${esc(g.timer.label)}: ${r.minutes} min</p>`) : ''}
         ${isHost ? `<div class="row">
             <label class="row small"><input type="checkbox" data-cmd="toggle-public" ${r.isPublic ? 'checked' : ''}> Public (listed on homepage)</label>
             <div class="spacer"></div>
@@ -403,6 +407,7 @@
     const el = e.target;
     if (el.dataset.cmd === 'toggle-public') call('room:settings', { isPublic: el.checked });
     if (el.dataset.cmd === 'set-max') call('room:settings', { maxPlayers: Number(el.value) });
+    if (el.dataset.cmd === 'set-minutes') call('room:settings', { minutes: Number(el.value) });
     if (el.id === 'name-input' && el.value.trim() && state.view === 'home') {
       store.name = el.value.trim().slice(0, 20);
       emit('setName', { name: store.name });
@@ -439,12 +444,6 @@
         const text = input.value.trim();
         if (!text) return;
         const res = await call('chat', { text });
-        if (res.ok) input.value = '';
-        break;
-      }
-      case 'clue': {
-        const input = document.getElementById('clue-input');
-        const res = await call('game:action', { type: 'clue', text: input.value });
         if (res.ok) input.value = '';
         break;
       }
