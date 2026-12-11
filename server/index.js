@@ -10,6 +10,8 @@ const { GameError, cleanText } = require('./games/util');
 const LOBBY_GRACE_MS = 30 * 1000; // drop a disconnected player from a lobby after this
 const EMPTY_ROOM_MS = 5 * 60 * 1000; // delete a room with nobody connected after this
 const MAX_ROOMS = 500;
+// Changes on every deploy, so open tabs can tell they are running old code and reload.
+const BUILD = process.env.RENDER_GIT_COMMIT || String(Date.now());
 
 function createApp() {
   const app = express();
@@ -234,7 +236,7 @@ function createApp() {
       }
       socket.data.id = identities.get(t);
       socket.data.name = cleanText(name, 20) || 'Player';
-      return { token: t, id: socket.data.id, games: games.catalog };
+      return { token: t, id: socket.data.id, games: games.catalog, build: BUILD };
     });
 
     on('setName', ({ name }) => {

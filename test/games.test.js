@@ -21,8 +21,8 @@ test('mafia: role distribution and a town win', () => {
 
   // Mafia can't see the detective's private data, and villagers don't see the team.
   const villager = byRole('villager')[0];
-  assert.strictEqual(g.view(s, villager).team, undefined);
-  assert.strictEqual(g.view(s, villager).roles, null);
+  assert.strictEqual(g.view(s, villager, ctx).team, undefined);
+  assert.deepStrictEqual(g.view(s, villager, ctx).roles, {});
 
   // Town votes out mafia each day; doctor always protects the mafia's target.
   let guard = 0;
@@ -33,6 +33,7 @@ test('mafia: role distribution and a town win', () => {
       for (const m of s.alive.filter((id) => s.roles[id] === 'mafia')) act(g, s, m, { type: 'kill', target }, ctx);
       for (const d of s.alive.filter((id) => s.roles[id] === 'doctor')) act(g, s, d, { type: 'save', target }, ctx);
       for (const d of s.alive.filter((id) => s.roles[id] === 'detective')) act(g, s, d, { type: 'investigate', target: s.alive.find((x) => x !== d) }, ctx);
+      for (const v of s.alive.filter((id) => s.roles[id] === 'villager')) if (s.phase === 'night') act(g, s, v, { type: 'suspect', target: s.alive.find((x) => x !== v) }, ctx);
     } else {
       assert.strictEqual(s.dayStage, 'discuss');
       assert.throws(() => act(g, s, s.alive[0], { type: 'vote', target: 'skip' }, ctx), /not started/);
@@ -61,8 +62,10 @@ test('mafia: absent players do not stall the night', () => {
   const s = g.init(ps);
   const mafia = Object.keys(s.roles).filter((id) => s.roles[id] === 'mafia');
   const others = ps.map((p) => p.id).filter((id) => !mafia.includes(id));
-  const ctx = ctxFor(ps, { present: new Set(mafia.concat(others.filter((id) => s.roles[id] === 'villager'))) });
+  const villagers = others.filter((id) => s.roles[id] === 'villager');
+  const ctx = ctxFor(ps, { present: new Set(mafia.concat(villagers)) }); // doctor & detective offline
   act(g, s, mafia[0], { type: 'kill', target: others[0] }, ctx);
+  for (const v of villagers) if (s.phase === 'night') act(g, s, v, { type: 'suspect', target: mafia[0] }, ctx);
   assert.strictEqual(s.phase, 'day');
 });
 
@@ -170,4 +173,55 @@ test('two truths: full round with scoring', () => {
   assert.strictEqual(s.scores[guessers[0]], 1);
   assert.strictEqual(s.scores[author], 1);
   assert.strictEqual(g.view(s, guessers[0]).statements.length, 3);
+});
+
+test('mafia: everyone has a night move, and night waits for villagers too', () => {
+  const g = games.byId.mafia;
+  const ps = mkPlayers(6);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps);
+  const ids = ps.map((p) => p.id);
+  const byRole = (r) => ids.filter((id) => s.roles[id] === r);
+  const town = ids.filter((id) => s.roles[id] !== 'mafia');
+  for (const m of byRole('mafia')) act(g, s, m, { type: 'kill', target: town[0] }, ctx);
+  act(g, s, byRole('doctor')[0], { type: 'save', target: town[0] }, ctx);
+  act(g, s, byRole('detective')[0], { type: 'investigate', target: byRole('mafia')[0] }, ctx);
+  assert.strictEqual(s.phase, 'night', 'still waiting on villagers');
+  assert.deepStrictEqual(g.view(s, ids[0], ctx).nightProgress, { done: 3, total: 6 });
+  const villagers = byRole('villager');
+  assert.throws(() => act(g, s, villagers[0], { type: 'kill', target: town[0] }, ctx), /Only the Mafia/);
+  assert.throws(() => act(g, s, villagers[0], { type: 'suspect', target: villagers[0] }, ctx), /yourself/);
+  for (const v of villagers) act(g, s, v, { type: 'suspect', target: byRole('mafia')[0] }, ctx);
+  assert.strictEqual(s.phase, 'day');
+  const text = s.narration.lines.join(' ');
+  assert.match(text, /Doctor got there first/);
+  assert.match(text, /Whispers around town point at/);
+  assert.match(s.narration.title, /Day 1/);
+});
+
+test('mafia: narration reveals only public info; dead players do not see hidden roles', () => {
+  const g = games.byId.mafia;
+  const ps = mkPlayers(5);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps);
+  const ids = ps.map((p) => p.id);
+  const mafiaId = ids.find((id) => s.roles[id] === 'mafia');
+  const narration = JSON.stringify(s.narration);
+  for (const p of ps) assert.ok(!narration.includes(p.name), 'night 1 narration names nobody');
+  const victim = ids.find((id) => s.roles[id] === 'villager');
+  // Make the Mafia kill succeed: everyone acts, doctor protects someone else.
+  for (const id of ids) {
+    const r = s.roles[id];
+    const other = ids.find((x) => x !== id && x !== victim && s.roles[x] !== 'mafia') || ids.find((x) => x !== id);
+    if (r === 'mafia') act(g, s, id, { type: 'kill', target: victim }, ctx);
+    else if (r === 'doctor') act(g, s, id, { type: 'save', target: id }, ctx);
+    else if (r === 'detective') act(g, s, id, { type: 'investigate', target: other }, ctx);
+    else if (s.phase === 'night' && id !== victim) act(g, s, id, { type: 'suspect', target: other }, ctx);
+    else if (s.phase === 'night') act(g, s, id, { type: 'suspect', target: other }, ctx);
+  }
+  assert.ok(!s.alive.includes(victim));
+  assert.match(s.narration.lines.join(' '), /innocent Villager/);
+  const deadView = g.view(s, victim, ctx);
+  assert.strictEqual(deadView.roles[mafiaId], undefined, 'dead player cannot see the Mafia');
+  assert.strictEqual(deadView.roles[victim], 'Villager', 'eliminated roles are public');
 });

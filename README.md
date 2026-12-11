@@ -6,7 +6,7 @@ A real-time web app for hosting small party games with friends who are together 
 
 | Game | Players | How it plays |
 | --- | --- | --- |
-| 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). Night actions happen secretly in the app; each day is a timed out-loud discussion followed by an in-app vote. |
+| 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). A built-in narrator script lets the host read the story aloud and still play. At night *everyone* makes a secret move on their phone (villagers name a suspect), so tapping gives nothing away. Each day is a timed out-loud discussion followed by an in-app vote. Day/night scenes and title cards set the mood. |
 | 🎭 **Imposter** | 3–12 | Everyone gets the same secret word except one player, who gets a similar word and **doesn't know** they're the imposter. Ask each other questions out loud until the timer ends, then vote. |
 | 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other out loud against the timer, then vote. The spy can win by guessing the location. |
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
@@ -16,6 +16,7 @@ A real-time web app for hosting small party games with friends who are together 
 
 - **Live lobby list** on the homepage, pushed over WebSockets as lobbies open, fill and start. Private lobbies are hidden and can only be joined with the code or link.
 - **The server holds all game state**: each player receives only their own view, so roles, words, the location and the spy can't be read from the browser.
+- **Auto-reload on deploy**: open tabs notice a new version and reload, so nobody plays on stale code.
 - **Reconnects**: a secret token in `localStorage` restores your seat (and your role) after a refresh or a dropped connection.
 - **Discussion timers**: for Mafia, Imposter and Secret Location the host picks the discussion length in the lobby. Voting opens when it runs out, or earlier if any player taps "Start the vote now".
 - **Host controls**: change game, public/private and max players; kick players; force the next phase if someone is AFK; play again or return to the lobby. If the host leaves, another player becomes host.

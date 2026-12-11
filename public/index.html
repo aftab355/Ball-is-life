@@ -12,7 +12,9 @@
     <a href="/" class="brand" data-link>🎉 Party Lobby</a>
     <div class="conn" id="conn" title="Connection status"><span class="dot"></span><span id="conn-text">Connecting…</span></div>
   </header>
+  <div id="scene" aria-hidden="true"><div class="stars"></div><div class="moon"></div><div class="sun"></div><div class="fog"></div></div>
   <main id="app"></main>
+  <div id="phase-overlay" aria-live="polite"></div>
   <div id="toasts" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/games.js"></script>

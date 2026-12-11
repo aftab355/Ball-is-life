@@ -38,6 +38,43 @@
   }
 
   // ---------------- Mafia ----------------
+  const NIGHT_PROMPT = {
+    mafia: { verb: 'kill', title: 'Choose your victim', help: 'If the Mafia disagree, one of your most-picked targets is chosen at random.' },
+    doctor: { verb: 'save', title: 'Choose someone to protect', help: 'If the Mafia pick them, they survive. You may protect yourself.' },
+    detective: { verb: 'investigate', title: 'Choose someone to investigate', help: "You'll learn whether they're Mafia when morning comes." },
+    villager: { verb: 'suspect', title: 'Who do you suspect?', help: 'Anonymous suspicions are whispered by the narrator in the morning.' },
+  };
+
+  function narratorCard(n, ctx) {
+    if (!n) return '';
+    return `<div class="narrator ${ctx.narrationFresh ? 'fresh' : ''}">
+      <div class="row narrator-head"><span>📜 Narrator</span><div class="spacer"></div>
+        <span class="badge">${ctx.isHost ? '🎙️ You are the host: read this aloud' : 'The host reads this aloud'}</span></div>
+      <div class="narrator-title">${esc(n.title)}</div>
+      ${n.lines.map((l, i) => `<p style="animation-delay:${0.25 + i * 0.45}s">${esc(l)}</p>`).join('')}
+    </div>`;
+  }
+
+  function roleCard(v, ctx) {
+    const you = v.you;
+    if (!ctx.roleRevealed) {
+      return `<button class="role-card hidden-face" data-cmd="reveal-role">
+        <div class="role-back">🂠</div>
+        <div class="big">Tap to see your secret role</div>
+        <div class="small muted">Everyone taps here. Shield your screen first!</div>
+      </button>`;
+    }
+    const mates = v.team ? v.team.filter((id) => id !== ctx.me) : null;
+    return `<div class="role-card revealed ${you.team === 'mafia' ? 'is-mafia' : ''}">
+      <div class="row"><span class="muted small">Your secret role</span><div class="spacer"></div><button class="btn small" data-cmd="reveal-role">🙈 Hide</button></div>
+      <div class="role-icon">${you.icon}</div>
+      <div class="big">${esc(you.label)}</div>
+      <div class="small">${esc(you.blurb)}</div>
+      ${mates ? `<div class="small" style="margin-top:8px">Your fellow Mafia: <b>${mates.map((id) => esc(ctx.name(id))).join(', ') || 'none, you work alone'}</b></div>` : ''}
+      ${!you.alive && !v.over ? '<div class="badge busy" style="margin-top:10px">💀 You have been eliminated. Watch, but stay silent.</div>' : ''}
+    </div>`;
+  }
+
   function mafia(v, ctx) {
     const you = v.you;
     const out = [];
@@ -45,58 +82,57 @@
       const won = (v.winner === 'mafia') === (you.team === 'mafia');
       out.push(`<div class="banner ${won ? 'good' : 'bad'}">${v.winner === 'town' ? '🏘️ The Town wins!' : '🔪 The Mafia win!'} ${won ? 'You won.' : 'You lost.'}</div>`);
     }
-    out.push(`<div class="card-secret ${you.team === 'mafia' ? 'spy' : ''}">
-      <div class="muted small">Your role</div>
-      <div class="big">${esc(you.label)}</div>
-      <div class="small">${esc(you.blurb)}</div>
-      ${v.team ? `<div class="small" style="margin-top:8px">Your fellow Mafia: <b>${v.team.filter((id) => id !== ctx.me).map((id) => esc(ctx.name(id))).join(', ') || 'none, you work alone'}</b></div>` : ''}
-      ${!you.alive && !v.over ? '<div class="badge busy" style="margin-top:8px">You have been eliminated. You can watch, but please stay quiet.</div>' : ''}
-    </div>`);
+    out.push(narratorCard(v.narration, ctx));
+    out.push(roleCard(v, ctx));
 
     if (!v.over) {
-      const phaseTitle = v.phase === 'night' ? `🌙 Night ${v.round}` : `☀️ Day ${v.round}`;
-      let body = '';
-      if (v.phase === 'day' && v.dayStage === 'discuss') {
+      if (v.phase === 'night') {
+        const prog = v.nightProgress ? `<p class="small muted">${v.nightProgress.done}/${v.nightProgress.total} players have made their move.</p>` : '';
+        if (!you.alive) {
+          out.push(`<div class="panel"><h2>🌙 Night ${v.round}</h2><p class="muted">The living are making their moves…</p>${prog}</div>`);
+        } else if (!ctx.roleRevealed) {
+          out.push(`<div class="panel"><h2>🌙 Your secret move</h2><p class="muted">Reveal your role above to make your move.</p>${prog}</div>`);
+        } else {
+          const p = NIGHT_PROMPT[you.role];
+          const exclude = you.role === 'mafia' ? v.team : you.role === 'doctor' ? [] : [ctx.me];
+          const votes = you.role === 'mafia' ? Object.entries(v.mafiaVotes || {}).map(([m, t]) => `${esc(ctx.name(m))} → <b>${esc(ctx.name(t))}</b>`).join('<br>') : '';
+          out.push(`<div class="panel stack"><h2>🌙 Your secret move: ${esc(p.title)}</h2>
+            <p class="muted small">${esc(p.help)}</p>
+            ${playerChoices(ctx, v.alive, p.verb, v.myChoice, exclude)}
+            ${v.myChoice ? `<p class="small">✓ Locked in: <b>${esc(ctx.name(v.myChoice))}</b>. You can change it until morning.</p>` : ''}
+            ${votes ? `<p class="small muted">Mafia picks:<br>${votes}</p>` : ''}
+            ${prog}</div>`);
+        }
+      } else if (v.dayStage === 'discuss') {
         out.push(discussPanel(`☀️ Day ${v.round}: discussion`, v.endsAt,
           you.alive
-            ? '<p class="muted">Talk it out in person: who is acting suspicious? When the timer runs out, everyone alive votes in the app.</p>'
-            : '<p class="muted">You are out, so listen in but stay quiet.</p>',
+            ? '<p class="muted">Talk it out in person: who is acting suspicious? When the timer runs out, everyone alive votes here.</p>'
+            : '<p class="muted">You are out, so listen in but stay silent.</p>',
           'End the discussion and start voting now?', you.alive));
-        body = null;
-      } else if (!you.alive) body = '<p class="muted">Spectating.</p>';
-      else if (v.phase === 'night') {
-        if (you.role === 'mafia') {
-          const votes = Object.entries(v.mafiaVotes || {}).map(([m, t]) => `${esc(ctx.name(m))} → <b>${esc(ctx.name(t))}</b>`).join('<br>');
-          body = `<p>Choose who to eliminate tonight. If you disagree, one of your most-voted targets is chosen at random.</p>${playerChoices(ctx, v.alive, 'kill', v.myChoice, v.team)}${votes ? `<p class="small muted">Mafia votes:<br>${votes}</p>` : ''}`;
-        } else if (you.role === 'doctor') {
-          body = `<p>Choose someone to protect tonight.</p>${playerChoices(ctx, v.alive, 'save', v.myChoice)}`;
-        } else if (you.role === 'detective') {
-          body = `<p>Choose someone to investigate.</p>${playerChoices(ctx, v.alive, 'investigate', v.myChoice, [ctx.me])}`;
-        } else body = '<p class="muted">The night is quiet… wait while the special roles act.</p>';
-        if (v.myChoice) body += `<p class="small muted">Locked in: ${esc(ctx.name(v.myChoice))} (you can still change it).</p>`;
       } else {
         const voted = Object.keys(v.dayVotes || {}).length;
-        const tally = Object.entries(v.dayVotes || {}).map(([a, t]) => `${esc(ctx.name(a))} → ${t === 'skip' ? '<i>skip</i>' : `<b>${esc(ctx.name(t))}</b>`}`).join('<br>');
-        body = `<p>Vote someone out. Most votes is eliminated; a tie means nobody is.</p>
-          ${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} started the vote.</p>` : ''}
-          ${playerChoices(ctx, v.alive, 'vote', v.myChoice, [ctx.me])}
-          <div style="margin-top:8px">${actBtn('Skip vote', { type: 'vote', target: 'skip' }, { selected: v.myChoice === 'skip', cls: 'small' })}</div>
-          <p class="small muted">${voted}/${v.alive.length} voted${tally ? `<br>${tally}` : ''}</p>`;
+        const tallyHtml = Object.entries(v.dayVotes || {}).map(([a, t]) => `${esc(ctx.name(a))} → ${t === 'skip' ? '<i>skip</i>' : `<b>${esc(ctx.name(t))}</b>`}`).join('<br>');
+        out.push(`<div class="panel stack"><h2>🗳️ Day ${v.round}: the vote</h2>
+          ${you.alive
+            ? `<p>Who should leave town? Most votes is eliminated; a tie means nobody is.</p>
+               ${playerChoices(ctx, v.alive, 'vote', v.myChoice, [ctx.me])}
+               <div>${actBtn('Skip vote', { type: 'vote', target: 'skip' }, { selected: v.myChoice === 'skip', cls: 'small' })}</div>`
+            : '<p class="muted">The living are voting…</p>'}
+          <p class="small muted">${voted}/${v.alive.length} voted${tallyHtml ? `<br>${tallyHtml}` : ''}</p></div>`);
       }
-      if (body !== null) out.push(`<div class="panel"><h2>${phaseTitle}${v.dayStage === 'vote' ? ': vote' : ''}</h2>${body}</div>`);
     }
 
     if (v.findings && v.findings.length) {
       out.push(`<div class="panel"><h3>🔎 Your investigations</h3>${v.findings.map((f) => `<div>Night ${f.round}: ${esc(ctx.name(f.target))} is <b style="color:${f.isMafia ? 'var(--bad)' : 'var(--good)'}">${f.isMafia ? 'Mafia' : 'not Mafia'}</b></div>`).join('')}</div>`);
     }
 
-    out.push(`<div class="panel"><h3>Players</h3><div class="choices">${v.alive.concat(v.dead).map((id) => {
+    out.push(`<div class="panel"><h3>The townsfolk</h3><div class="choices">${v.alive.concat(v.dead).map((id) => {
       const dead = v.dead.includes(id);
-      const role = v.roles ? ` · ${esc(v.roles[id])}` : '';
-      return `<span class="badge ${dead ? '' : 'live'}">${dead ? '💀' : '🙂'} ${esc(ctx.name(id))}${role}</span>`;
+      const role = v.roles[id] ? ` · ${esc(v.roles[id])}` : '';
+      return `<span class="badge ${dead ? 'dead' : 'live'}">${dead ? '💀' : '🙂'} ${esc(ctx.name(id))}${role}</span>`;
     }).join('')}</div></div>`);
 
-    out.push(`<div class="panel"><h3>Story so far</h3><div class="log">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div></div>`);
+    out.push(`<details class="panel"><summary><b>Story so far</b></summary><div class="log" style="margin-top:8px">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div></details>`);
     return out.join('');
   }
 

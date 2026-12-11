@@ -20,6 +20,9 @@
     selectedGame: 'mafia',
     crossed: new Set(), // Secret Location notes
     guessMode: false, // spy has switched from notes to guessing
+    roleRevealed: false, // Mafia role card flipped
+    narrationSeen: null, // last narration id rendered (to animate new ones)
+    sceneKey: null, // last Mafia phase shown in the overlay
   };
 
   // ---------------- utilities ----------------
@@ -65,6 +68,9 @@
     document.getElementById('conn-text').textContent = 'Online';
     const res = await emit('hello', { token: store.token, name: store.name });
     if (!res.ok) return toast(res.error, true);
+    // A new version was deployed while this tab was open: reload to pick it up.
+    if (state.build && res.build !== state.build) return location.reload();
+    state.build = res.build;
     store.token = res.token;
     state.me = res.id;
     state.games = res.games;
@@ -84,7 +90,7 @@
     const path = roomCodeFromPath();
     if (path !== room.code) return;
     // Clear Secret Location notes whenever a new game starts.
-    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; }
+    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; }
     state.room = room;
     if (state.view !== 'room') renderRoomShell();
     updateRoom();
@@ -134,6 +140,7 @@
   // ---------------- home ----------------
   function renderHome() {
     state.view = 'home';
+    updateScene(null);
     state.room = null;
     const g = state.games.find((x) => x.id === state.selectedGame) || state.games[0];
     $app.innerHTML = `
@@ -296,6 +303,8 @@
 
     const panel = document.getElementById('game-panel');
     preserveInputs(panel, () => { panel.innerHTML = r.state === 'lobby' ? lobbyPanel(r, isHost) : gamePanel(r, isHost); });
+    if (r.view && r.view.narration) state.narrationSeen = r.view.narration.id;
+    updateScene(r);
     tickCountdowns();
   }
 
@@ -340,6 +349,8 @@
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
         guessMode: state.guessMode,
+        roleRevealed: state.roleRevealed,
+        narrationFresh: !!(r.view.narration && r.view.narration.id !== state.narrationSeen),
       });
     }
     if (isHost) {
@@ -349,6 +360,31 @@
         <button class="btn small" data-cmd="to-lobby">${r.state === 'ended' ? 'Back to lobby' : '⏹ End game'}</button></div>`;
     }
     return html;
+  }
+
+  // Mafia atmosphere: night/day backdrop and a title card whenever the phase changes.
+  function updateScene(r) {
+    const v = r && r.view;
+    const on = !!(v && r.gameType === 'mafia' && r.state !== 'lobby');
+    const body = document.body;
+    body.classList.toggle('mafia-mode', on);
+    body.classList.toggle('scene-night', on && v.phase === 'night');
+    body.classList.toggle('scene-day', on && v.phase === 'day');
+    body.classList.toggle('scene-over', on && v.phase === 'over');
+    if (!on) { state.sceneKey = null; return; }
+    const key = `${v.phase}-${v.round}-${v.dayStage || ''}`;
+    if (key === state.sceneKey) return;
+    state.sceneKey = key;
+    let icon, title, sub;
+    if (v.phase === 'night') [icon, title, sub] = ['🌙', `Night ${v.round}`, 'The town sleeps…'];
+    else if (v.phase === 'over') [icon, title, sub] = [v.winner === 'town' ? '🏘️' : '🔪', v.winner === 'town' ? 'The Town wins' : 'The Mafia win', 'The truth comes out'];
+    else if (v.dayStage === 'vote') [icon, title, sub] = ['🗳️', 'The vote', 'Who leaves town?'];
+    else [icon, title, sub] = ['☀️', `Day ${v.round}`, 'The town awakens'];
+    const el = document.getElementById('phase-overlay');
+    el.innerHTML = `<div class="po-icon">${icon}</div><div class="po-title">${esc(title)}</div><div class="po-sub">${esc(sub)}</div>`;
+    el.classList.remove('show');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('show');
   }
 
   function tickCountdowns() {
@@ -401,6 +437,10 @@
       case 'cross':
         if (state.crossed.has(val)) state.crossed.delete(val); else state.crossed.add(val);
         cmdEl.classList.toggle('crossed');
+        break;
+      case 'reveal-role':
+        state.roleRevealed = !state.roleRevealed;
+        updateRoom();
         break;
       case 'guess-mode':
         state.guessMode = !state.guessMode;
