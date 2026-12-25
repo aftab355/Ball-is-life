@@ -1,7 +1,8 @@
-// Tycoon Town: full-screen 3D client. Shares the party server, identity and rooms.
-import { createScene } from './scene.js';
+// Costa Fortuna: full-screen 3D client. Shares the party server, identity and rooms.
+import { createScene, TOKEN_KINDS, TOKEN_EMOJI } from './scene.js';
 
 const $ui = document.getElementById('ui');
+const $ribbon = document.getElementById('ribbon');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $m = (n) => '$' + Math.round(Number(n || 0)).toLocaleString('en-US');
 const store = {
@@ -10,14 +11,16 @@ const store = {
   get name() { return localStorage.getItem('pl_name') || ''; },
   set name(v) { localStorage.setItem('pl_name', v); },
 };
+const GROUP_ORDER = ['brown', 'sky', 'pink', 'orange', 'red', 'yellow', 'green', 'navy'];
 
 const state = {
-  me: null, build: null, catalog: null,
+  me: null, build: null, board: null,
   lobbies: [], room: null, view: null, shown: null,
   chat: [], unread: 0,
   drawer: null, // 'props' | 'trades' | 'log' | 'chat' | 'menu'
   selected: null, tradeWith: null, card: null,
   animating: false,
+  money: {}, // money currently displayed per player (animates towards the real value)
 };
 
 function toast(msg, isErr) {
@@ -30,10 +33,50 @@ function toast(msg, isErr) {
 
 // ---------- 3D scene ----------
 const scene = createScene(document.getElementById('stage'), document.getElementById('floats'), {
-  onTileClick: (i) => { state.selected = i; render(); },
+  onTileClick: (i) => { if (state.view) { state.selected = i; render(); } },
 });
-fetch('/api/tycoon/board').then((r) => r.json()).then((b) => scene.build(b));
+(async () => {
+  try { await Promise.race([document.fonts.load('700 40px Fredoka'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system font */ }
+  state.board = await (await fetch('/api/tycoon/board')).json();
+  scene.build(state.board);
+})();
 scene.setIdle(true);
+
+// ---------- announcement ribbons ----------
+const ribbonQueue = [];
+let ribbonBusy = false;
+function ribbon(title, sub, color) {
+  ribbonQueue.push({ title, sub, color });
+  if (ribbonQueue.length > 3) ribbonQueue.splice(0, ribbonQueue.length - 3);
+  if (!ribbonBusy) nextRibbon();
+}
+function nextRibbon() {
+  const r = ribbonQueue.shift();
+  if (!r) { ribbonBusy = false; return; }
+  ribbonBusy = true;
+  $ribbon.innerHTML = `<div class="ribbon-inner" style="--rc:${r.color}"><div class="ribbon-title">${esc(r.title)}</div>${r.sub ? `<div class="ribbon-sub">${esc(r.sub)}</div>` : ''}</div>`;
+  $ribbon.classList.remove('show'); void $ribbon.offsetWidth; $ribbon.classList.add('show');
+  setTimeout(nextRibbon, 1900);
+}
+// Turn new log lines into big moments.
+function ribbonsFor(entries) {
+  const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
+  const picks = [];
+  for (const { text } of entries) {
+    if (text.startsWith('🏠')) picks.push(['SOLD!', strip(text), '#18b46b']);
+    else if (text.startsWith('🔨 Sold!')) picks.push(['GOING, GOING, GONE!', strip(text).replace('Sold! ', ''), '#ff9f1c']);
+    else if (text.startsWith('🔨') && text.includes('auction')) picks.push(['AUCTION!', strip(text), '#ff9f1c']);
+    else if (text.startsWith('💸') && text.includes('rent')) picks.push(['RENT PAID', strip(text), '#ef233c']);
+    else if (text.startsWith('🚔')) picks.push(['BUSTED!', strip(text), '#3a5bff']);
+    else if (text.startsWith('🏗️')) picks.push(['NEW BUILDING!', strip(text), '#06d6a0']);
+    else if (text.startsWith('🏖️')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
+    else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
+    else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
+    else if (text.startsWith('🎲') && text.includes('doubles!') && !text.includes('Jail')) picks.push(['DOUBLES!', 'Roll again after this move', '#ff4fa3']);
+    else if (text.startsWith('🏆')) picks.push(['WINNER!', strip(text), '#ffb703']);
+  }
+  picks.slice(-3).forEach(([t, s, c]) => ribbon(t, s, c));
+}
 
 // ---------- socket ----------
 const socket = io({ transports: ['websocket', 'polling'] });
@@ -64,7 +107,7 @@ socket.on('room', (room) => {
   if (room.gameType !== 'tycoon') { location.href = `/room/${room.code}`; return; }
   state.room = room;
   if (room.view) queueView(room.view);
-  else { if (state.shown) scene.reset(); state.view = null; state.shown = null; render(); }
+  else { if (state.shown) scene.reset(); state.view = null; state.shown = null; scene.setIdle(true); render(); }
 });
 
 // ---------- routing ----------
@@ -75,7 +118,7 @@ async function route() {
   if (!state.me) return;
   const code = codeFromPath();
   if (!code) {
-    if (state.room) { emit('room:leave'); state.room = null; state.view = null; state.shown = null; state.chat = []; }
+    if (state.room) { emit('room:leave'); state.room = null; state.view = null; state.shown = null; state.chat = []; scene.reset(); }
     scene.setIdle(true);
     emit('lobbies:subscribe');
     return render();
@@ -87,13 +130,13 @@ async function route() {
 }
 
 // ---------- animating game updates ----------
-// Each update is replayed in order: dice tumble, pawn hops along the path, money pops, then the HUD.
+// Each update is replayed in order: dice tumble, pawn hops along the path, money pops, banners, then the HUD.
 let queue = Promise.resolve();
 function queueView(v) { queue = queue.then(() => applyView(v)).catch((e) => { console.error(e); state.animating = false; render(); }); }
 
 async function applyView(v) {
   let prev = state.shown;
-  if (prev && prev.gameId !== v.gameId) { scene.reset(); prev = null; state.card = null; }
+  if (prev && prev.gameId !== v.gameId) { scene.reset(); prev = null; state.card = null; state.money = {}; }
   state.view = v;
   const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
   if (!prev) {
@@ -101,6 +144,7 @@ async function applyView(v) {
     scene.sync(v, state.me, nameOf);
     if (v.turn && v.turn.dice) scene.showDice(v.turn.dice);
     scene.overview();
+    v.players.forEach((p) => { state.money[p.id] = p.money; });
     state.shown = v;
     return render();
   }
@@ -118,40 +162,60 @@ async function applyView(v) {
     if (p && v.trace.segs.length) scene.flash(p.pos);
     state.animating = false;
   }
-  // Money changes pop up over the pawns.
   for (const p of v.players) {
     const before = prev.players.find((x) => x.id === p.id);
     if (!before) continue;
     const passed = v.trace && v.trace.seq !== prev.rollSeq && v.trace.pid === p.id
       ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * 200 : 0;
-    const delta = p.money - before.money - passed; // Payday pops already played during the walk
+    const delta = p.money - before.money - passed;
     if (delta) scene.float(p.id, `${delta > 0 ? '+' : '−'}${$m(Math.abs(delta))}`, delta > 0 ? '#3ecf8e' : '#ff6b6b');
   }
+  const lastN = prev.log.length ? prev.log[prev.log.length - 1].n : 0;
+  ribbonsFor(v.log.filter((l) => l.n > lastN));
   if (v.lastCard && (!prev.lastCard || v.lastCard.n !== prev.lastCard.n)) {
     const c = v.lastCard;
     state.card = c;
-    // The card floats over the board without blocking anyone, then tidies itself away.
     setTimeout(() => { if (state.card === c) { state.card = null; render(); } }, 5000);
   }
   scene.sync(v, state.me, nameOf);
   if (v.turn && prev.turn && v.turn.pid !== prev.turn.pid && !v.over) {
-    await scene.sleep(500);
+    await scene.sleep(700);
     if (scene.follow) scene.overview();
   }
   state.shown = v;
   render();
 }
 
+// Money counters roll up and down like a game score.
+function tickMoney() {
+  const v = state.view;
+  if (v) {
+    for (const p of v.players) {
+      const cur = state.money[p.id] ?? p.money;
+      if (cur === p.money) continue;
+      const step = Math.max(1, Math.ceil(Math.abs(p.money - cur) / 12));
+      const next = cur < p.money ? Math.min(p.money, cur + step) : Math.max(p.money, cur - step);
+      state.money[p.id] = next;
+      const el = document.querySelector(`[data-money="${p.id}"]`);
+      if (el) { el.textContent = $m(next); el.classList.toggle('up', next < p.money || cur < next); el.classList.toggle('down', cur > next); }
+    }
+  }
+  requestAnimationFrame(tickMoney);
+}
+requestAnimationFrame(tickMoney);
+
 // ---------- rendering ----------
 const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
 const P = (id) => state.view && state.view.players.find((p) => p.id === id);
+const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return TOKEN_KINDS[Math.max(0, i) % TOKEN_KINDS.length]; };
 const btn = (label, payload, cls = '', extra = '') => `<button class="btn ${cls}" data-act='${esc(JSON.stringify(payload))}' ${extra}>${label}</button>`;
+const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🌴 Tycoon</span><span class="logo-main">COSTA FORTUNA</span></div>`;
 
 function render() {
   const code = codeFromPath();
   if (!code) return renderLanding();
   if (!store.name) return renderNamePrompt(code);
-  if (!state.room) { $ui.innerHTML = '<div class="center-card glass"><h2>Joining…</h2></div>'; return; }
+  if (!state.room) { $ui.innerHTML = `<div class="center-card glass">${logo()}<p class="muted">Joining…</p></div>`; return; }
   if (state.room.state === 'lobby' || !state.view) return renderWaiting();
   renderGame();
 }
@@ -160,27 +224,25 @@ function renderLanding() {
   $ui.innerHTML = `
     <div class="landing">
       <div class="glass landing-card">
-        <div class="brand">🏙️ Tycoon Town</div>
-        <p class="muted">The 3D property-trading game for friends. Roll, buy, build, trade and bankrupt each other. The website is the bank.</p>
+        ${logo('big')}
+        <p class="tagline">Buy up a tropical paradise. Build hotels on Diamond Isle, bankrupt your friends, rule the island.</p>
         <label class="field"><span>Your name</span><input id="name" maxlength="20" value="${esc(store.name)}" placeholder="Nickname" autocomplete="nickname"></label>
-        <div class="row">
-          <button class="btn primary big" data-cmd="create">🎲 Host a game</button>
-          <label class="row small"><input type="checkbox" id="public" checked> Public</label>
+        <button class="btn gold big" data-cmd="create">🎲 HOST A GAME</button>
+        <label class="row small" style="justify-content:center"><input type="checkbox" id="public" checked> List it publicly</label>
+        <form class="row join-row" data-form="join"><input id="code" maxlength="4" placeholder="CODE" style="text-transform:uppercase;letter-spacing:.25em;flex:1"><button class="btn">JOIN</button></form>
+        <div class="lobbies"><div class="section-title"><span class="pulse"></span>OPEN GAMES</div>
+          ${state.lobbies.length ? state.lobbies.map((l) => `<div class="lobby-row"><div><b>${esc(l.name)}</b><div class="small muted">Host ${esc(l.host)} · ${l.players}/${l.maxPlayers} players · ${l.state === 'lobby' ? 'waiting' : 'in game'}</div></div>
+            <button class="btn small ${l.state === 'lobby' ? 'green' : ''}" data-cmd="join" data-value="${l.code}" ${l.state !== 'lobby' || l.players >= l.maxPlayers ? 'disabled' : ''}>${l.state === 'lobby' ? 'JOIN' : 'PLAYING'}</button></div>`).join('')
+            : '<div class="small muted" style="padding:8px 0">No open games yet. Be the first to host!</div>'}
         </div>
-        <form class="row" data-form="join"><input id="code" maxlength="4" placeholder="CODE" style="text-transform:uppercase;letter-spacing:.2em;width:120px"><button class="btn">Join</button></form>
-        <div class="lobbies"><div class="small muted"><span class="pulse"></span>Open games</div>
-          ${state.lobbies.length ? state.lobbies.map((l) => `<div class="lobby-row"><div><b>${esc(l.name)}</b><div class="small muted">Host ${esc(l.host)} · ${l.players}/${l.maxPlayers} · ${l.state === 'lobby' ? 'waiting' : 'in game'}</div></div>
-            <button class="btn small ${l.state === 'lobby' ? 'primary' : ''}" data-cmd="join" data-value="${l.code}" ${l.state !== 'lobby' || l.players >= l.maxPlayers ? 'disabled' : ''}>${l.state === 'lobby' ? 'Join' : 'Playing'}</button></div>`).join('')
-            : '<div class="small muted" style="padding:8px 0">No open games yet. Host one!</div>'}
-        </div>
-        <a class="small muted" href="/">← Back to Party Lobby games</a>
+        <a class="small muted back" href="/">← More party games</a>
       </div>
     </div>`;
 }
 
 function renderNamePrompt(code) {
-  $ui.innerHTML = `<form class="center-card glass" data-form="name"><div class="brand">🏙️ Tycoon Town</div><p>Joining game <b>${esc(code)}</b></p>
-    <label class="field"><span>Your name</span><input id="name" maxlength="20" placeholder="Nickname" required autofocus></label><button class="btn primary big">Join game</button></form>`;
+  $ui.innerHTML = `<form class="center-card glass" data-form="name">${logo()}<p>You're invited to game <b>${esc(code)}</b></p>
+    <label class="field"><span>Your name</span><input id="name" maxlength="20" placeholder="Nickname" required autofocus></label><button class="btn gold big">JOIN GAME</button></form>`;
 }
 
 function optionsHtml(r, isHost) {
@@ -198,85 +260,108 @@ function renderWaiting() {
   const n = r.players.filter((p) => p.connected).length;
   $ui.innerHTML = `${topButtons()}
     <div class="landing"><div class="glass landing-card">
-      <div class="brand">🏙️ ${esc(r.name)}</div>
-      <div class="row"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Copy invite link</button></div>
-      <div class="players-list">${r.players.map((p) => `<div class="row"><span class="dot" style="background:${p.connected ? '#3ecf8e' : '#777'}"></span>${esc(p.name)}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}
+      ${logo()}
+      <div class="row" style="justify-content:center"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Invite link</button></div>
+      <div class="section-title">TYCOONS (${n}/${r.maxPlayers})</div>
+      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
+        ${p.connected ? '<span class="ready">READY</span>' : '<span class="muted small">offline</span>'}
         ${isHost && p.id !== state.me ? `<button class="btn tiny" data-cmd="kick" data-value="${p.id}">✕</button>` : ''}</div>`).join('')}</div>
       <div class="stack">${optionsHtml(r, isHost)}</div>
       ${isHost ? `<label class="row small"><input type="checkbox" data-cmd="public" ${r.isPublic ? 'checked' : ''}> Listed publicly</label>
-        <button class="btn primary big" data-cmd="start" ${n < 2 ? 'disabled' : ''}>▶ Start game (${n} player${n === 1 ? '' : 's'})</button>
-        ${n < 2 ? '<div class="small muted">Waiting for at least one more player. Share the invite link!</div>' : ''}`
-        : '<div class="muted">Waiting for the host to start…</div>'}
+        <button class="btn gold big" data-cmd="start" ${n < 2 ? 'disabled' : ''}>▶ START GAME</button>
+        ${n < 2 ? '<div class="small muted center">Waiting for at least one more tycoon. Share the invite link!</div>' : ''}`
+        : '<div class="muted center">Waiting for the host to start…</div>'}
     </div></div>${renderDrawerHtml()}`;
 }
 
 function topButtons() {
   const r = state.room;
   const isHost = r && r.hostId === state.me;
+  const v = state.view;
   return `<div class="topbar">
     <button class="btn icon" data-cmd="leave" title="Leave">⬅</button>
+    ${v ? logo('mini') : ''}
     ${r ? `<span class="code small-code">${r.code}</span>` : ''}
+    ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
+    ${v && v.pot ? `<span class="chip">🏖️ Pot ${$m(v.pot)}</span>` : ''}
     <div class="spacer"></div>
-    ${state.view ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
-      <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${state.view.trades.some((t) => t.to === state.me) ? '<i class="badge-dot"></i>' : ''}</button>
+    ${v ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
+      <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>
       <button class="btn icon" data-cmd="drawer" data-value="log" title="What happened">📜</button>` : ''}
-    <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat" id="chat-btn">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
-    ${state.view ? `<button class="btn icon ${scene.follow ? 'on' : ''}" data-cmd="follow" title="Camera follows the action">🎥</button>
-      <button class="btn icon" data-cmd="findme" title="Find my pawn">📍</button>
-      <button class="btn icon" data-cmd="overview" title="Whole board">🗺️</button>` : ''}
+    <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
+    ${v ? `<button class="btn icon ${scene.follow ? 'on' : ''}" data-cmd="follow" title="Camera follows the action">🎥</button>
+      <button class="btn icon" data-cmd="findme" title="Find my piece">📍</button>
+      <button class="btn icon" data-cmd="overview" title="Whole island">🗺️</button>` : ''}
     <button class="btn icon" data-cmd="fullscreen" title="Full screen">⛶</button>
-    ${isHost && state.view ? '<button class="btn icon" data-cmd="drawer" data-value="menu" title="Host menu">⚙️</button>' : ''}
+    ${isHost && v ? '<button class="btn icon" data-cmd="drawer" data-value="menu" title="Host menu">⚙️</button>' : ''}
   </div>`;
 }
 function renderTopButtons() { const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
 
+// Bottom player panels: piece, name, money, and a strip of the colour sets they own.
 function playersBar(v) {
-  return `<div class="players-bar">${v.players.map((p) => `
-    <div class="pcard ${v.turn.pid === p.id && !v.over ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}">
-      <span class="pdot"></span><div><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}</div>
-      <div class="pmoney">${p.bankrupt ? '💀 out' : $m(p.money)}</div></div>
-      ${!p.bankrupt && p.id !== state.me && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn tiny" data-cmd="trade" data-value="${p.id}" title="Trade">🤝</button>` : ''}
-    </div>`).join('')}</div>`;
+  const groups = {};
+  v.board.forEach((sp, i) => { if (sp.group) (groups[sp.group] = groups[sp.group] || []).push(i); });
+  return `<div class="pbar">${v.players.map((p) => {
+    const sets = GROUP_ORDER.map((g) => `<span class="set">${groups[g].map((i) => `<i style="${v.owner[i] === p.id ? `background:${v.board[i].color};border-color:${v.board[i].color}` : ''}"></i>`).join('')}</span>`).join('');
+    const extras = v.board.map((sp, i) => (v.owner[i] === p.id && (sp.type === 'transit' || sp.type === 'utility') ? sp.icon : '')).join('');
+    const turn = v.turn.pid === p.id && !v.over;
+    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}">
+      ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}
+      <div class="avatar">${TOKEN_EMOJI[kindOf(p.id)]}</div>
+      <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>
+        <div class="pmoney" data-money="${p.id}">${p.bankrupt ? '💀 OUT' : $m(state.money[p.id] ?? p.money)}</div>
+        <div class="sets">${sets}<span class="extras">${extras}</span></div></div>
+      ${!p.bankrupt && p.id !== state.me && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn tiny trade-btn" data-cmd="trade" data-value="${p.id}" title="Trade">🤝</button>` : ''}
+    </div>`;
+  }).join('')}</div>`;
 }
 
 const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-function actionPanel(v) {
+function deedMini(sp) {
+  return `<div class="deed-mini" style="--c:${sp.color || '#5b6478'}"><div class="dm-head">${sp.color ? 'TITLE DEED' : esc(sp.icon || '')}</div><div class="dm-name">${esc(sp.name)}</div>
+    <div class="dm-rent">${sp.type === 'prop' ? `Rent ${$m(sp.rents[0])} · Hotel ${$m(sp.rents[5])}` : sp.type === 'transit' ? 'Transit · rent $25–$200' : 'Utility · dice × 4 or × 10'}</div></div>`;
+}
+
+function actionDock(v) {
   const me = P(state.me);
   const t = v.turn;
   const cur = P(t.pid);
   const sp = v.board[cur.pos];
   if (v.over) return '';
-  if (state.animating) return `<div class="action glass"><div class="muted">🎲 ${esc(nameOf(t.pid))} is moving…</div></div>`;
-  const header = `<div class="turn-line"><span class="pdot" style="--c:${cur.color}"></span>${t.pid === state.me ? '<b>Your turn</b>' : `<b>${esc(nameOf(t.pid))}</b>'s turn`}${t.dice ? ` <span class="dice-txt">${DIE[t.dice[0]]}${DIE[t.dice[1]]}</span>` : ''}</div>`;
-  let body = '';
+  if (state.animating) return `<div class="dock"><div class="pill">🎲 ${esc(nameOf(t.pid))} is on the move…</div></div>`;
   const myDebt = v.debts.find((d) => d.pid === state.me);
   if (myDebt) {
-    body = `<div class="alert">You owe <b>${$m(myDebt.amount)}</b> for ${esc(myDebt.why)}. Cash ${$m(me.money)}. You can raise up to ${$m(v.myRaise)} by selling buildings or mortgaging (🏠 button).</div>
-      <div class="row">${btn(`Pay ${$m(myDebt.amount)}`, { type: 'payDebt' }, 'primary', me.money < myDebt.amount ? 'disabled' : '')}${btn('💀 Go bankrupt', { type: 'bankrupt' }, 'danger', `data-confirm="${me.money + v.myRaise >= myDebt.amount ? 'You could still raise enough. Really give up?' : 'Declare bankruptcy?'}"`)}</div>`;
-  } else if (v.debts.length) {
-    body = `<div class="muted">⏳ Waiting for ${esc(nameOf(v.debts[0].pid))} to raise ${$m(v.debts[0].amount)}…</div>`;
-  } else if (v.auction) {
-    const a = v.auction;
-    const can = me && !me.bankrupt;
-    body = `<div class="alert">🔨 <b>Auction: ${esc(v.board[a.space].name)}</b> <span class="muted small">(list ${$m(v.board[a.space].price)})</span><br>
-      ${a.bidder ? `Top bid <b>${$m(a.high)}</b> by ${esc(nameOf(a.bidder))}` : 'No bids yet'} · <span class="timer" data-countdown="${a.endsAt}">--</span></div>
-      ${can ? `<div class="row">${[10, 50, 100].map((inc) => btn(`+${inc} → ${$m(a.high + inc)}`, { type: 'bid', amount: a.high + inc }, 'small', me.money < a.high + inc ? 'disabled' : '')).join('')}</div>` : ''}`;
-  } else if (t.pid === state.me) {
-    if (t.stage === 'roll') {
-      body = me.jail
-        ? `<div class="small">🚔 In Jail (try ${me.jail} of 3)</div><div class="row">${btn('🎲 Roll for doubles', { type: 'roll' }, 'primary big')}${btn(`Pay ${$m(v.jailFine)}`, { type: 'payJail' }, '', me.money < v.jailFine ? 'disabled' : '')}${me.jailCards ? btn('🔑 Use card', { type: 'useJailCard' }) : ''}</div>`
-        : `<div class="row">${btn(t.dice && t.again ? '🎲 Doubles! Roll again' : '🎲 Roll the dice', { type: 'roll' }, 'primary big roll')}</div>`;
-    } else if (t.stage === 'buy') {
-      body = `<div class="buy-card" style="--c:${sp.color || '#888'}"><div class="buy-bar"></div><div class="buy-name">${esc(sp.name)}</div><div class="small muted">${sp.type === 'prop' ? `Rent from ${$m(sp.rents[0])}` : sp.type === 'transit' ? 'Transit stop' : 'Utility'}</div></div>
-        <div class="row">${btn(`Buy for ${$m(sp.price)}`, { type: 'buy' }, 'primary big', me.money < sp.price ? 'disabled' : '')}${btn('Auction it', { type: 'decline' })}</div>`;
-    } else if (t.stage === 'end') {
-      body = `<div class="row">${btn('End turn ➡', { type: 'endTurn' }, 'primary big')}</div>`;
-    }
-  } else {
-    const what = { roll: 'to roll', buy: `to decide on ${esc(sp.name)}`, end: 'to finish their turn' }[t.stage] || '';
-    body = `<div class="muted">Waiting for ${esc(nameOf(t.pid))} ${what}…</div>`;
+    return `<div class="dock"><div class="panel-card glass warn"><div class="pc-title">💸 YOU OWE ${$m(myDebt.amount)}</div>
+      <div class="small">For ${esc(myDebt.why)}. Cash ${$m(me.money)}. Sell buildings or mortgage (🏠) to raise up to ${$m(v.myRaise)}.</div>
+      <div class="row center">${btn(`PAY ${$m(myDebt.amount)}`, { type: 'payDebt' }, 'green', me.money < myDebt.amount ? 'disabled' : '')}${btn('💀 BANKRUPT', { type: 'bankrupt' }, 'danger', `data-confirm="${me.money + v.myRaise >= myDebt.amount ? 'You could still raise enough. Really give up?' : 'Declare bankruptcy?'}"`)}</div></div></div>`;
   }
-  return `<div class="action glass">${header}${body}</div>`;
+  if (v.debts.length) return `<div class="dock"><div class="pill">⏳ Waiting for ${esc(nameOf(v.debts[0].pid))} to raise ${$m(v.debts[0].amount)}…</div></div>`;
+  if (v.auction) {
+    const a = v.auction;
+    const asp = v.board[a.space];
+    const can = me && !me.bankrupt;
+    return `<div class="dock"><div class="panel-card glass auction">
+      <div class="pc-title">🔨 AUCTION</div>${deedMini(asp)}
+      <div class="bid"><div class="small muted">${a.bidder ? `Top bid by ${esc(nameOf(a.bidder))}` : 'No bids yet'}</div><div class="bid-amount">${$m(a.high)}</div><div class="timer big-timer" data-countdown="${a.endsAt}">--</div></div>
+      ${can ? `<div class="row center">${[10, 50, 100].map((inc) => btn(`+${inc}`, { type: 'bid', amount: a.high + inc }, 'orange', me.money < a.high + inc ? 'disabled' : '')).join('')}</div>` : ''}</div></div>`;
+  }
+  if (t.pid === state.me) {
+    if (t.stage === 'roll') {
+      if (me.jail) {
+        return `<div class="dock"><div class="panel-card glass"><div class="pc-title">🚔 IN JAIL · TRY ${me.jail}/3</div>
+          <div class="row center">${btn('🎲 ROLL DOUBLES', { type: 'roll' }, 'gold')}${btn(`PAY ${$m(v.jailFine)}`, { type: 'payJail' }, '', me.money < v.jailFine ? 'disabled' : '')}${me.jailCards ? btn('🔑 USE CARD', { type: 'useJailCard' }, 'green') : ''}</div></div></div>`;
+      }
+      return `<div class="dock">${btn(`<span class="dice-ico">🎲</span><span>${t.dice && t.again ? 'AGAIN!' : 'ROLL'}</span>`, { type: 'roll' }, 'roll-btn')}</div>`;
+    }
+    if (t.stage === 'buy') {
+      return `<div class="dock"><div class="panel-card glass buy">${deedMini(sp)}
+        <div class="row center">${btn(`BUY ${$m(sp.price)}`, { type: 'buy' }, 'green big', me.money < sp.price ? 'disabled' : '')}${btn('AUCTION', { type: 'decline' }, 'orange')}</div></div></div>`;
+    }
+    if (t.stage === 'end') return `<div class="dock">${btn('END TURN ➜', { type: 'endTurn' }, 'blue big')}</div>`;
+  }
+  const what = { roll: 'is about to roll', buy: `is deciding on ${esc(sp.name)}`, end: 'is finishing their turn' }[t.stage] || '';
+  return `<div class="dock"><div class="pill"><span class="avatar sm" style="--c:${cur.color}">${TOKEN_EMOJI[kindOf(t.pid)]}</span> ${esc(nameOf(t.pid))} ${what}${t.dice ? ` · ${DIE[t.dice[0]]}${DIE[t.dice[1]]}` : ''}</div></div>`;
 }
 
 function propertyModal(v, i) {
@@ -284,25 +369,27 @@ function propertyModal(v, i) {
   const owner = v.owner[i];
   const h = v.houses[i] || 0;
   const mine = owner === state.me;
-  const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to scoop the Chill Zone pot.',
-    gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)}.` }[sp.type];
-  const labels = ['Rent', '1 house', '2 houses', '3 houses', '4 houses', 'Hotel'];
+  const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to scoop the Beach Cabana pot of taxes and fines.',
+    gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)} to the island.` }[sp.type];
+  const labels = ['Rent', 'With 1 house', 'With 2 houses', 'With 3 houses', 'With 4 houses', 'With a HOTEL'];
   let table = '';
-  if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}${k === 0 ? ' <span class="muted">(×2 full set)</span>' : ''}</td><td>${$m(r)}</td></tr>`).join('') + `<tr><td>House cost</td><td>${$m(sp.house)}</td></tr>`;
-  if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>${k + 1} stop${k ? 's' : ''} owned</td><td>${$m(r)}</td></tr>`).join('');
-  if (sp.type === 'utility') table = '<tr><td>Dice × 4 (× 10 with both)</td><td></td></tr>';
+  if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}</td><td>${$m(r)}</td></tr>`).join('')
+    + `<tr class="note"><td colspan="2">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td>${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
+  if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${$m(r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
+  if (sp.type === 'utility') table = '<tr><td>One utility owned</td><td>dice × 4</td></tr><tr><td>Both utilities owned</td><td>dice × 10</td></tr>';
   const buttons = mine ? [
-    sp.type === 'prop' && h < 5 ? btn(h === 4 ? `🏨 Hotel ${$m(sp.house)}` : `🏠 House ${$m(sp.house)}`, { type: 'build', space: i }, 'small') : '',
-    sp.type === 'prop' && h > 0 ? btn(`Sell +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small') : '',
-    !v.mortgaged[i] ? btn(`🏦 Mortgage +${$m(sp.price / 2)}`, { type: 'mortgage', space: i }, 'small') : btn(`Unmortgage ${$m(Math.ceil(sp.price * 0.55))}`, { type: 'unmortgage', space: i }, 'small'),
+    sp.type === 'prop' && h < 5 ? btn(h === 4 ? `🏨 BUILD HOTEL ${$m(sp.house)}` : `🏠 BUILD HOUSE ${$m(sp.house)}`, { type: 'build', space: i }, 'green small') : '',
+    sp.type === 'prop' && h > 0 ? btn(`SELL +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small') : '',
+    !v.mortgaged[i] ? btn(`MORTGAGE +${$m(sp.price / 2)}`, { type: 'mortgage', space: i }, 'small') : btn(`UNMORTGAGE ${$m(Math.ceil(sp.price * 0.55))}`, { type: 'unmortgage', space: i }, 'small'),
   ].join('') : '';
-  return `<div class="modal-bg" data-cmd="close"></div><div class="modal glass deed" style="--c:${sp.color || '#666'}">
-    <div class="deed-bar">${sp.color ? '' : `<span style="font-size:28px">${sp.icon || ''}</span>`}<div>${esc(sp.name)}</div></div>
+  const ownerP = owner && P(owner);
+  return `<div class="modal-bg" data-cmd="close"></div><div class="modal deed" style="--c:${sp.color || '#5b6478'}">
+    <div class="deed-head">${sp.color ? '<div class="deed-label">TITLE DEED</div>' : `<div class="deed-icon">${sp.icon || ''}</div>`}<div class="deed-name">${esc(sp.name)}</div></div>
     <div class="deed-body">
-      ${sp.price ? `<div class="small">${owner ? `Owned by <b>${esc(nameOf(owner))}</b>${v.mortgaged[i] ? ' · mortgaged (no rent)' : ''}${h ? ` · ${h === 5 ? 'hotel' : `${h} house${h > 1 ? 's' : ''}`}` : ''}` : `For sale · ${$m(sp.price)}`}</div>` : `<div>${info}</div>`}
+      ${sp.price ? `<div class="deed-owner">${ownerP ? `<span class="avatar sm" style="--c:${ownerP.color}">${TOKEN_EMOJI[kindOf(owner)]}</span> Owned by <b>${esc(nameOf(owner))}</b>${v.mortgaged[i] ? ' · <span class="mort">MORTGAGED</span>' : ''}${h ? ` · ${h === 5 ? '🏨 hotel' : '🏠'.repeat(h)}` : ''}` : `<span class="forsale">FOR SALE · ${$m(sp.price)}</span>`}</div>` : `<div class="center">${info}</div>`}
       ${table ? `<table class="deed-table">${table}</table>` : ''}
-      ${buttons ? `<div class="row">${buttons}</div>` : ''}
-      <div class="row"><div class="spacer"></div><button class="btn small" data-cmd="close">Close</button></div>
+      ${buttons ? `<div class="row center">${buttons}</div>` : ''}
+      <button class="btn small" data-cmd="close" style="align-self:center">CLOSE</button>
     </div></div>`;
 }
 
@@ -311,27 +398,27 @@ function tradeModal(v, pid) {
   const me = P(state.me);
   const tradable = (owner) => Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === owner)
     .filter((i) => { const g = v.board[i].group; return !g || v.board.every((b, j) => b.group !== g || !(v.houses[j] > 0)); });
-  const list = (owner, side) => tradable(owner).map((i) => `<label class="check"><input type="checkbox" data-tt="${side}" value="${i}"><span class="sw" style="background:${v.board[i].color || '#666'}"></span>${esc(v.board[i].name)}${v.mortgaged[i] ? ' <span class="muted">(M)</span>' : ''}</label>`).join('') || '<div class="muted small">Nothing tradable</div>';
+  const list = (owner, side) => tradable(owner).map((i) => `<label class="check"><input type="checkbox" data-tt="${side}" value="${i}"><span class="sw" style="background:${v.board[i].color || '#5b6478'}"></span>${esc(v.board[i].name)}${v.mortgaged[i] ? ' <span class="muted">(M)</span>' : ''}</label>`).join('') || '<div class="muted small">Nothing tradable</div>';
   return `<div class="modal-bg" data-cmd="close"></div><div class="modal glass">
-    <h3>🤝 Trade with ${esc(nameOf(pid))}</h3>
+    <div class="pc-title">🤝 TRADE WITH ${esc(nameOf(pid).toUpperCase())}</div>
     <div class="trade-cols">
-      <div><b>You give</b>${list(state.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input id="give-money" inputmode="numeric" placeholder="0"></label></div>
-      <div><b>You get</b>${list(pid, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input id="get-money" inputmode="numeric" placeholder="0"></label></div>
+      <div><div class="section-title">YOU GIVE</div>${list(state.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input id="give-money" inputmode="numeric" placeholder="0"></label></div>
+      <div><div class="section-title">YOU GET</div>${list(pid, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input id="get-money" inputmode="numeric" placeholder="0"></label></div>
     </div>
-    <div class="row"><span class="small muted">Streets with buildings can't be traded.</span><div class="spacer"></div><button class="btn" data-cmd="close">Cancel</button><button class="btn primary" data-cmd="send-trade" data-value="${pid}">Send offer</button></div></div>`;
+    <div class="row"><span class="small muted">Streets with buildings can't be traded.</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
 }
 
 function cardModal(c) {
   return `<div class="surprise" data-cmd="close-card"><div class="surprise-inner">
-    <div class="surprise-head">🎁 SURPRISE!</div><div class="surprise-text">${esc(c.text)}</div><div class="small">${esc(nameOf(c.pid))} drew this · tap to close</div></div></div>`;
+    <div class="surprise-head">🎁 SURPRISE!</div><div class="surprise-text">${esc(c.text)}</div><div class="small">${esc(nameOf(c.pid))} drew this</div></div></div>`;
 }
 
 function overModal(v) {
   const isHost = state.room.hostId === state.me;
   return `<div class="modal-bg"></div><div class="modal glass over">
-    <div class="brand">🏆 ${esc(nameOf(v.winner))} wins!</div><p class="muted">The Tycoon of the Town.</p>
-    <table class="deed-table">${v.standings.map((s, k) => `<tr><td>${k + 1}. ${esc(nameOf(s.id))}${s.out ? ' 💀' : ''}</td><td>${s.out ? 'bankrupt' : $m(s.worth)}</td></tr>`).join('')}</table>
-    ${isHost ? `<div class="row"><button class="btn primary" data-cmd="start">🔁 Play again</button><button class="btn" data-cmd="to-lobby">Back to lobby</button></div>` : '<p class="small muted">Waiting for the host…</p>'}</div>`;
+    <div class="trophy">🏆</div><div class="pc-title">${esc(nameOf(v.winner).toUpperCase())} RULES COSTA FORTUNA!</div>
+    <table class="deed-table">${v.standings.map((s, k) => `<tr><td>${['🥇', '🥈', '🥉'][k] || `${k + 1}.`} ${esc(nameOf(s.id))}</td><td>${s.out ? '💀 bankrupt' : $m(s.worth)}</td></tr>`).join('')}</table>
+    ${isHost ? `<div class="row center"><button class="btn gold" data-cmd="start">🔁 PLAY AGAIN</button><button class="btn" data-cmd="to-lobby">LOBBY</button></div>` : '<p class="small muted">Waiting for the host…</p>'}</div>`;
 }
 
 function renderDrawerHtml() {
@@ -339,26 +426,26 @@ function renderDrawerHtml() {
   if (!state.drawer) return '';
   let body = '';
   if (state.drawer === 'chat') {
-    body = `<h3>💬 Chat</h3><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
-      <form class="row" data-form="chat"><input id="chat-input" maxlength="300" placeholder="Say something…" autocomplete="off" style="flex:1"><button class="btn">Send</button></form>`;
+    body = `<div class="pc-title">💬 CHAT</div><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
+      <form class="row" data-form="chat"><input id="chat-input" maxlength="300" placeholder="Say something…" autocomplete="off" style="flex:1"><button class="btn">SEND</button></form>`;
   } else if (state.drawer === 'log' && v) {
-    body = `<h3>📜 What happened</h3><div class="log">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div>`;
+    body = `<div class="pc-title">📜 WHAT HAPPENED</div><div class="log">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div>`;
   } else if (state.drawer === 'props' && v) {
     const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === state.me).sort((a, b) => a - b);
-    body = `<h3>🏠 Your properties</h3>${mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
-      return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''}" data-cmd="select" data-value="${i}"><span class="sw" style="background:${sp.color || '#666'}"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
-      + '<p class="small muted">Tap a property (or its tile) to build, sell or mortgage. Own a whole colour set to build.</p>'
+    body = `<div class="pc-title">🏠 YOUR PROPERTIES</div>${mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
+      return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''}" data-cmd="select" data-value="${i}" style="--c:${sp.color || '#5b6478'}"><span class="sw"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
+      + '<p class="small muted">Tap a property (or its tile on the board) to build, sell or mortgage. Own a whole colour set to build.</p>'
       : '<p class="muted">Nothing yet. Land on a street and buy it!</p>'}`;
   } else if (state.drawer === 'trades' && v) {
     const side = (x) => [x.money ? $m(x.money) : null, ...x.props.map((i) => esc(v.board[i].name))].filter(Boolean).join(' + ') || 'nothing';
     const inc = v.trades.filter((t) => t.to === state.me);
     const out = v.trades.filter((t) => t.from === state.me);
-    body = `<h3>🤝 Trades</h3>${inc.map((t) => `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
-        <div class="row">${btn('✅ Accept', { type: 'acceptTrade', id: t.id }, 'primary small')}${btn('Decline', { type: 'declineTrade', id: t.id }, 'small')}</div></div>`).join('')}
-      ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('Withdraw', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
-      ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 next to a player at the top to make one.</p>' : ''}`;
+    body = `<div class="pc-title">🤝 TRADES</div>${inc.map((t) => `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
+        <div class="row">${btn('✅ ACCEPT', { type: 'acceptTrade', id: t.id }, 'green small')}${btn('DECLINE', { type: 'declineTrade', id: t.id }, 'small')}</div></div>`).join('')}
+      ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('WITHDRAW', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
+      ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 on a player panel at the bottom to make one.</p>' : ''}`;
   } else if (state.drawer === 'menu') {
-    body = `<h3>⚙️ Host</h3><div class="stack"><button class="btn" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>`;
+    body = `<div class="pc-title">⚙️ HOST</div><div class="stack"><button class="btn" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>`;
   }
   return `<div class="drawer glass"><button class="btn tiny close-x" data-cmd="drawer" data-value="">✕</button>${body}</div>`;
 }
@@ -378,10 +465,9 @@ function renderGame() {
   const saved = {};
   document.querySelectorAll('#ui input[id]').forEach((el) => { saved[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
   const checks = [...document.querySelectorAll('#ui input[data-tt]:checked')].map((x) => `${x.dataset.tt}-${x.value}`);
-  $ui.innerHTML = `${topButtons()}${playersBar(v)}
-    ${v.endsAt && !v.over ? `<div class="clock glass">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></div>` : ''}
-    ${v.pot ? `<div class="pot glass">🛋️ Pot ${$m(v.pot)}</div>` : ''}
-    ${actionPanel(v)}
+  $ui.innerHTML = `${topButtons()}
+    ${actionDock(v)}
+    ${playersBar(v)}
     ${renderDrawerHtml()}
     ${state.selected != null ? propertyModal(v, state.selected) : ''}
     ${state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : ''}
@@ -420,7 +506,7 @@ document.addEventListener('click', async (e) => {
       if (!name) return toast('Pick a name first.', true);
       store.name = name.slice(0, 20);
       await emit('setName', { name: store.name });
-      const r = await call('room:create', { gameType: 'tycoon', name: `${store.name}'s Tycoon Town`, isPublic: document.getElementById('public').checked });
+      const r = await call('room:create', { gameType: 'tycoon', name: `${store.name}'s island`, isPublic: document.getElementById('public').checked });
       if (r.ok) go(`/tycoon/room/${r.code}`);
       break;
     }

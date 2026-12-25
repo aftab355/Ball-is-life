@@ -157,8 +157,8 @@
       </section>
 
       <a class="tycoon-banner" href="/tycoon">
-        <div class="tb-emoji">🏙️</div>
-        <div><div class="tb-title">Tycoon Town</div><div class="tb-sub">The full-screen 3D property-trading board game. Roll, buy, build, trade, bankrupt your friends.</div></div>
+        <div class="tb-emoji">🏝️</div>
+        <div><div class="tb-title">Costa Fortuna</div><div class="tb-sub">The full-screen 3D property-trading game in a tropical island city. Roll, buy, build hotels, trade, bankrupt your friends.</div></div>
         <span class="btn primary">Play in 3D →</span>
       </a>
 

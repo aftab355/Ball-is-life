@@ -21,6 +21,8 @@ function createApp() {
   app.use(express.static(path.join(__dirname, '..', 'public')));
   // Three.js for the 3D Tycoon Town board, served from the installed package.
   app.use('/vendor/three', express.static(path.join(__dirname, '..', 'node_modules', 'three'), { maxAge: '7d' }));
+  // Fredoka (SIL Open Font License) for the game's UI.
+  app.use('/vendor/fonts', express.static(path.join(__dirname, '..', 'node_modules', '@fontsource', 'fredoka', 'files'), { maxAge: '30d' }));
   app.get('/api/games', (_req, res) => res.json(games.catalog));
   app.get('/api/tycoon/board', (_req, res) => res.json(games.byId.tycoon.BOARD));
   app.get('/healthz', (_req, res) => res.send('ok'));

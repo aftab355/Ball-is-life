@@ -23,12 +23,12 @@ function setup(n = 3, options = {}) {
 
 test('tycoon: roll, move, buy, then end turn passes to the next player', () => {
   const { ctx, s, first } = setup();
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx)); // 3 -> Pigeon Square
-  assert.strictEqual(P(s, first).pos, idx('Pigeon Square'));
+  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx)); // 3 -> Pelican Pier
+  assert.strictEqual(P(s, first).pos, idx('Pelican Pier'));
   assert.strictEqual(s.turn.stage, 'buy');
   assert.throws(() => g.action(s, first, { type: 'endTurn' }, ctx), /can't end/);
   g.action(s, first, { type: 'buy' }, ctx);
-  assert.strictEqual(s.owner[idx('Pigeon Square')], first);
+  assert.strictEqual(s.owner[idx('Pelican Pier')], first);
   assert.strictEqual(P(s, first).money, 1440);
   assert.strictEqual(s.turn.stage, 'end');
   g.action(s, first, { type: 'endTurn' }, ctx);
@@ -37,8 +37,8 @@ test('tycoon: roll, move, buy, then end turn passes to the next player', () => {
 
 test('tycoon: rent doubles with a full set, houses must be built evenly, hotels max out', () => {
   const { ctx, s, first } = setup();
-  const a = idx('Dumpster Alley');
-  const b = idx('Pigeon Square');
+  const a = idx('Driftwood Row');
+  const b = idx('Pelican Pier');
   s.owner[a] = first;
   assert.strictEqual(g.rentFor(s, a, 7), 5);
   s.owner[b] = first;
@@ -59,8 +59,8 @@ test('tycoon: rent doubles with a full set, houses must be built evenly, hotels 
 test('tycoon: landing on an owned street pays rent automatically; transit rent scales', () => {
   const { ctx, s, first } = setup(2);
   const other = s.players.find((p) => p.id !== first).id;
-  s.owner[idx('Bus Depot')] = other;
-  s.owner[idx('Ferry Port')] = other;
+  s.owner[idx('Seaplane Dock')] = other;
+  s.owner[idx('Cable Car Line')] = other;
   withDice([2, 3], () => g.action(s, first, { type: 'roll' }, ctx)); // 5 -> Bus Depot
   assert.strictEqual(P(s, first).money, 1450);
   assert.strictEqual(P(s, other).money, 1550);
@@ -69,11 +69,11 @@ test('tycoon: landing on an owned street pays rent automatically; transit rent s
 test('tycoon: unaffordable rent becomes a debt; bankruptcy hands everything to the creditor', () => {
   const { ctx, s, first } = setup(3);
   const other = s.players.find((p) => p.id !== first).id;
-  const target = idx('Pigeon Square');
-  s.owner[idx('Dumpster Alley')] = other; s.owner[target] = other;
-  s.houses[idx('Dumpster Alley')] = 5; s.houses[target] = 5;
+  const target = idx('Pelican Pier');
+  s.owner[idx('Driftwood Row')] = other; s.owner[target] = other;
+  s.houses[idx('Driftwood Row')] = 5; s.houses[target] = 5;
   P(s, first).money = 100;
-  s.owner[idx('Laundromat')] = first;
+  s.owner[idx('Lagoon Promenade')] = first;
   withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx));
   assert.strictEqual(s.debts.length, 1);
   assert.strictEqual(s.debts[0].amount, 275);
@@ -81,7 +81,7 @@ test('tycoon: unaffordable rent becomes a debt; bankruptcy hands everything to t
   assert.throws(() => g.action(s, first, { type: 'payDebt' }, ctx), /need/);
   g.action(s, first, { type: 'bankrupt' }, ctx);
   assert.ok(P(s, first).bankrupt);
-  assert.strictEqual(s.owner[idx('Laundromat')], other, 'assets go to the creditor');
+  assert.strictEqual(s.owner[idx('Lagoon Promenade')], other, 'assets go to the creditor');
   assert.strictEqual(P(s, other).money, 1600);
   assert.notStrictEqual(s.turn.pid, first);
   assert.strictEqual(s.over, false);
@@ -90,13 +90,13 @@ test('tycoon: unaffordable rent becomes a debt; bankruptcy hands everything to t
 test('tycoon: raising money by mortgaging pays off a debt', () => {
   const { ctx, s, first } = setup(2);
   const other = s.players.find((p) => p.id !== first).id;
-  s.owner[idx('Pigeon Square')] = other;
-  s.owner[idx('Dumpster Alley')] = other;
-  s.houses[idx('Pigeon Square')] = 3; s.houses[idx('Dumpster Alley')] = 3;
+  s.owner[idx('Pelican Pier')] = other;
+  s.owner[idx('Driftwood Row')] = other;
+  s.houses[idx('Pelican Pier')] = 3; s.houses[idx('Driftwood Row')] = 3;
   P(s, first).money = 50;
-  s.owner[idx('Private Island')] = first;
+  s.owner[idx('Diamond Isle')] = first;
   withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx)); // rent 175
-  g.action(s, first, { type: 'mortgage', space: idx('Private Island') }, ctx); // +200
+  g.action(s, first, { type: 'mortgage', space: idx('Diamond Isle') }, ctx); // +200
   g.action(s, first, { type: 'payDebt' }, ctx);
   assert.strictEqual(s.debts.length, 0);
   assert.strictEqual(P(s, first).money, 75);
@@ -117,7 +117,7 @@ test('tycoon: declining to buy starts an auction anyone can win', () => {
   now = s.auction.endsAt;
   assert.strictEqual(g.tick(s, ctx()), true);
   assert.strictEqual(s.auction, null);
-  assert.strictEqual(s.owner[idx('Pigeon Square')], b);
+  assert.strictEqual(s.owner[idx('Pelican Pier')], b);
   assert.strictEqual(P(s, b).money, 1465);
   assert.strictEqual(s.turn.stage, 'end');
 });
@@ -153,22 +153,22 @@ test('tycoon: three doubles is jail; jail needs doubles, a card or the fine', ()
   g.action(s, first, { type: 'payJail' }, ctx);
   assert.strictEqual(P(s, first).jail, 0);
   assert.strictEqual(P(s, first).money, cash - 50);
-  assert.strictEqual(s.pot, pot + 50, 'fines go into the Chill Zone pot');
+  assert.strictEqual(s.pot, pot + 50, 'fines go into the Beach Cabana pot');
 });
 
 test('tycoon: trades swap property and cash only when accepted', () => {
   const { ctx, s, first } = setup(2);
   const other = s.players.find((p) => p.id !== first).id;
-  s.owner[idx('Cinema')] = first;
-  s.owner[idx('Night Market')] = other;
-  assert.throws(() => g.action(s, first, { type: 'propose', to: other, give: { props: [idx('Night Market')] }, get: {} }, ctx), /don't own/);
-  g.action(s, first, { type: 'propose', to: other, give: { money: 100, props: [idx('Cinema')] }, get: { props: [idx('Night Market')] } }, ctx);
+  s.owner[idx('Volcano Boulevard')] = first;
+  s.owner[idx('Ruby Casino Row')] = other;
+  assert.throws(() => g.action(s, first, { type: 'propose', to: other, give: { props: [idx('Ruby Casino Row')] }, get: {} }, ctx), /don't own/);
+  g.action(s, first, { type: 'propose', to: other, give: { money: 100, props: [idx('Volcano Boulevard')] }, get: { props: [idx('Ruby Casino Row')] } }, ctx);
   assert.strictEqual(g.view(s, first, ctx).trades.length, 1);
   const id = s.trades[0].id;
   assert.throws(() => g.action(s, first, { type: 'acceptTrade', id }, ctx), /gone/);
   g.action(s, other, { type: 'acceptTrade', id }, ctx);
-  assert.strictEqual(s.owner[idx('Cinema')], other);
-  assert.strictEqual(s.owner[idx('Night Market')], first);
+  assert.strictEqual(s.owner[idx('Volcano Boulevard')], other);
+  assert.strictEqual(s.owner[idx('Ruby Casino Row')], first);
   assert.strictEqual(P(s, first).money, 1400);
   assert.strictEqual(P(s, other).money, 1600);
 });
@@ -182,7 +182,7 @@ test('tycoon: last player standing wins; time limit crowns the richest', () => {
 
   const ps = mkPlayers(3);
   const t = g.init(ps, { now: 0, options: { length: 30, cash: 1000, pot: 'off' } });
-  t.owner[idx('Private Island')] = 'p2';
+  t.owner[idx('Diamond Isle')] = 'p2';
   assert.strictEqual(t.endsAt, 30 * 60000);
   assert.strictEqual(g.tick(t, ctxFor(ps, { now: t.endsAt })), true);
   assert.ok(t.over);

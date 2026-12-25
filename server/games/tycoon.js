@@ -1,50 +1,50 @@
 'use strict';
 const { shuffle, assert } = require('./util');
 
-// Tycoon Town: an original property-trading board game. Roll, buy, collect rent, build,
+// Costa Fortuna: an original property-trading board game in a tropical resort city. Roll, buy, collect rent, build,
 // trade and auction; the website is the bank. Knockout: last player standing wins
 // (or the richest player when the host sets a time limit).
 
 const GROUPS = {
-  brown: { color: '#8d5524', house: 50 }, sky: { color: '#4cc9f0', house: 50 },
-  pink: { color: '#f72585', house: 100 }, orange: { color: '#f4a261', house: 100 },
-  red: { color: '#e63946', house: 150 }, yellow: { color: '#ffd60a', house: 150 },
-  green: { color: '#2a9d8f', house: 200 }, navy: { color: '#4361ee', house: 200 },
+  brown: { color: '#9c6644', house: 50 }, sky: { color: '#3fc5f0', house: 50 },
+  pink: { color: '#ff4fa3', house: 100 }, orange: { color: '#ff9f1c', house: 100 },
+  red: { color: '#ef233c', house: 150 }, yellow: { color: '#ffd23f', house: 150 },
+  green: { color: '#06d6a0', house: 200 }, navy: { color: '#3a5bff', house: 200 },
 };
 
 const SPACES = [
   { type: 'start', name: 'Payday', icon: '💰' },
-  { type: 'prop', name: 'Dumpster Alley', group: 'brown', price: 60 },
+  { type: 'prop', name: 'Driftwood Row', group: 'brown', price: 60 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Pigeon Square', group: 'brown', price: 60 },
-  { type: 'tax', name: 'Phone Bill', icon: '📱', amount: 100 },
-  { type: 'transit', name: 'Bus Depot', icon: '🚌', price: 200 },
-  { type: 'prop', name: 'Taco Truck', group: 'sky', price: 100 },
-  { type: 'prop', name: 'Laundromat', group: 'sky', price: 120 },
+  { type: 'prop', name: 'Pelican Pier', group: 'brown', price: 60 },
+  { type: 'tax', name: 'Tourist Tax', icon: '🧾', amount: 100 },
+  { type: 'transit', name: 'Seaplane Dock', icon: '🛩️', price: 200 },
+  { type: 'prop', name: 'Coral Reef Walk', group: 'sky', price: 100 },
+  { type: 'prop', name: 'Lagoon Promenade', group: 'sky', price: 120 },
   { type: 'jail', name: 'Jail', icon: '🚔' },
-  { type: 'prop', name: 'Arcade', group: 'pink', price: 140 },
-  { type: 'utility', name: 'Power Plant', icon: '⚡', price: 150 },
-  { type: 'prop', name: 'Karaoke Bar', group: 'pink', price: 140 },
-  { type: 'prop', name: 'Bowling Alley', group: 'pink', price: 160 },
-  { type: 'transit', name: 'Ferry Port', icon: '⛴️', price: 200 },
-  { type: 'prop', name: 'Skate Park', group: 'orange', price: 180 },
-  { type: 'prop', name: 'Food Court', group: 'orange', price: 200 },
-  { type: 'free', name: 'Chill Zone', icon: '🛋️' },
-  { type: 'prop', name: 'Cinema', group: 'red', price: 220 },
+  { type: 'prop', name: 'Flamingo Strip', group: 'pink', price: 140 },
+  { type: 'utility', name: 'Solar Farm', icon: '☀️', price: 150 },
+  { type: 'prop', name: 'Orchid Gardens', group: 'pink', price: 140 },
+  { type: 'prop', name: 'Hibiscus Avenue', group: 'pink', price: 160 },
+  { type: 'transit', name: 'Cable Car Line', icon: '🚡', price: 200 },
+  { type: 'prop', name: 'Mango Bazaar', group: 'orange', price: 180 },
+  { type: 'prop', name: 'Saffron Souk', group: 'orange', price: 200 },
+  { type: 'free', name: 'Beach Cabana', icon: '🏖️' },
+  { type: 'prop', name: 'Volcano Boulevard', group: 'red', price: 220 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Night Market', group: 'red', price: 220 },
-  { type: 'prop', name: 'Rooftop Bar', group: 'red', price: 240 },
-  { type: 'transit', name: 'Train Station', icon: '🚆', price: 200 },
-  { type: 'prop', name: 'Beach Club', group: 'yellow', price: 260 },
-  { type: 'prop', name: 'Water Park', group: 'yellow', price: 280 },
+  { type: 'prop', name: 'Ruby Casino Row', group: 'red', price: 220 },
+  { type: 'prop', name: 'Inferno Plaza', group: 'red', price: 240 },
+  { type: 'transit', name: 'Monorail Station', icon: '🚝', price: 200 },
+  { type: 'prop', name: 'Golden Sands', group: 'yellow', price: 260 },
+  { type: 'prop', name: 'Sun Palace Drive', group: 'yellow', price: 280 },
   { type: 'gotojail', name: 'Busted!', icon: '👮' },
-  { type: 'prop', name: 'Tech Campus', group: 'green', price: 300 },
-  { type: 'prop', name: 'Stadium', group: 'green', price: 320 },
-  { type: 'utility', name: 'Wi-Fi Company', icon: '📶', price: 150 },
-  { type: 'transit', name: 'Airport', icon: '✈️', price: 200 },
-  { type: 'prop', name: 'Sky Tower', group: 'navy', price: 350 },
+  { type: 'prop', name: 'Jade Palace', group: 'green', price: 300 },
+  { type: 'prop', name: 'Emerald Bay', group: 'green', price: 320 },
+  { type: 'utility', name: 'Tidal Power Co.', icon: '🌊', price: 150 },
+  { type: 'transit', name: 'Fortuna Airport', icon: '✈️', price: 200 },
+  { type: 'prop', name: 'Sapphire Heights', group: 'navy', price: 350 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Private Island', group: 'navy', price: 400 },
+  { type: 'prop', name: 'Diamond Isle', group: 'navy', price: 400 },
 ];
 const N = SPACES.length;
 const JAIL = 8;
@@ -55,22 +55,22 @@ const BID_EXTEND_MS = 7000;
 const COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#c77dff', '#ff924c', '#2ec4b6', '#f15bb5'];
 
 const CARDS = [
-  { text: 'Your crypto mooned! Collect $150.', fx: { money: 150 } },
-  { text: 'You cracked your phone screen. Pay $60.', fx: { money: -60 } },
+  { text: 'You won the beach volleyball tournament! Collect $150.', fx: { money: 150 } },
+  { text: 'A monkey stole your sunglasses. Pay $60 for new ones.', fx: { money: -60 } },
   { text: "It's your birthday! Every player gives you $20.", fx: { collectEach: 20 } },
   { text: 'You lost a bet. Pay every player $25.', fx: { payEach: 25 } },
   { text: 'Advance to Payday and collect $200.', fx: { moveTo: 0 } },
-  { text: 'Grab a ride to the nearest transit stop.', fx: { nearest: 'transit' } },
-  { text: 'Caught jaywalking! Go straight to Jail.', fx: { jail: true } },
+  { text: 'Hop on the nearest ride: seaplane, cable car, monorail or airport.', fx: { nearest: 'transit' } },
+  { text: 'Caught surfing in the harbour! Go straight to Jail.', fx: { jail: true } },
   { text: 'Get Out of Jail Free. Keep this until you need it.', fx: { jailCard: true } },
   { text: 'You forgot your wallet. Go back 3 spaces.', fx: { back: 3 } },
-  { text: 'Party at the Rooftop Bar! Advance there.', fx: { moveTo: 20 } },
-  { text: 'Holiday time: advance to Private Island.', fx: { moveTo: 31 } },
-  { text: 'You found $50 in an old jacket.', fx: { money: 50 } },
+  { text: 'Party night at Inferno Plaza! Advance there.', fx: { moveTo: 20 } },
+  { text: 'Treat yourself: advance to Diamond Isle.', fx: { moveTo: 31 } },
+  { text: 'You found $50 buried in the sand.', fx: { money: 50 } },
   { text: 'Parking ticket! Pay $40.', fx: { money: -40 } },
   { text: 'Home repairs: pay $25 per house and $100 per hotel.', fx: { repairs: [25, 100] } },
-  { text: 'Your video went viral! Collect $100.', fx: { money: 100 } },
-  { text: 'Your gym membership auto-renewed. Pay $50.', fx: { money: -50 } },
+  { text: 'Your sunset photo went viral! Collect $100.', fx: { money: 100 } },
+  { text: 'Your yacht club membership renewed. Pay $50.', fx: { money: -50 } },
 ];
 const JAIL_CARD = CARDS.findIndex((c) => c.fx.jailCard);
 
@@ -84,7 +84,7 @@ const options = [
   { key: 'cash', label: 'Starting cash', default: 1500, choices: [
     { value: 1000, label: '$1,000 (fast & brutal)' }, { value: 1500, label: '$1,500' }, { value: 2000, label: '$2,000 (long game)' },
   ] },
-  { key: 'pot', label: 'Chill Zone pot', default: 'on', choices: [
+  { key: 'pot', label: 'Beach Cabana pot', default: 'on', choices: [
     { value: 'on', label: 'On: taxes & fines pile up for whoever lands there' }, { value: 'off', label: 'Off' },
   ] },
 ];
@@ -196,7 +196,7 @@ function init(players, settings = {}) {
     standings: null,
   };
   s.deck = shuffle(s.deck);
-  log(s, `🏙️ Welcome to Tycoon Town! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
+  log(s, `🏝️ Welcome to Costa Fortuna! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
   return s;
 }
 
@@ -246,7 +246,7 @@ function land(s, p, dice) {
   } else if (sp.type === 'gotojail') {
     sendToJail(s, p);
   } else if (sp.type === 'free' && s.usePot && s.pot > 0) {
-    log(s, `🛋️ ${nm(s, p.id)} chilled out and scooped the ${money(s.pot)} pot!`);
+    log(s, `🏖️ ${nm(s, p.id)} relaxed at the Beach Cabana and scooped the ${money(s.pot)} pot!`);
     p.money += s.pot;
     s.pot = 0;
   }
@@ -368,7 +368,7 @@ function finish(s, why) {
   s.over = true;
   s.phase = 'over';
   s.auction = null;
-  log(s, `🏆 ${why} ${nm(s, s.winner)} is the Tycoon of the Town!`);
+  log(s, `🏆 ${why} ${nm(s, s.winner)} is the tycoon of Costa Fortuna!`);
 }
 
 function nextTurn(s) {
@@ -681,9 +681,9 @@ function view(s, pid) {
 
 module.exports = {
   id: 'tycoon',
-  name: 'Tycoon Town',
-  emoji: '🏙️',
-  description: 'The property-trading board game. Roll the dice, buy streets, collect rent, build houses and hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
+  name: 'Costa Fortuna',
+  emoji: '🏝️',
+  description: 'The 3D property-trading board game set in a tropical resort city. Roll, buy streets, build hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
   minPlayers: 2,
   maxPlayers: 8,
   ownPage: '/tycoon',
