@@ -1,0 +1,683 @@
+'use strict';
+const { shuffle, assert } = require('./util');
+
+// Tycoon Town: an original property-trading board game. Roll, buy, collect rent, build,
+// trade and auction; the website is the bank. Knockout: last player standing wins
+// (or the richest player when the host sets a time limit).
+
+const GROUPS = {
+  brown: { color: '#8d5524', house: 50 }, sky: { color: '#4cc9f0', house: 50 },
+  pink: { color: '#f72585', house: 100 }, orange: { color: '#f4a261', house: 100 },
+  red: { color: '#e63946', house: 150 }, yellow: { color: '#ffd60a', house: 150 },
+  green: { color: '#2a9d8f', house: 200 }, navy: { color: '#4361ee', house: 200 },
+};
+
+const SPACES = [
+  { type: 'start', name: 'Payday', icon: '💰' },
+  { type: 'prop', name: 'Dumpster Alley', group: 'brown', price: 60 },
+  { type: 'card', name: 'Surprise!', icon: '🎁' },
+  { type: 'prop', name: 'Pigeon Square', group: 'brown', price: 60 },
+  { type: 'tax', name: 'Phone Bill', icon: '📱', amount: 100 },
+  { type: 'transit', name: 'Bus Depot', icon: '🚌', price: 200 },
+  { type: 'prop', name: 'Taco Truck', group: 'sky', price: 100 },
+  { type: 'prop', name: 'Laundromat', group: 'sky', price: 120 },
+  { type: 'jail', name: 'Jail', icon: '🚔' },
+  { type: 'prop', name: 'Arcade', group: 'pink', price: 140 },
+  { type: 'utility', name: 'Power Plant', icon: '⚡', price: 150 },
+  { type: 'prop', name: 'Karaoke Bar', group: 'pink', price: 140 },
+  { type: 'prop', name: 'Bowling Alley', group: 'pink', price: 160 },
+  { type: 'transit', name: 'Ferry Port', icon: '⛴️', price: 200 },
+  { type: 'prop', name: 'Skate Park', group: 'orange', price: 180 },
+  { type: 'prop', name: 'Food Court', group: 'orange', price: 200 },
+  { type: 'free', name: 'Chill Zone', icon: '🛋️' },
+  { type: 'prop', name: 'Cinema', group: 'red', price: 220 },
+  { type: 'card', name: 'Surprise!', icon: '🎁' },
+  { type: 'prop', name: 'Night Market', group: 'red', price: 220 },
+  { type: 'prop', name: 'Rooftop Bar', group: 'red', price: 240 },
+  { type: 'transit', name: 'Train Station', icon: '🚆', price: 200 },
+  { type: 'prop', name: 'Beach Club', group: 'yellow', price: 260 },
+  { type: 'prop', name: 'Water Park', group: 'yellow', price: 280 },
+  { type: 'gotojail', name: 'Busted!', icon: '👮' },
+  { type: 'prop', name: 'Tech Campus', group: 'green', price: 300 },
+  { type: 'prop', name: 'Stadium', group: 'green', price: 320 },
+  { type: 'utility', name: 'Wi-Fi Company', icon: '📶', price: 150 },
+  { type: 'transit', name: 'Airport', icon: '✈️', price: 200 },
+  { type: 'prop', name: 'Sky Tower', group: 'navy', price: 350 },
+  { type: 'card', name: 'Surprise!', icon: '🎁' },
+  { type: 'prop', name: 'Private Island', group: 'navy', price: 400 },
+];
+const N = SPACES.length;
+const JAIL = 8;
+const START_PAY = 200;
+const JAIL_FINE = 50;
+const AUCTION_MS = 12000;
+const BID_EXTEND_MS = 7000;
+const COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#c77dff', '#ff924c', '#2ec4b6', '#f15bb5'];
+
+const CARDS = [
+  { text: 'Your crypto mooned! Collect $150.', fx: { money: 150 } },
+  { text: 'You cracked your phone screen. Pay $60.', fx: { money: -60 } },
+  { text: "It's your birthday! Every player gives you $20.", fx: { collectEach: 20 } },
+  { text: 'You lost a bet. Pay every player $25.', fx: { payEach: 25 } },
+  { text: 'Advance to Payday and collect $200.', fx: { moveTo: 0 } },
+  { text: 'Grab a ride to the nearest transit stop.', fx: { nearest: 'transit' } },
+  { text: 'Caught jaywalking! Go straight to Jail.', fx: { jail: true } },
+  { text: 'Get Out of Jail Free. Keep this until you need it.', fx: { jailCard: true } },
+  { text: 'You forgot your wallet. Go back 3 spaces.', fx: { back: 3 } },
+  { text: 'Party at the Rooftop Bar! Advance there.', fx: { moveTo: 20 } },
+  { text: 'Holiday time: advance to Private Island.', fx: { moveTo: 31 } },
+  { text: 'You found $50 in an old jacket.', fx: { money: 50 } },
+  { text: 'Parking ticket! Pay $40.', fx: { money: -40 } },
+  { text: 'Home repairs: pay $25 per house and $100 per hotel.', fx: { repairs: [25, 100] } },
+  { text: 'Your video went viral! Collect $100.', fx: { money: 100 } },
+  { text: 'Your gym membership auto-renewed. Pay $50.', fx: { money: -50 } },
+];
+const JAIL_CARD = CARDS.findIndex((c) => c.fx.jailCard);
+
+const options = [
+  { key: 'length', label: 'Game length', default: 'knockout', choices: [
+    { value: 'knockout', label: 'Knockout: last player standing' },
+    { value: 30, label: '30 minutes, then richest wins' },
+    { value: 60, label: '60 minutes, then richest wins' },
+    { value: 90, label: '90 minutes, then richest wins' },
+  ] },
+  { key: 'cash', label: 'Starting cash', default: 1500, choices: [
+    { value: 1000, label: '$1,000 (fast & brutal)' }, { value: 1500, label: '$1,500' }, { value: 2000, label: '$2,000 (long game)' },
+  ] },
+  { key: 'pot', label: 'Chill Zone pot', default: 'on', choices: [
+    { value: 'on', label: 'On: taxes & fines pile up for whoever lands there' }, { value: 'off', label: 'Off' },
+  ] },
+];
+
+// ---------- money & property helpers ----------
+const groupSpaces = (g) => SPACES.map((sp, i) => (sp.group === g ? i : -1)).filter((i) => i >= 0);
+const buyable = (i) => ['prop', 'transit', 'utility'].includes(SPACES[i].type);
+const P = (s, id) => s.players.find((p) => p.id === id);
+const nm = (s, id) => s.names[id] || 'Someone';
+const money = (n) => `$${n.toLocaleString('en-US')}`;
+
+function propRents(i) {
+  const base = Math.max(2, Math.round(SPACES[i].price * 0.08));
+  return [base, base * 5, base * 14, base * 35, base * 45, base * 55];
+}
+
+function ownsSet(s, pid, g) { return groupSpaces(g).every((i) => s.owner[i] === pid); }
+const countOwned = (s, pid, type) => SPACES.reduce((n, sp, i) => n + (sp.type === type && s.owner[i] === pid ? 1 : 0), 0);
+
+function rentFor(s, i, dice) {
+  const sp = SPACES[i];
+  const o = s.owner[i];
+  if (sp.type === 'transit') return 25 * 2 ** (countOwned(s, o, 'transit') - 1);
+  if (sp.type === 'utility') return dice * (countOwned(s, o, 'utility') === 2 ? 10 : 4);
+  const h = s.houses[i] || 0;
+  const r = propRents(i);
+  if (h > 0) return r[h];
+  return ownsSet(s, o, sp.group) ? r[0] * 2 : r[0];
+}
+
+function netWorth(s, pid) {
+  const p = P(s, pid);
+  let w = p.money;
+  SPACES.forEach((sp, i) => {
+    if (s.owner[i] !== pid) return;
+    w += s.mortgaged[i] ? sp.price / 2 : sp.price;
+    if (sp.group) w += (s.houses[i] || 0) * GROUPS[sp.group].house;
+  });
+  return Math.round(w);
+}
+
+// How much a player could raise right now by selling every building and mortgaging everything.
+function raisable(s, pid) {
+  let r = 0;
+  SPACES.forEach((sp, i) => {
+    if (s.owner[i] !== pid) return;
+    if (sp.group) r += ((s.houses[i] || 0) * GROUPS[sp.group].house) / 2;
+    if (!s.mortgaged[i]) r += sp.price / 2;
+  });
+  return Math.floor(r);
+}
+
+function log(s, text) {
+  s.logSeq += 1;
+  s.log.push({ n: s.logSeq, text });
+  if (s.log.length > 60) s.log.shift();
+}
+
+function credit(s, to, amount, toPot) {
+  if (to) P(s, to).money += amount;
+  else if (toPot && s.usePot) s.pot += amount;
+}
+
+// Take money from a player. If they can't cover it, it becomes a debt they must settle
+// (by selling, mortgaging or trading) before play continues, or declare bankruptcy.
+function charge(s, from, to, amount, why, toPot) {
+  if (amount <= 0) return;
+  const p = P(s, from);
+  if (p.bankrupt) return;
+  if (p.money >= amount) {
+    p.money -= amount;
+    credit(s, to, amount, toPot);
+    log(s, `💸 ${nm(s, from)} paid ${money(amount)} ${to ? `to ${nm(s, to)} ` : ''}for ${why}.`);
+  } else {
+    s.debts.push({ pid: from, to, amount, why, toPot: !!toPot });
+    log(s, `⚠️ ${nm(s, from)} owes ${money(amount)} for ${why} but only has ${money(p.money)}. Time to raise cash!`);
+  }
+}
+
+// ---------- setup ----------
+function init(players, settings = {}) {
+  const opts = settings.options || {};
+  const now = settings.now ?? Date.now();
+  const order = shuffle(players.map((p) => p.id));
+  const cash = Number(opts.cash) || 1500;
+  const s = {
+    names: Object.fromEntries(players.map((p) => [p.id, p.name])),
+    players: order.map((id, i) => ({ id, money: cash, pos: 0, jail: 0, jailCards: 0, bankrupt: false, color: COLORS[i % COLORS.length] })),
+    owner: {}, houses: {}, mortgaged: {},
+    deck: shuffle(CARDS.map((_, i) => i).filter((i) => i !== JAIL_CARD).concat(JAIL_CARD)),
+    discard: [],
+    pot: 0,
+    usePot: opts.pot !== 'off',
+    turn: { pid: order[0], stage: 'roll', doubles: 0, dice: null, again: false },
+    rollSeq: 0,
+    auction: null,
+    debts: [],
+    trades: [],
+    tradeSeq: 1,
+    lastCard: null,
+    log: [],
+    logSeq: 0,
+    outOrder: [],
+    endsAt: !opts.length || opts.length === 'knockout' ? null : now + Number(opts.length) * 60000,
+    phase: 'play',
+    over: false,
+    winner: null,
+    standings: null,
+  };
+  s.deck = shuffle(s.deck);
+  log(s, `🏙️ Welcome to Tycoon Town! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
+  return s;
+}
+
+// ---------- movement & landing ----------
+function passStart(s, p) {
+  p.money += START_PAY;
+  log(s, `💰 ${nm(s, p.id)} passed Payday and collected ${money(START_PAY)}.`);
+}
+
+function moveBy(s, p, steps) {
+  const old = p.pos;
+  p.pos = (old + steps) % N;
+  if (p.pos < old) passStart(s, p);
+}
+
+function moveTo(s, p, target) {
+  if (target < p.pos || target === 0) passStart(s, p);
+  p.pos = target;
+}
+
+function sendToJail(s, p) {
+  p.pos = JAIL;
+  p.jail = 1;
+  if (s.turn.pid === p.id) { s.turn.again = false; s.turn.stage = 'end'; }
+  log(s, `🚔 ${nm(s, p.id)} was sent to Jail!`);
+}
+
+function land(s, p, dice) {
+  const i = p.pos;
+  const sp = SPACES[i];
+  if (buyable(i)) {
+    const o = s.owner[i];
+    if (o == null) { s.turn.stage = 'buy'; return; }
+    if (o === p.id) return;
+    if (s.mortgaged[i]) { log(s, `${sp.name} is mortgaged, so ${nm(s, p.id)} pays no rent.`); return; }
+    charge(s, p.id, o, rentFor(s, i, dice), `rent at ${sp.name}`);
+  } else if (sp.type === 'card') {
+    drawCard(s, p, dice);
+  } else if (sp.type === 'tax') {
+    charge(s, p.id, null, sp.amount, sp.name, true);
+  } else if (sp.type === 'gotojail') {
+    sendToJail(s, p);
+  } else if (sp.type === 'free' && s.usePot && s.pot > 0) {
+    log(s, `🛋️ ${nm(s, p.id)} chilled out and scooped the ${money(s.pot)} pot!`);
+    p.money += s.pot;
+    s.pot = 0;
+  }
+}
+
+function drawCard(s, p, dice) {
+  if (!s.deck.length) { s.deck = shuffle(s.discard); s.discard = []; }
+  const idx = s.deck.shift();
+  const c = CARDS[idx];
+  const fx = c.fx;
+  s.lastCard = { text: c.text, pid: p.id, n: s.logSeq + 1 };
+  log(s, `🎁 ${nm(s, p.id)} drew: “${c.text}”`);
+  if (!fx.jailCard) s.discard.push(idx);
+  const others = s.players.filter((q) => q.id !== p.id && !q.bankrupt);
+  if (fx.money > 0) p.money += fx.money;
+  else if (fx.money < 0) charge(s, p.id, null, -fx.money, 'a Surprise card', true);
+  else if (fx.collectEach) others.forEach((q) => charge(s, q.id, p.id, fx.collectEach, `${nm(s, p.id)}'s birthday`));
+  else if (fx.payEach) others.forEach((q) => charge(s, p.id, q.id, fx.payEach, 'a lost bet'));
+  else if (fx.moveTo != null) { moveTo(s, p, fx.moveTo); land(s, p, dice); }
+  else if (fx.nearest) {
+    let t = p.pos;
+    do { t = (t + 1) % N; } while (SPACES[t].type !== fx.nearest);
+    moveTo(s, p, t);
+    land(s, p, dice);
+  } else if (fx.jail) sendToJail(s, p);
+  else if (fx.jailCard) p.jailCards += 1;
+  else if (fx.back) { p.pos = (p.pos - fx.back + N) % N; land(s, p, dice); }
+  else if (fx.repairs) {
+    let cost = 0;
+    SPACES.forEach((sp, i) => {
+      if (s.owner[i] !== p.id) return;
+      const h = s.houses[i] || 0;
+      cost += h === 5 ? fx.repairs[1] : h * fx.repairs[0];
+    });
+    if (cost) charge(s, p.id, null, cost, 'home repairs', true);
+    else log(s, `${nm(s, p.id)} has no buildings, so no repairs to pay.`);
+  }
+}
+
+function afterLanding(s) {
+  const t = s.turn;
+  if (t.stage === 'buy' || t.stage === 'auction') return;
+  const p = P(s, t.pid);
+  t.stage = t.again && !p.jail && !p.bankrupt ? 'roll' : 'end';
+}
+
+function rollDice(s, pid) {
+  const t = s.turn;
+  const p = P(s, pid);
+  const d1 = 1 + Math.floor(Math.random() * 6);
+  const d2 = 1 + Math.floor(Math.random() * 6);
+  t.dice = [d1, d2];
+  s.rollSeq += 1;
+  const doubles = d1 === d2;
+  const total = d1 + d2;
+  if (p.jail) {
+    if (doubles) {
+      p.jail = 0;
+      t.again = false;
+      log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}, doubles! Out of Jail.`);
+    } else if (p.jail >= 3) {
+      p.jail = 0;
+      t.again = false;
+      log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}. Third try, so they pay the ${money(JAIL_FINE)} fine and leave Jail.`);
+      charge(s, pid, null, JAIL_FINE, 'the jail fine', true);
+    } else {
+      p.jail += 1;
+      t.stage = 'end';
+      log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}, no doubles. Still in Jail.`);
+      return;
+    }
+  } else {
+    if (doubles) t.doubles += 1;
+    if (t.doubles >= 3) {
+      log(s, `🎲 ${nm(s, pid)} rolled doubles three times in a row. Speeding!`);
+      sendToJail(s, p);
+      return;
+    }
+    t.again = doubles;
+    log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}${doubles ? ' (doubles, roll again after!)' : ''}.`);
+  }
+  moveBy(s, p, total);
+  log(s, `📍 ${nm(s, pid)} landed on ${SPACES[p.pos].name}.`);
+  land(s, p, total);
+  afterLanding(s);
+}
+
+// ---------- auctions ----------
+function startAuction(s, now) {
+  const i = P(s, s.turn.pid).pos;
+  s.auction = { space: i, high: 0, bidder: null, endsAt: now + AUCTION_MS };
+  s.turn.stage = 'auction';
+  log(s, `🔨 ${SPACES[i].name} is up for auction! Anyone can bid.`);
+}
+
+function closeAuction(s) {
+  const a = s.auction;
+  s.auction = null;
+  const sp = SPACES[a.space];
+  const b = a.bidder && P(s, a.bidder);
+  if (b && !b.bankrupt && b.money >= a.high) {
+    b.money -= a.high;
+    s.owner[a.space] = b.id;
+    log(s, `🔨 Sold! ${nm(s, b.id)} won ${sp.name} for ${money(a.high)}.`);
+  } else {
+    log(s, `🔨 No winning bid. ${sp.name} stays with the bank.`);
+  }
+  s.turn.stage = 'landed';
+  afterLanding(s);
+}
+
+// ---------- bankruptcy & turns ----------
+function finish(s, why) {
+  const alive = s.players.filter((p) => !p.bankrupt).sort((a, b) => netWorth(s, b.id) - netWorth(s, a.id));
+  s.standings = alive.map((p) => ({ id: p.id, worth: netWorth(s, p.id) }))
+    .concat(s.outOrder.slice().reverse().map((id) => ({ id, worth: 0, out: true })));
+  s.winner = alive[0] ? alive[0].id : null;
+  s.over = true;
+  s.phase = 'over';
+  s.auction = null;
+  log(s, `🏆 ${why} ${nm(s, s.winner)} is the Tycoon of the Town!`);
+}
+
+function nextTurn(s) {
+  const n = s.players.length;
+  const idx = s.players.findIndex((p) => p.id === s.turn.pid);
+  for (let k = 1; k <= n; k++) {
+    const q = s.players[(idx + k) % n];
+    if (!q.bankrupt) {
+      s.turn = { pid: q.id, stage: 'roll', doubles: 0, dice: null, again: false };
+      return;
+    }
+  }
+}
+
+function goBankrupt(s, pid) {
+  const p = P(s, pid);
+  const debt = s.debts.find((d) => d.pid === pid);
+  const to = debt ? debt.to : null;
+  SPACES.forEach((sp, i) => {
+    if (s.owner[i] !== pid) return;
+    if (sp.group && s.houses[i]) { p.money += (s.houses[i] * GROUPS[sp.group].house) / 2; s.houses[i] = 0; }
+    if (to) s.owner[i] = to;
+    else { delete s.owner[i]; delete s.mortgaged[i]; }
+  });
+  if (to) {
+    const c = P(s, to);
+    c.money += p.money;
+    c.jailCards += p.jailCards;
+  } else {
+    for (let k = 0; k < p.jailCards; k++) s.discard.push(JAIL_CARD);
+  }
+  p.money = 0;
+  p.jailCards = 0;
+  p.bankrupt = true;
+  s.outOrder.push(pid);
+  s.debts = s.debts.filter((d) => d.pid !== pid && d.to !== pid);
+  s.trades = s.trades.filter((t) => t.from !== pid && t.to !== pid);
+  if (s.auction && s.auction.bidder === pid) { s.auction.bidder = null; s.auction.high = 0; }
+  log(s, `💀 ${nm(s, pid)} went bankrupt${to ? ` and everything goes to ${nm(s, to)}` : ''}!`);
+  const alive = s.players.filter((q) => !q.bankrupt);
+  if (alive.length <= 1) return finish(s, 'Last one standing!');
+  if (s.turn.pid === pid) { if (s.auction) s.auction = null; nextTurn(s); }
+}
+
+// ---------- building & mortgages ----------
+function assertOwner(s, pid, i) {
+  assert(Number.isInteger(i) && i >= 0 && i < N && buyable(i), 'Pick one of your properties.');
+  assert(s.owner[i] === pid, "You don't own that.");
+}
+
+function build(s, pid, i) {
+  assertOwner(s, pid, i);
+  const sp = SPACES[i];
+  assert(sp.type === 'prop', 'You can only build on coloured streets.');
+  assert(ownsSet(s, pid, sp.group), 'You need the whole colour set to build.');
+  const set = groupSpaces(sp.group);
+  assert(set.every((j) => !s.mortgaged[j]), 'Unmortgage the whole set before building.');
+  const h = s.houses[i] || 0;
+  assert(h < 5, 'That already has a hotel.');
+  assert(h <= Math.min(...set.map((j) => s.houses[j] || 0)), 'Build evenly: add to the other streets in the set first.');
+  const cost = GROUPS[sp.group].house;
+  const p = P(s, pid);
+  assert(p.money >= cost, `A building costs ${money(cost)}.`);
+  p.money -= cost;
+  s.houses[i] = h + 1;
+  log(s, `🏗️ ${nm(s, pid)} built ${h + 1 === 5 ? 'a hotel' : `house #${h + 1}`} on ${sp.name}.`);
+}
+
+function sellBuilding(s, pid, i) {
+  assertOwner(s, pid, i);
+  const sp = SPACES[i];
+  const h = s.houses[i] || 0;
+  assert(sp.type === 'prop' && h > 0, 'There is nothing built there.');
+  const set = groupSpaces(sp.group);
+  assert(h >= Math.max(...set.map((j) => s.houses[j] || 0)), 'Sell evenly: sell from the busier streets first.');
+  s.houses[i] = h - 1;
+  P(s, pid).money += GROUPS[sp.group].house / 2;
+  log(s, `🏚️ ${nm(s, pid)} sold a building on ${sp.name} for ${money(GROUPS[sp.group].house / 2)}.`);
+}
+
+function mortgage(s, pid, i) {
+  assertOwner(s, pid, i);
+  const sp = SPACES[i];
+  assert(!s.mortgaged[i], 'Already mortgaged.');
+  if (sp.group) assert(groupSpaces(sp.group).every((j) => !s.houses[j]), 'Sell the buildings in this set first.');
+  s.mortgaged[i] = true;
+  P(s, pid).money += sp.price / 2;
+  log(s, `🏦 ${nm(s, pid)} mortgaged ${sp.name} for ${money(sp.price / 2)}.`);
+}
+
+function unmortgage(s, pid, i) {
+  assertOwner(s, pid, i);
+  const sp = SPACES[i];
+  assert(s.mortgaged[i], "That isn't mortgaged.");
+  const cost = Math.ceil(sp.price * 0.55);
+  const p = P(s, pid);
+  assert(p.money >= cost, `Unmortgaging costs ${money(cost)}.`);
+  p.money -= cost;
+  delete s.mortgaged[i];
+  log(s, `🏦 ${nm(s, pid)} paid ${money(cost)} to unmortgage ${sp.name}.`);
+}
+
+// ---------- trades ----------
+function cleanSide(side) {
+  const m = Math.max(0, Math.floor(Number(side && side.money) || 0));
+  const props = Array.isArray(side && side.props) ? [...new Set(side.props.map(Number))] : [];
+  return { money: m, props };
+}
+
+function tradable(s, pid, props) {
+  for (const i of props) {
+    assertOwner(s, pid, i);
+    const g = SPACES[i].group;
+    if (g) assert(groupSpaces(g).every((j) => !s.houses[j]), `Sell the buildings on the ${g} set before trading it.`);
+  }
+}
+
+function proposeTrade(s, pid, act) {
+  const to = act.to;
+  const partner = P(s, to);
+  assert(partner && !partner.bankrupt && to !== pid, 'Pick another player still in the game.');
+  const give = cleanSide(act.give);
+  const get = cleanSide(act.get);
+  assert(give.money || give.props.length || get.money || get.props.length, 'Add something to the trade.');
+  tradable(s, pid, give.props);
+  tradable(s, to, get.props);
+  assert(P(s, pid).money >= give.money, "You don't have that much cash.");
+  s.trades = s.trades.filter((t) => !(t.from === pid && t.to === to));
+  s.trades.push({ id: s.tradeSeq++, from: pid, to, give, get });
+  log(s, `📨 ${nm(s, pid)} sent ${nm(s, to)} a trade offer.`);
+}
+
+function acceptTrade(s, pid, id) {
+  const t = s.trades.find((x) => x.id === id);
+  assert(t && t.to === pid, 'That offer is gone.');
+  tradable(s, t.from, t.give.props);
+  tradable(s, t.to, t.get.props);
+  const a = P(s, t.from);
+  const b = P(s, t.to);
+  assert(a.money >= t.give.money, `${nm(s, t.from)} no longer has enough cash.`);
+  assert(b.money >= t.get.money, "You don't have enough cash for this.");
+  a.money += t.get.money - t.give.money;
+  b.money += t.give.money - t.get.money;
+  t.give.props.forEach((i) => { s.owner[i] = t.to; });
+  t.get.props.forEach((i) => { s.owner[i] = t.from; });
+  s.trades = s.trades.filter((x) => x.id !== id);
+  const describe = (side) => [side.money ? money(side.money) : null, ...side.props.map((i) => SPACES[i].name)].filter(Boolean).join(' + ') || 'nothing';
+  log(s, `🤝 Deal! ${nm(s, t.from)} gave ${describe(t.give)} for ${nm(s, t.to)}'s ${describe(t.get)}.`);
+}
+
+// ---------- actions ----------
+function action(s, pid, act, ctx) {
+  assert(!s.over, 'The game is over.');
+  const me = P(s, pid);
+  assert(me, "You're not in this game.");
+  assert(!me.bankrupt, "You're bankrupt, so you can only watch.");
+  const t = s.turn;
+  const myTurn = t.pid === pid;
+  const blocked = s.debts.length > 0;
+  const i = Number(act.space);
+  switch (act.type) {
+    case 'roll':
+      assert(myTurn && t.stage === 'roll', "It's not your roll.");
+      assert(!blocked, 'Settle the debts first.');
+      rollDice(s, pid);
+      break;
+    case 'payJail':
+      assert(myTurn && t.stage === 'roll' && me.jail, "You're not in Jail.");
+      assert(me.money >= JAIL_FINE, `You need ${money(JAIL_FINE)}.`);
+      me.money -= JAIL_FINE;
+      credit(s, null, JAIL_FINE, true);
+      me.jail = 0;
+      log(s, `🔓 ${nm(s, pid)} paid ${money(JAIL_FINE)} to get out of Jail.`);
+      break;
+    case 'useJailCard':
+      assert(myTurn && t.stage === 'roll' && me.jail && me.jailCards > 0, "You can't use that now.");
+      me.jailCards -= 1;
+      me.jail = 0;
+      s.discard.push(JAIL_CARD);
+      log(s, `🔓 ${nm(s, pid)} used a Get Out of Jail Free card.`);
+      break;
+    case 'buy': {
+      assert(myTurn && t.stage === 'buy', 'Nothing to buy right now.');
+      const pos = me.pos;
+      const sp = SPACES[pos];
+      assert(me.money >= sp.price, `You need ${money(sp.price)}. Mortgage something, or send it to auction.`);
+      me.money -= sp.price;
+      s.owner[pos] = pid;
+      log(s, `🏠 ${nm(s, pid)} bought ${sp.name} for ${money(sp.price)}.`);
+      t.stage = 'landed';
+      afterLanding(s);
+      break;
+    }
+    case 'decline':
+      assert(myTurn && t.stage === 'buy', 'Nothing to decline.');
+      startAuction(s, ctx.now);
+      break;
+    case 'bid': {
+      const a = s.auction;
+      assert(a, 'There is no auction.');
+      const amount = Math.floor(Number(act.amount));
+      assert(amount > a.high, `Bid more than ${money(a.high)}.`);
+      assert(amount <= me.money, "You don't have that much cash.");
+      a.high = amount;
+      a.bidder = pid;
+      a.endsAt = Math.max(a.endsAt, ctx.now + BID_EXTEND_MS);
+      log(s, `🙋 ${nm(s, pid)} bid ${money(amount)}.`);
+      break;
+    }
+    case 'endTurn':
+      assert(myTurn && t.stage === 'end', t.stage === 'roll' ? 'Roll first!' : "You can't end your turn yet.");
+      assert(!blocked, 'Settle the debts first.');
+      nextTurn(s);
+      break;
+    case 'build': assert(!s.auction, 'Wait for the auction to finish.'); build(s, pid, i); break;
+    case 'sell': sellBuilding(s, pid, i); break;
+    case 'mortgage': mortgage(s, pid, i); break;
+    case 'unmortgage': unmortgage(s, pid, i); break;
+    case 'payDebt': {
+      const d = s.debts.find((x) => x.pid === pid);
+      assert(d, "You don't owe anything.");
+      assert(me.money >= d.amount, `You need ${money(d.amount)}. Sell buildings, mortgage or trade to raise it.`);
+      me.money -= d.amount;
+      credit(s, d.to, d.amount, d.toPot);
+      s.debts = s.debts.filter((x) => x !== d);
+      log(s, `✅ ${nm(s, pid)} paid off ${money(d.amount)} for ${d.why}.`);
+      break;
+    }
+    case 'bankrupt':
+      assert(s.debts.some((x) => x.pid === pid), 'You can only go bankrupt when you owe money you can\'t pay.');
+      goBankrupt(s, pid);
+      break;
+    case 'propose': proposeTrade(s, pid, act); break;
+    case 'acceptTrade': acceptTrade(s, pid, Number(act.id)); break;
+    case 'declineTrade': {
+      const tr = s.trades.find((x) => x.id === Number(act.id));
+      assert(tr && (tr.to === pid || tr.from === pid), 'That offer is gone.');
+      s.trades = s.trades.filter((x) => x !== tr);
+      log(s, tr.from === pid ? `${nm(s, pid)} withdrew a trade offer.` : `🙅 ${nm(s, pid)} turned down ${nm(s, tr.from)}'s offer.`);
+      break;
+    }
+    default:
+      assert(false, 'Unknown action.');
+  }
+  check(s, ctx);
+}
+
+function check(s, ctx) {
+  if (s.over) return;
+  if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
+  if (s.auction && ctx.now >= s.auction.endsAt) closeAuction(s);
+  // A player who has left doesn't hold everyone up: their turn is skipped.
+  const t = s.turn;
+  if (!ctx.present.has(t.pid) && !s.auction && !s.debts.length) {
+    log(s, `⏭️ ${nm(s, t.pid)} is away, so their turn was skipped.`);
+    nextTurn(s);
+  }
+}
+
+function tick(s, ctx) {
+  const before = `${s.logSeq}|${s.over}`;
+  check(s, ctx);
+  return `${s.logSeq}|${s.over}` !== before;
+}
+
+// Host's "force next phase": unstick whatever the game is waiting on.
+function advance(s, ctx) {
+  if (s.over) return;
+  const t = s.turn;
+  if (s.auction) closeAuction(s);
+  else if (s.debts.length) goBankrupt(s, s.debts[0].pid);
+  else if (t.stage === 'roll') rollDice(s, t.pid);
+  else if (t.stage === 'buy') { log(s, `⏭️ The host skipped buying ${SPACES[P(s, t.pid).pos].name}.`); t.stage = 'landed'; afterLanding(s); }
+  else nextTurn(s);
+  check(s, ctx);
+}
+
+const BOARD = SPACES.map((sp, i) => ({
+  ...sp,
+  color: sp.group ? GROUPS[sp.group].color : null,
+  house: sp.group ? GROUPS[sp.group].house : null,
+  rents: sp.type === 'prop' ? propRents(i) : sp.type === 'transit' ? [25, 50, 100, 200] : null,
+}));
+
+function view(s, pid) {
+  return {
+    board: BOARD,
+    players: s.players.map((p) => ({ ...p, worth: netWorth(s, p.id) })),
+    owner: s.owner,
+    houses: s.houses,
+    mortgaged: s.mortgaged,
+    turn: s.turn,
+    rollSeq: s.rollSeq,
+    auction: s.auction,
+    debts: s.debts,
+    trades: s.trades.filter((t) => t.from === pid || t.to === pid),
+    pot: s.usePot ? s.pot : null,
+    lastCard: s.lastCard,
+    log: s.log.slice(-30),
+    endsAt: s.endsAt,
+    myRaise: P(s, pid) ? raisable(s, pid) : 0,
+    jailFine: JAIL_FINE,
+    over: s.over,
+    winner: s.winner,
+    standings: s.standings,
+  };
+}
+
+module.exports = {
+  id: 'tycoon',
+  name: 'Tycoon Town',
+  emoji: '🏙️',
+  description: 'The property-trading board game. Roll the dice, buy streets, collect rent, build houses and hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
+  minPlayers: 2,
+  maxPlayers: 8,
+  options,
+  init, action, check, tick, advance, view,
+  // exported for tests
+  SPACES, GROUPS, rentFor, netWorth,
+};

@@ -481,8 +481,190 @@
     return out.join('');
   }
 
+  // ---------------- Tycoon Town ----------------
+  const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+  const $m = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+  function cellPos(i) {
+    if (i === 0) return [9, 9];
+    if (i < 8) return [9, 9 - i];
+    if (i === 8) return [9, 1];
+    if (i < 16) return [9 - (i - 8), 1];
+    if (i === 16) return [1, 1];
+    if (i < 24) return [1, 1 + (i - 16)];
+    if (i === 24) return [1, 9];
+    return [1 + (i - 24), 9];
+  }
+
+  function tycoonCenter(v, ctx, P, me) {
+    const t = v.turn;
+    const cur = P(t.pid);
+    const sp = v.board[cur.pos];
+    const out = [];
+    const fresh = ctx.fresh('ty-dice', v.rollSeq);
+    out.push(`<div class="ty-dice ${fresh ? 'shake' : ''}">${t.dice ? `<span>${DIE[t.dice[0]]}</span><span>${DIE[t.dice[1]]}</span>` : '<span class="muted" style="font-size:15px">🎲 🎲</span>'}</div>`);
+    if (v.over) {
+      out.push(`<div class="ty-big">🏆 ${esc(ctx.name(v.winner))} wins!</div>`);
+      return out.join('');
+    }
+    out.push(`<div class="ty-turn"><span class="ty-token" style="background:${cur.color}">${esc(ctx.name(cur.id)[0] || '?')}</span> <b>${t.pid === ctx.me ? 'Your turn' : `${esc(ctx.name(t.pid))}'s turn`}</b></div>`);
+
+    const myDebt = v.debts.find((d) => d.pid === ctx.me);
+    if (myDebt) {
+      out.push(`<div class="ty-alert">You owe <b>${$m(myDebt.amount)}</b> for ${esc(myDebt.why)}.<br><span class="small">Cash ${$m(me.money)} · you could raise up to ${$m(v.myRaise)} by selling or mortgaging (tap your properties).</span>
+        <div class="row" style="justify-content:center;margin-top:6px">${actBtn(`Pay ${$m(myDebt.amount)}`, { type: 'payDebt' }, { cls: 'primary small', disabled: me.money < myDebt.amount })}
+        ${actBtn('💀 Go bankrupt', { type: 'bankrupt' }, { cls: 'danger small', confirm: me.money + v.myRaise >= myDebt.amount ? 'You could still raise enough money. Really give up?' : 'Declare bankruptcy and leave the game?' })}</div></div>`);
+      return out.join('');
+    }
+    if (v.debts.length) {
+      const d = v.debts[0];
+      out.push(`<div class="ty-alert">⏳ Waiting for ${esc(ctx.name(d.pid))} to raise ${$m(d.amount)}…</div>`);
+      return out.join('');
+    }
+    if (v.auction) {
+      const a = v.auction;
+      const asp = v.board[a.space];
+      const can = me && !me.bankrupt;
+      out.push(`<div class="ty-alert"><div>🔨 <b>Auction: ${esc(asp.name)}</b> <span class="muted small">(list ${$m(asp.price)})</span></div>
+        <div style="margin:4px 0">${a.bidder ? `Top bid <b>${$m(a.high)}</b> by ${esc(ctx.name(a.bidder))}` : 'No bids yet'} · <span class="timer" data-countdown="${a.endsAt}" style="font-size:15px">--</span></div>
+        ${can ? `<div class="row" style="justify-content:center">${[10, 50, 100].map((inc) => actBtn(`+${inc} → ${$m(a.high + inc)}`, { type: 'bid', amount: a.high + inc }, { cls: 'small', disabled: me.money < a.high + inc })).join('')}</div>` : ''}</div>`);
+      return out.join('');
+    }
+    if (t.pid === ctx.me) {
+      if (t.stage === 'roll') {
+        out.push(me.jail
+          ? `<div class="small">🚔 You're in Jail (try ${me.jail} of 3).</div><div class="row" style="justify-content:center">${actBtn('🎲 Roll for doubles', { type: 'roll' }, { cls: 'primary' })}
+              ${actBtn(`Pay ${$m(v.jailFine)}`, { type: 'payJail' }, { cls: 'small', disabled: me.money < v.jailFine })}
+              ${me.jailCards ? actBtn('Use Get Out of Jail card', { type: 'useJailCard' }, { cls: 'small' }) : ''}</div>`
+          : `<div class="row" style="justify-content:center">${actBtn(t.dice && t.again ? '🎲 Doubles! Roll again' : '🎲 Roll the dice', { type: 'roll' }, { cls: 'primary ty-roll' })}</div>`);
+      } else if (t.stage === 'buy') {
+        out.push(`<div class="ty-alert">You landed on <b>${esc(sp.name)}</b>.<div class="row" style="justify-content:center;margin-top:6px">
+          ${actBtn(`Buy for ${$m(sp.price)}`, { type: 'buy' }, { cls: 'primary', disabled: me.money < sp.price })}
+          ${actBtn('Auction it', { type: 'decline' }, { cls: 'small' })}</div></div>`);
+      } else if (t.stage === 'end') {
+        out.push(`<div class="row" style="justify-content:center">${actBtn('End turn ➡', { type: 'endTurn' }, { cls: 'primary' })}</div>`);
+      }
+    } else {
+      const what = { roll: 'to roll', buy: `to decide on ${esc(sp.name)}`, end: 'to finish their turn' }[t.stage] || '';
+      out.push(`<div class="muted small">Waiting for ${esc(ctx.name(t.pid))} ${what}…</div>`);
+    }
+    if (v.lastCard && v.log.length && v.log[v.log.length - 1].n - v.lastCard.n < 4) {
+      out.push(`<div class="ty-card">🎁 ${esc(v.lastCard.text)}</div>`);
+    }
+    return out.join('');
+  }
+
+  function tycoonSpace(v, ctx, i, P) {
+    const sp = v.board[i];
+    const owner = v.owner[i];
+    const h = v.houses[i] || 0;
+    const mine = owner === ctx.me;
+    const rows = [];
+    if (sp.type === 'prop') {
+      const labels = ['Rent', 'With 1 house', 'With 2 houses', 'With 3 houses', 'With 4 houses', 'With a hotel'];
+      rows.push(sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}${k === 0 ? ' (×2 with the full set)' : ''}</td><td class="num">${$m(r)}</td></tr>`).join(''));
+      rows.push(`<tr><td>Each house / hotel costs</td><td class="num">${$m(sp.house)}</td></tr>`);
+    } else if (sp.type === 'transit') {
+      rows.push(sp.rents.map((r, k) => `<tr><td>Owner has ${k + 1} transit stop${k ? 's' : ''}</td><td class="num">${$m(r)}</td></tr>`).join(''));
+    } else if (sp.type === 'utility') {
+      rows.push('<tr><td>Rent: dice roll × 4, or × 10 if one player owns both</td><td></td></tr>');
+    }
+    const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to collect the Chill Zone pot (taxes & fines).',
+      gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)}.` }[sp.type];
+    const buttons = mine ? [
+      sp.type === 'prop' && h < 5 ? actBtn(h === 4 ? `🏨 Build hotel (${$m(sp.house)})` : `🏠 Build house (${$m(sp.house)})`, { type: 'build', space: i }, { cls: 'small' }) : '',
+      sp.type === 'prop' && h > 0 ? actBtn(`Sell a building (+${$m(sp.house / 2)})`, { type: 'sell', space: i }, { cls: 'small' }) : '',
+      !v.mortgaged[i] ? actBtn(`🏦 Mortgage (+${$m(sp.price / 2)})`, { type: 'mortgage', space: i }, { cls: 'small' })
+        : actBtn(`Unmortgage (${$m(Math.ceil(sp.price * 0.55))})`, { type: 'unmortgage', space: i }, { cls: 'small' }),
+    ].join('') : '';
+    return `<div class="panel stack ty-detail"><div class="row">${sp.color ? `<span class="ty-swatch" style="background:${sp.color}"></span>` : `<span style="font-size:22px">${sp.icon || ''}</span>`}
+        <h3 style="margin:0">${esc(sp.name)}</h3><div class="spacer"></div><button class="btn small" data-cmd="ty-select" data-value="">✕</button></div>
+      ${sp.price ? `<div class="small">Price ${$m(sp.price)} · ${owner ? `Owned by <b>${esc(ctx.name(owner))}</b>${v.mortgaged[i] ? ' (mortgaged: no rent)' : ''}${h ? ` · ${h === 5 ? 'hotel' : `${h} house${h > 1 ? 's' : ''}`}` : ''}` : 'For sale'}</div>` : `<div class="small">${info}</div>`}
+      ${rows.length ? `<table class="ty-rents">${rows.join('')}</table>` : ''}
+      ${buttons ? `<div class="row">${buttons}</div>` : ''}</div>`;
+  }
+
+  function tycoonTrade(v, ctx, P, me, partnerId) {
+    const partner = P(partnerId);
+    const tradableOf = (pid) => Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === pid)
+      .filter((i) => { const g = v.board[i].group; return !g || v.board.every((b, j) => b.group !== g || !(v.houses[j] > 0)); });
+    const list = (pid, side) => tradableOf(pid).map((i) => `<label class="ty-check"><input type="checkbox" id="tt-${side}-${partnerId}-${i}" data-tt="${side}" value="${i}">
+      ${v.board[i].color ? `<span class="ty-swatch" style="background:${v.board[i].color}"></span>` : v.board[i].icon} ${esc(v.board[i].name)}${v.mortgaged[i] ? ' <span class="muted small">(mortgaged)</span>' : ''}</label>`).join('') || '<div class="muted small">Nothing tradable</div>';
+    return `<div class="panel stack"><div class="row"><h3 style="margin:0">🤝 Trade with ${esc(ctx.name(partnerId))}</h3><div class="spacer"></div><button class="btn small" data-cmd="ty-trade" data-value="">Cancel</button></div>
+      <div class="grid cols-2">
+        <div class="stack"><b>You give</b>${list(ctx.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input type="text" inputmode="numeric" id="tt-give-money-${partnerId}" placeholder="0"></label></div>
+        <div class="stack"><b>You get</b>${list(partnerId, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input type="text" inputmode="numeric" id="tt-get-money-${partnerId}" placeholder="0"></label></div>
+      </div>
+      <div class="row"><span class="muted small">Streets with buildings can't be traded until the buildings are sold.</span><div class="spacer"></div><button class="btn primary" data-cmd="ty-send-trade" data-value="${partnerId}">Send offer</button></div></div>`;
+  }
+
+  function tycoon(v, ctx) {
+    const P = (id) => v.players.find((p) => p.id === id);
+    const me = P(ctx.me);
+    const out = [];
+    if (v.over) {
+      out.push(`<div class="banner good">🏆 ${esc(ctx.name(v.winner))} is the Tycoon of the Town!</div>`);
+      out.push(`<div class="panel"><h3>Final standings</h3><table class="score-table">${v.standings.map((st, k) => `<tr><td>${k + 1}.</td><td>${esc(ctx.name(st.id))}${st.out ? ' <span class="muted small">(bankrupt)</span>' : ''}</td><td class="num">${st.out ? '💀' : $m(st.worth)}</td></tr>`).join('')}</table></div>`);
+    } else if (v.endsAt || v.pot != null) {
+      out.push(`<div class="panel row ty-status">${v.endsAt ? `<span>⏱️ Game ends in <span class="timer" data-countdown="${v.endsAt}" style="font-size:16px">--</span></span>` : '<span>🥊 Knockout: last player standing wins</span>'}<div class="spacer"></div>${v.pot != null ? `<span>🛋️ Chill Zone pot: <b>${$m(v.pot)}</b></span>` : ''}</div>`);
+    }
+    // Board
+    const cells = v.board.map((sp, i) => {
+      const [r, c] = cellPos(i);
+      const owner = v.owner[i] && P(v.owner[i]);
+      const h = v.houses[i] || 0;
+      const here = v.players.filter((p) => !p.bankrupt && p.pos === i);
+      const corner = i % 8 === 0;
+      return `<button class="ty-cell ${corner ? 'corner' : ''} ${v.mortgaged[i] ? 'mort' : ''} ${ctx.tySelected === i ? 'sel' : ''} ${v.turn && P(v.turn.pid).pos === i ? 'landed' : ''}"
+        style="grid-row:${r};grid-column:${c};${owner ? `--owner:${owner.color};` : ''}" data-cmd="ty-select" data-value="${i}" title="${esc(sp.name)}">
+        ${sp.color ? `<div class="ty-bar" style="background:${sp.color}">${h ? `<span>${h === 5 ? '🏨' : '■'.repeat(h)}</span>` : ''}</div>` : `<div class="ty-icon">${sp.icon || ''}</div>`}
+        <div class="ty-name">${esc(sp.name)}</div>
+        ${sp.price && !owner && !here.length ? `<div class="ty-price">${$m(sp.price)}</div>` : ''}
+        ${owner ? '<div class="ty-owned"></div>' : ''}
+        <div class="ty-tokens">${here.map((p) => `<span class="ty-token" style="background:${p.color}" title="${esc(ctx.name(p.id))}">${esc(ctx.name(p.id)[0] || '?')}</span>`).join('')}</div>
+      </button>`;
+    }).join('');
+    out.push(`<div class="ty-board">${cells}<div class="ty-center">${tycoonCenter(v, ctx, P, me)}</div></div>`);
+
+    if (ctx.tySelected != null && v.board[ctx.tySelected]) out.push(tycoonSpace(v, ctx, ctx.tySelected, P));
+
+    // Trade offers involving me
+    const incoming = v.trades.filter((t) => t.to === ctx.me);
+    const outgoing = v.trades.filter((t) => t.from === ctx.me);
+    const side = (x) => [x.money ? $m(x.money) : null, ...x.props.map((i) => esc(v.board[i].name))].filter(Boolean).join(' + ') || 'nothing';
+    if (incoming.length || outgoing.length) {
+      out.push(`<div class="panel stack"><h3 style="margin:0">📨 Trade offers</h3>
+        ${incoming.map((t) => `<div class="ty-offer"><b>${esc(ctx.name(t.from))}</b> offers <b>${side(t.give)}</b> ${t.get.money || t.get.props.length ? `for your <b>${side(t.get)}</b>` : 'as a gift 🎁'}
+          <div class="row">${actBtn('✅ Accept', { type: 'acceptTrade', id: t.id }, { cls: 'primary small' })}${actBtn('Decline', { type: 'declineTrade', id: t.id }, { cls: 'small' })}</div></div>`).join('')}
+        ${outgoing.map((t) => `<div class="ty-offer muted">You offered ${esc(ctx.name(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''}, waiting… ${actBtn('Withdraw', { type: 'declineTrade', id: t.id }, { cls: 'small' })}</div>`).join('')}</div>`);
+    }
+    if (!v.over && ctx.tyTrade && P(ctx.tyTrade) && me && !me.bankrupt) out.push(tycoonTrade(v, ctx, P, me, ctx.tyTrade));
+
+    // Players
+    out.push(`<div class="panel"><h3>Players</h3>${v.players.map((p) => {
+      const props = Object.keys(v.owner).filter((i) => v.owner[i] === p.id).length;
+      return `<div class="ty-player ${p.bankrupt ? 'offline' : ''} ${v.turn.pid === p.id && !v.over ? 'active' : ''}">
+        <span class="ty-token" style="background:${p.color}">${esc(ctx.name(p.id)[0] || '?')}</span>
+        <div><b>${esc(ctx.name(p.id))}</b>${p.id === ctx.me ? ' <span class="muted">(you)</span>' : ''}
+          <div class="small muted">${p.bankrupt ? '💀 Bankrupt' : `${props} propert${props === 1 ? 'y' : 'ies'} · worth ${$m(p.worth)}${p.jail ? ' · 🚔 in Jail' : ''}${p.jailCards ? ' · 🔑 jail card' : ''}`}</div></div>
+        <div class="spacer"></div><b class="ty-cash">${p.bankrupt ? '' : $m(p.money)}</b>
+        ${!v.over && me && !me.bankrupt && !p.bankrupt && p.id !== ctx.me ? `<button class="btn small" data-cmd="ty-trade" data-value="${p.id}">🤝 Trade</button>` : ''}</div>`;
+    }).join('')}</div>`);
+
+    // My properties
+    if (me && !me.bankrupt) {
+      const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === ctx.me).sort((a, b) => a - b);
+      out.push(`<div class="panel"><h3>Your properties</h3>${mine.length ? `<div class="choices">${mine.map((i) => {
+        const sp = v.board[i];
+        const h = v.houses[i] || 0;
+        return `<button class="btn small ty-mine ${v.mortgaged[i] ? 'mort' : ''}" data-cmd="ty-select" data-value="${i}">${sp.color ? `<span class="ty-swatch" style="background:${sp.color}"></span>` : sp.icon} ${esc(sp.name)}${h ? ` ${h === 5 ? '🏨' : '🏠'.repeat(h)}` : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`;
+      }).join('')}</div><p class="small muted">Tap a property to build, sell or mortgage. Own a whole colour set to build houses.</p>` : '<p class="muted small">None yet. Land on a street and buy it!</p>'}</div>`);
+    }
+    out.push(`<div class="panel"><h3>What happened</h3><div class="log">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div></div>`);
+    return out.join('');
+  }
+
   window.GameUI = {
     esc,
-    renderers: { mafia, imposter, questionswap, rememberwhen, location, mostlikely, twotruths, mindreader },
+    renderers: { mafia, imposter, questionswap, rememberwhen, location, mostlikely, twotruths, mindreader, tycoon },
   };
 })();

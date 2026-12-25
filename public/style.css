@@ -216,3 +216,46 @@ body.mafia-mode .badge.live { background: rgba(22,59,46,.8); }
 .memory-compare td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .memory-compare td:first-child { width: 28%; }
 .memory-compare tr.diff td { color: #ffd166; }
+
+/* ================= Tycoon Town ================= */
+.ty-status { font-size: 14px; }
+.ty-board { display: grid; grid-template-columns: 1.4fr repeat(7, 1fr) 1.4fr; grid-template-rows: 1.4fr repeat(7, 1fr) 1.4fr; aspect-ratio: 1; gap: 2px; background: #0b0c18; padding: 4px; border-radius: 14px; border: 1px solid var(--line); }
+.ty-cell { position: relative; background: #f3efe3; color: #1b1b1f; border: none; border-radius: 4px; padding: 0 2px 2px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; overflow: hidden; cursor: pointer; font-size: clamp(6px, 1.05vw, 10.5px); line-height: 1.15; text-align: center; min-width: 0; }
+.ty-cell.corner { background: #e8e1cc; justify-content: center; font-weight: 700; }
+.ty-cell.corner .ty-icon { font-size: 2.2em; }
+.ty-cell.sel { outline: 3px solid var(--accent2); outline-offset: -1px; z-index: 2; }
+.ty-cell.landed { box-shadow: 0 0 0 2px #fff inset, 0 0 14px rgba(255,255,255,.6); }
+.ty-cell.mort { filter: grayscale(.85) brightness(.85); }
+.ty-bar { width: calc(100% + 4px); min-height: 22%; display: flex; align-items: center; justify-content: center; color: #fff; font-size: .9em; letter-spacing: 1px; text-shadow: 0 1px 2px #000; }
+.ty-icon { font-size: 1.5em; margin-top: 2px; }
+.ty-name { font-weight: 700; margin-top: 2px; word-break: break-word; }
+.ty-price { color: #555; margin-top: auto; }
+.ty-owned { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--owner); }
+.ty-tokens { position: absolute; bottom: 5px; left: 0; right: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1px; }
+.ty-token { display: inline-grid; place-items: center; width: 1.9em; height: 1.9em; min-width: 14px; min-height: 14px; border-radius: 50%; color: #111; font-weight: 800; font-size: 1em; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.ty-turn .ty-token, .ty-player .ty-token { font-size: 12px; width: 24px; height: 24px; }
+.ty-center { grid-row: 2 / 9; grid-column: 2 / 9; background: radial-gradient(circle at 50% 30%, #23305a, #141a33); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; text-align: center; overflow-y: auto; }
+.ty-dice { font-size: clamp(36px, 7vw, 64px); line-height: 1; display: flex; gap: 6px; }
+.ty-dice.shake span { display: inline-block; animation: diceShake .7s ease both; }
+.ty-dice.shake span:last-child { animation-delay: .08s; }
+@keyframes diceShake { 0% { transform: rotate(0) scale(.6); opacity: .2; } 30% { transform: rotate(200deg) scale(1.15); } 60% { transform: rotate(320deg) scale(.95); } 100% { transform: rotate(360deg) scale(1); opacity: 1; } }
+.ty-big { font-size: 22px; font-weight: 800; }
+.ty-alert { background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 8px 10px; font-size: 14px; max-width: 100%; }
+.ty-card { background: #fff4d6; color: #3b2a00; border-radius: 10px; padding: 8px 10px; font-size: 13px; font-weight: 600; max-width: 100%; animation: pop .45s ease both; }
+.ty-roll { font-size: 18px; padding: 12px 22px; }
+.ty-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; }
+.ty-rents { width: 100%; border-collapse: collapse; }
+.ty-detail .ty-rents td { padding: 5px 4px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.ty-rents td.num { text-align: right; font-weight: 700; }
+.ty-detail .ty-rents tr.cur td { color: var(--good); font-weight: 700; }
+.ty-player { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px solid var(--line); border-radius: 8px; }
+.ty-player.active { background: rgba(124,108,255,.14); }
+.ty-cash { font-size: 16px; }
+.ty-mine.mort { opacity: .6; }
+.ty-offer { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.ty-check { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+@media (max-width: 600px) {
+  .ty-center { padding: 4px; gap: 4px; }
+  .ty-center .btn { padding: 6px 9px; font-size: 13px; }
+  .ty-alert { font-size: 12px; padding: 6px; }
+}

@@ -8,6 +8,7 @@ const list = [
   require('./mostlikely'),
   require('./twotruths'),
   require('./mindreader'),
+  require('./tycoon'),
 ];
 const byId = Object.fromEntries(list.map((g) => [g.id, g]));
 const catalog = list.map(({ id, name, emoji, description, minPlayers, maxPlayers, timer, options }) => ({

@@ -1,6 +1,6 @@
 # Party Lobby
 
-A real-time web app for hosting small party games with friends who are together in person (or on a call). Talking happens out loud; the app hands out secret roles and words, runs the clock, and takes the votes. Players pick a nickname, host a lobby (or join one from the live list on the homepage), share the four-letter code or invite link, and play.
+A real-time web app for hosting small party and board games with friends who are together in person (or on a call). Talking happens out loud; the app hands out secret roles and words, runs the clock, and takes the votes. Players pick a nickname, host a lobby (or join one from the live list on the homepage), share the four-letter code or invite link, and play.
 
 ## Games
 
@@ -14,6 +14,7 @@ A real-time web app for hosting small party games with friends who are together 
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
 | 🔮 **Mind Reader** | 3–16 | One player secretly sees a spot on a scale like “Cold ↔ Hot” and types a clue. Everyone else drags a slider on their own phone; closer guesses score more, and the mind reader scores the group's average. |
+| 🏙️ **Tycoon Town** | 2–8 | An original property-trading board game: roll, buy streets, collect rent, build houses and hotels, mortgage, trade with anyone and bid in live auctions. The website is the bank. Knockout (last player standing) or a 30/60/90-minute game where the richest wins. |
 
 ## Features
 

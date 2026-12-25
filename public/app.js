@@ -25,6 +25,9 @@
     sceneKey: null, // last Mafia phase shown in the overlay
     autoSubmitted: new Set(), // keys of answers already sent automatically when time ran out
     sliderTouched: null, // Mind Reader slider the player has moved
+    tySelected: null, // Tycoon Town: board space being inspected
+    tyTrade: null, // Tycoon Town: player you're building a trade offer for
+    freshSeen: {}, // last value seen per key, to play an animation only when something changes
   };
 
   // ---------------- utilities ----------------
@@ -92,7 +95,7 @@
     const path = roomCodeFromPath();
     if (path !== room.code) return;
     // Clear Secret Location notes whenever a new game starts.
-    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; }
+    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; state.tySelected = null; state.tyTrade = null; }
     state.room = room;
     if (state.view !== 'room') renderRoomShell();
     updateRoom();
@@ -369,6 +372,9 @@
       html = `<div class="panel"><h2>${r.game.emoji} A game of ${esc(r.game.name)} is in progress</h2><p class="muted">You'll be able to play in the next round. Hang out in the chat!</p></div>`;
     } else {
       html = render(r.view, {
+        tySelected: state.tySelected,
+        tyTrade: state.tyTrade,
+        fresh: (key, val) => { const f = state.freshSeen[key] !== val; state.freshSeen[key] = val; return f; },
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
         guessMode: state.guessMode,
@@ -480,6 +486,25 @@
         if (state.crossed.has(val)) state.crossed.delete(val); else state.crossed.add(val);
         cmdEl.classList.toggle('crossed');
         break;
+      case 'ty-select':
+        state.tySelected = val === '' || Number(val) === state.tySelected ? null : Number(val);
+        updateRoom();
+        break;
+      case 'ty-trade':
+        state.tyTrade = val || null;
+        updateRoom();
+        break;
+      case 'ty-send-trade': {
+        const props = (side) => [...document.querySelectorAll(`input[data-tt="${side}"]:checked`)].map((x) => Number(x.value));
+        const cash = (id) => Number((document.getElementById(id) || {}).value || 0) || 0;
+        const res = await call('game:action', {
+          type: 'propose', to: val,
+          give: { money: cash(`tt-give-money-${val}`), props: props('give') },
+          get: { money: cash(`tt-get-money-${val}`), props: props('get') },
+        });
+        if (res.ok) { state.tyTrade = null; toast('Offer sent!'); updateRoom(); }
+        break;
+      }
       case 'mr-lock': {
         const slider = document.querySelector('[data-mr-slider]');
         if (slider) { state.sliderTouched = slider.id; call('game:action', { type: 'guess', value: Number(slider.value) }); }
