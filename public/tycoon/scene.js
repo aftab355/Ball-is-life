@@ -1020,7 +1020,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const L = {
         day: { fog: '#cdeeff', sun: '#fff1d6', si: 3.0, hemi: 1.3, sky: '#cfeaff', glow: 0, sea: '#1fb6d9', exp: 1.05, sunPos: [8, 15, 7] },
         sunset: { fog: '#ffc49a', sun: '#ffab6b', si: 2.2, hemi: 0.9, sky: '#ffb38a', glow: 0.5, sea: '#2a7fb0', exp: 1.0, sunPos: [14, 5, 4] },
-        night: { fog: '#18234d', sun: '#9fb4ff', si: 0.55, hemi: 0.35, sky: '#4a5fa8', glow: 1.3, sea: '#0f3a63', exp: 1.1, sunPos: [-6, 12, -4] },
+        night: { fog: '#18234d', sun: '#b5c5ff', si: 1.0, hemi: 0.7, sky: '#6a7fc8', glow: 1.3, sea: '#0f3a63', exp: 1.2, sunPos: [-6, 12, -4] },
       }[mode];
       scene.fog.color.set(L.fog);
       sun.color.set(L.sun); sun.intensity = L.si; sun.position.set(...L.sunPos);
