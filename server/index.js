@@ -19,7 +19,10 @@ function createApp() {
   const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
   app.use(express.static(path.join(__dirname, '..', 'public')));
+  // Three.js for the 3D Tycoon Town board, served from the installed package.
+  app.use('/vendor/three', express.static(path.join(__dirname, '..', 'node_modules', 'three'), { maxAge: '7d' }));
   app.get('/api/games', (_req, res) => res.json(games.catalog));
+  app.get('/api/tycoon/board', (_req, res) => res.json(games.byId.tycoon.BOARD));
   app.get('/healthz', (_req, res) => res.send('ok'));
 
   /** token (secret, kept by the client) -> public player id */
@@ -59,7 +62,7 @@ function createApp() {
     return {
       code: room.code,
       name: room.name,
-      game: { id: g.id, name: g.name, emoji: g.emoji, minPlayers: g.minPlayers },
+      game: { id: g.id, name: g.name, emoji: g.emoji, minPlayers: g.minPlayers, ownPage: g.ownPage || null },
       players: room.players.length,
       maxPlayers: room.maxPlayers,
       state: room.state,
@@ -416,6 +419,9 @@ function createApp() {
 
   // SPA fallback for /room/CODE links.
   app.get('/room/:code', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
+  // Tycoon Town has its own full-screen page and links.
+  const tycoonPage = (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'tycoon', 'index.html'));
+  app.get(['/tycoon', '/tycoon/room/:code'], tycoonPage);
 
   return { app, server, io, rooms };
 }

@@ -11,8 +11,8 @@ const list = [
   require('./tycoon'),
 ];
 const byId = Object.fromEntries(list.map((g) => [g.id, g]));
-const catalog = list.map(({ id, name, emoji, description, minPlayers, maxPlayers, timer, options }) => ({
-  id, name, emoji, description, minPlayers, maxPlayers, timer: timer || null, options: options || [],
+const catalog = list.map(({ id, name, emoji, description, minPlayers, maxPlayers, timer, options, ownPage }) => ({
+  id, name, emoji, description, minPlayers, maxPlayers, timer: timer || null, options: options || [], ownPage: ownPage || null,
 }));
 
 // Lobby options a game declares, e.g. { key: 'pack', label: 'Word pack', choices: [{ value, label }], default }.

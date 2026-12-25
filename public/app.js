@@ -25,8 +25,6 @@
     sceneKey: null, // last Mafia phase shown in the overlay
     autoSubmitted: new Set(), // keys of answers already sent automatically when time ran out
     sliderTouched: null, // Mind Reader slider the player has moved
-    tySelected: null, // Tycoon Town: board space being inspected
-    tyTrade: null, // Tycoon Town: player you're building a trade offer for
     freshSeen: {}, // last value seen per key, to play an animation only when something changes
   };
 
@@ -94,8 +92,9 @@
   socket.on('room', (room) => {
     const path = roomCodeFromPath();
     if (path !== room.code) return;
+    if (room.game.ownPage) { location.replace(`${room.game.ownPage}/room/${room.code}`); return; }
     // Clear Secret Location notes whenever a new game starts.
-    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; state.tySelected = null; state.tyTrade = null; }
+    if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; }
     state.room = room;
     if (state.view !== 'room') renderRoomShell();
     updateRoom();
@@ -157,10 +156,16 @@
         <label class="field"><span>Your name</span><input id="name-input" type="text" maxlength="20" placeholder="Enter a nickname" value="${esc(store.name)}" autocomplete="nickname"></label>
       </section>
 
+      <a class="tycoon-banner" href="/tycoon">
+        <div class="tb-emoji">🏙️</div>
+        <div><div class="tb-title">Tycoon Town</div><div class="tb-sub">The full-screen 3D property-trading board game. Roll, buy, build, trade, bankrupt your friends.</div></div>
+        <span class="btn primary">Play in 3D →</span>
+      </a>
+
       <section class="grid cols-2" style="margin-bottom:24px">
         <form class="panel stack" data-form="create">
           <h2>🎲 Host a game</h2>
-          <div class="game-cards">${state.games.map((x) => `
+          <div class="game-cards">${state.games.filter((x) => !x.ownPage).map((x) => `
             <button type="button" class="game-card ${x.id === g.id ? 'selected' : ''}" data-cmd="pick-game" data-value="${x.id}">
               <div class="emoji">${x.emoji}</div><div class="title">${esc(x.name)}</div>
               <div class="desc">${x.minPlayers}–${x.maxPlayers} players</div>
@@ -217,7 +222,9 @@
           <div class="muted small">${esc(l.game.name)} · hosted by ${esc(l.host)} · <span style="font-family:ui-monospace,monospace">${l.code}</span></div></div>
         <span class="badge ${playing ? 'busy' : 'live'}">${playing ? (l.state === 'ended' ? 'Finishing up' : 'In game') : 'Waiting'}</span>
         <span class="small">👥 ${l.players}/${l.maxPlayers}</span>
-        <button class="btn ${playing || full ? '' : 'primary'} small" data-cmd="join" data-value="${l.code}" ${playing || full ? 'disabled' : ''}>${full ? 'Full' : playing ? 'Playing' : 'Join'}</button>
+        ${l.game.ownPage
+          ? `<a class="btn ${playing || full ? '' : 'primary'} small" href="${l.game.ownPage}/room/${l.code}">${full ? 'Full' : playing ? 'Playing' : 'Open'}</a>`
+          : `<button class="btn ${playing || full ? '' : 'primary'} small" data-cmd="join" data-value="${l.code}" ${playing || full ? 'disabled' : ''}>${full ? 'Full' : playing ? 'Playing' : 'Join'}</button>`}
       </div>`;
     }).join('');
   }
@@ -340,7 +347,7 @@
     return `
       <div class="panel stack">
         <h2>${isHost ? 'Choose a game' : 'Game'}</h2>
-        <div class="game-cards">${state.games.map((x) => `
+        <div class="game-cards">${state.games.filter((x) => !x.ownPage).map((x) => `
           <button type="button" class="game-card ${x.id === g.id ? 'selected' : ''}" ${isHost ? `data-cmd="set-game" data-value="${x.id}"` : 'disabled'} ${!isHost && x.id !== g.id ? 'style="opacity:.4"' : ''}>
             <div class="emoji">${x.emoji}</div><div class="title">${esc(x.name)}</div><div class="desc">${x.minPlayers}–${x.maxPlayers} players</div>
           </button>`).join('')}</div>
@@ -372,8 +379,6 @@
       html = `<div class="panel"><h2>${r.game.emoji} A game of ${esc(r.game.name)} is in progress</h2><p class="muted">You'll be able to play in the next round. Hang out in the chat!</p></div>`;
     } else {
       html = render(r.view, {
-        tySelected: state.tySelected,
-        tyTrade: state.tyTrade,
         fresh: (key, val) => { const f = state.freshSeen[key] !== val; state.freshSeen[key] = val; return f; },
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
@@ -486,25 +491,6 @@
         if (state.crossed.has(val)) state.crossed.delete(val); else state.crossed.add(val);
         cmdEl.classList.toggle('crossed');
         break;
-      case 'ty-select':
-        state.tySelected = val === '' || Number(val) === state.tySelected ? null : Number(val);
-        updateRoom();
-        break;
-      case 'ty-trade':
-        state.tyTrade = val || null;
-        updateRoom();
-        break;
-      case 'ty-send-trade': {
-        const props = (side) => [...document.querySelectorAll(`input[data-tt="${side}"]:checked`)].map((x) => Number(x.value));
-        const cash = (id) => Number((document.getElementById(id) || {}).value || 0) || 0;
-        const res = await call('game:action', {
-          type: 'propose', to: val,
-          give: { money: cash(`tt-give-money-${val}`), props: props('give') },
-          get: { money: cash(`tt-get-money-${val}`), props: props('get') },
-        });
-        if (res.ok) { state.tyTrade = null; toast('Offer sent!'); updateRoom(); }
-        break;
-      }
       case 'mr-lock': {
         const slider = document.querySelector('[data-mr-slider]');
         if (slider) { state.sliderTouched = slider.id; call('game:action', { type: 'guess', value: Number(slider.value) }); }

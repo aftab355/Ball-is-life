@@ -14,7 +14,7 @@ A real-time web app for hosting small party and board games with friends who are
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
 | 🔮 **Mind Reader** | 3–16 | One player secretly sees a spot on a scale like “Cold ↔ Hot” and types a clue. Everyone else drags a slider on their own phone; closer guesses score more, and the mind reader scores the group's average. |
-| 🏙️ **Tycoon Town** | 2–8 | An original property-trading board game: roll, buy streets, collect rent, build houses and hotels, mortgage, trade with anyone and bid in live auctions. The website is the bank. Knockout (last player standing) or a 30/60/90-minute game where the richest wins. |
+| 🏙️ **Tycoon Town** (own page: `/tycoon`) | 2–8 | A full-screen 3D property-trading board game: tumbling dice, pawns that hop around the board with a follow camera, houses that drop onto tiles. Buy streets, collect rent, build, mortgage, trade with anyone and bid in live auctions. The website is the bank. Knockout or a 30/60/90-minute game where the richest wins. |
 
 ## Features
 
@@ -43,6 +43,7 @@ server/index.js        Express + Socket.IO: identity, rooms, lobby feed, event h
 server/games/*.js      One module per game: init / action / check / advance / view (+ tick)
 server/games/data.js   Word pairs, locations and prompts
 public/                Static single-page client (no build step)
+  tycoon/              Full-screen 3D Tycoon Town page (Three.js, served from node_modules)
   app.js               Routing, homepage, lobby and room UI
   games.js             Per-game renderers
 test/                  node:test suites

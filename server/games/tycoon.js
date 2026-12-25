@@ -171,6 +171,7 @@ function init(players, settings = {}) {
   const order = shuffle(players.map((p) => p.id));
   const cash = Number(opts.cash) || 1500;
   const s = {
+    id: Math.random().toString(36).slice(2, 10),
     names: Object.fromEntries(players.map((p) => [p.id, p.name])),
     players: order.map((id, i) => ({ id, money: cash, pos: 0, jail: 0, jailCards: 0, bankrupt: false, color: COLORS[i % COLORS.length] })),
     owner: {}, houses: {}, mortgaged: {},
@@ -205,18 +206,24 @@ function passStart(s, p) {
   log(s, `💰 ${nm(s, p.id)} passed Payday and collected ${money(START_PAY)}.`);
 }
 
+// Each roll records the exact path taken (walks, steps back, jumps to jail) so the 3D board can replay it.
+function trace(s, seg) { if (s.trace && s.trace.pid === seg.pid) s.trace.segs.push(seg); }
+
 function moveBy(s, p, steps) {
+  trace(s, { pid: p.id, walk: steps, from: p.pos });
   const old = p.pos;
   p.pos = (old + steps) % N;
   if (p.pos < old) passStart(s, p);
 }
 
 function moveTo(s, p, target) {
+  trace(s, { pid: p.id, walk: (target - p.pos + N) % N || N, from: p.pos });
   if (target < p.pos || target === 0) passStart(s, p);
   p.pos = target;
 }
 
 function sendToJail(s, p) {
+  trace(s, { pid: p.id, jump: JAIL, from: p.pos });
   p.pos = JAIL;
   p.jail = 1;
   if (s.turn.pid === p.id) { s.turn.again = false; s.turn.stage = 'end'; }
@@ -266,7 +273,7 @@ function drawCard(s, p, dice) {
     land(s, p, dice);
   } else if (fx.jail) sendToJail(s, p);
   else if (fx.jailCard) p.jailCards += 1;
-  else if (fx.back) { p.pos = (p.pos - fx.back + N) % N; land(s, p, dice); }
+  else if (fx.back) { trace(s, { pid: p.id, back: fx.back, from: p.pos }); p.pos = (p.pos - fx.back + N) % N; land(s, p, dice); }
   else if (fx.repairs) {
     let cost = 0;
     SPACES.forEach((sp, i) => {
@@ -293,6 +300,7 @@ function rollDice(s, pid) {
   const d2 = 1 + Math.floor(Math.random() * 6);
   t.dice = [d1, d2];
   s.rollSeq += 1;
+  s.trace = { seq: s.rollSeq, pid, from: p.pos, segs: [] };
   const doubles = d1 === d2;
   const total = d1 + d2;
   if (p.jail) {
@@ -647,6 +655,7 @@ const BOARD = SPACES.map((sp, i) => ({
 
 function view(s, pid) {
   return {
+    gameId: s.id,
     board: BOARD,
     players: s.players.map((p) => ({ ...p, worth: netWorth(s, p.id) })),
     owner: s.owner,
@@ -654,6 +663,7 @@ function view(s, pid) {
     mortgaged: s.mortgaged,
     turn: s.turn,
     rollSeq: s.rollSeq,
+    trace: s.trace || null,
     auction: s.auction,
     debts: s.debts,
     trades: s.trades.filter((t) => t.from === pid || t.to === pid),
@@ -676,8 +686,10 @@ module.exports = {
   description: 'The property-trading board game. Roll the dice, buy streets, collect rent, build houses and hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
   minPlayers: 2,
   maxPlayers: 8,
+  ownPage: '/tycoon',
   options,
   init, action, check, tick, advance, view,
+  BOARD,
   // exported for tests
   SPACES, GROUPS, rentFor, netWorth,
 };

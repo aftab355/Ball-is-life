@@ -221,3 +221,14 @@ test('tycoon: an absent player\'s turn is skipped; random full games never crash
     }
   }
 });
+
+test('tycoon: each roll records the exact path for the 3D board to replay', () => {
+  const { ctx, s, first } = setup(2);
+  s.deck = Array(40).fill(8); // "Go back 3 spaces"
+  withDice([1, 1], () => g.action(s, first, { type: 'roll' }, ctx)); // 2 -> Surprise -> back 3 -> 31
+  const v = g.view(s, first, ctx);
+  assert.strictEqual(v.trace.pid, first);
+  assert.deepStrictEqual(v.trace.segs.map((x) => Object.keys(x).find((k) => ['walk', 'back', 'jump'].includes(k))), ['walk', 'back']);
+  assert.strictEqual(v.trace.segs[0].walk, 2);
+  assert.strictEqual(P(s, first).pos, 31);
+});
