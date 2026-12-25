@@ -1,7 +1,7 @@
 'use strict';
 const { shuffle, assert } = require('./util');
 
-// Costa Fortuna: an original property-trading board game in a tropical resort city. Roll, buy, collect rent, build,
+// The 6ix Tycoon: an original property-trading board game set in Toronto, with streets named after the crew. Roll, buy, collect rent, build,
 // trade and auction; the website is the bank. Knockout: last player standing wins
 // (or the richest player when the host sets a time limit).
 
@@ -14,37 +14,37 @@ const GROUPS = {
 
 const SPACES = [
   { type: 'start', name: 'Payday', icon: '💰' },
-  { type: 'prop', name: 'Driftwood Row', group: 'brown', price: 60 },
+  { type: 'prop', name: 'Thorncliffe Park', group: 'brown', price: 60 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Pelican Pier', group: 'brown', price: 60 },
-  { type: 'tax', name: 'Tourist Tax', icon: '🧾', amount: 100 },
-  { type: 'transit', name: 'Seaplane Dock', icon: '🛩️', price: 200 },
-  { type: 'prop', name: 'Coral Reef Walk', group: 'sky', price: 100 },
-  { type: 'prop', name: 'Lagoon Promenade', group: 'sky', price: 120 },
-  { type: 'jail', name: 'Jail', icon: '🚔' },
-  { type: 'prop', name: 'Flamingo Strip', group: 'pink', price: 140 },
-  { type: 'utility', name: 'Solar Farm', icon: '☀️', price: 150 },
-  { type: 'prop', name: 'Orchid Gardens', group: 'pink', price: 140 },
-  { type: 'prop', name: 'Hibiscus Avenue', group: 'pink', price: 160 },
-  { type: 'transit', name: 'Cable Car Line', icon: '🚡', price: 200 },
-  { type: 'prop', name: 'Mango Bazaar', group: 'orange', price: 180 },
-  { type: 'prop', name: 'Saffron Souk', group: 'orange', price: 200 },
-  { type: 'free', name: 'Beach Cabana', icon: '🏖️' },
-  { type: 'prop', name: 'Volcano Boulevard', group: 'red', price: 220 },
+  { type: 'prop', name: 'Flemingdon Park', group: 'brown', price: 60 },
+  { type: 'tax', name: 'Land Transfer Tax', icon: '🧾', amount: 100 },
+  { type: 'transit', name: 'Union Station', icon: '🚉', price: 200 },
+  { type: 'prop', name: 'Kensington Market', group: 'sky', price: 100 },
+  { type: 'prop', name: 'Danforth Avenue', group: 'sky', price: 120 },
+  { type: 'jail', name: 'The Don Jail', icon: '🚔' },
+  { type: 'prop', name: 'Aakif Avenue', group: 'pink', price: 140 },
+  { type: 'utility', name: 'Toronto Hydro', icon: '⚡', price: 150 },
+  { type: 'prop', name: 'Kabir Crescent', group: 'pink', price: 140 },
+  { type: 'prop', name: 'Aziz Boulevard', group: 'pink', price: 160 },
+  { type: 'transit', name: 'The M4 Express', icon: '🚄', price: 200 },
+  { type: 'prop', name: 'High Park', group: 'orange', price: 180 },
+  { type: 'prop', name: 'Queen Street West', group: 'orange', price: 200 },
+  { type: 'free', name: 'Tims Run', icon: '☕' },
+  { type: 'prop', name: 'Distillery District', group: 'red', price: 220 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Ruby Casino Row', group: 'red', price: 220 },
-  { type: 'prop', name: 'Inferno Plaza', group: 'red', price: 240 },
-  { type: 'transit', name: 'Monorail Station', icon: '🚝', price: 200 },
-  { type: 'prop', name: 'Golden Sands', group: 'yellow', price: 260 },
-  { type: 'prop', name: 'Sun Palace Drive', group: 'yellow', price: 280 },
-  { type: 'gotojail', name: 'Busted!', icon: '👮' },
-  { type: 'prop', name: 'Jade Palace', group: 'green', price: 300 },
-  { type: 'prop', name: 'Emerald Bay', group: 'green', price: 320 },
-  { type: 'utility', name: 'Tidal Power Co.', icon: '🌊', price: 150 },
-  { type: 'transit', name: 'Fortuna Airport', icon: '✈️', price: 200 },
-  { type: 'prop', name: 'Sapphire Heights', group: 'navy', price: 350 },
+  { type: 'prop', name: 'Yonge-Dundas Square', group: 'red', price: 220 },
+  { type: 'prop', name: 'Harbourfront', group: 'red', price: 240 },
+  { type: 'transit', name: 'Billy Bishop Airport', icon: '🛩️', price: 200 },
+  { type: 'prop', name: 'Eaton Centre', group: 'yellow', price: 260 },
+  { type: 'prop', name: 'CN Tower', group: 'yellow', price: 280 },
+  { type: 'gotojail', name: '401 Speed Trap', icon: '🚨' },
+  { type: 'prop', name: 'Yorkville', group: 'green', price: 300 },
+  { type: 'prop', name: 'Aftab Tower', group: 'green', price: 320 },
+  { type: 'utility', name: 'Lake Ontario Water', icon: '💧', price: 150 },
+  { type: 'transit', name: 'Pearson Airport', icon: '✈️', price: 200 },
+  { type: 'prop', name: 'FGTA Centre Court', group: 'navy', price: 350 },
   { type: 'card', name: 'Surprise!', icon: '🎁' },
-  { type: 'prop', name: 'Diamond Isle', group: 'navy', price: 400 },
+  { type: 'prop', name: 'The Bridle Path', group: 'navy', price: 400 },
 ];
 const N = SPACES.length;
 const JAIL = 8;
@@ -55,22 +55,22 @@ const BID_EXTEND_MS = 7000;
 const COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#c77dff', '#ff924c', '#2ec4b6', '#f15bb5'];
 
 const CARDS = [
-  { text: 'You won the beach volleyball tournament! Collect $150.', fx: { money: 150 } },
-  { text: 'A monkey stole your sunglasses. Pay $60 for new ones.', fx: { money: -60 } },
+  { text: 'You won the Fat Fitter Cup! Collect $150.', fx: { money: 150 } },
+  { text: 'Your phone fell in Lake Ontario. Pay $60.', fx: { money: -60 } },
   { text: "It's your birthday! Every player gives you $20.", fx: { collectEach: 20 } },
-  { text: 'You lost a bet. Pay every player $25.', fx: { payEach: 25 } },
+  { text: 'Kabir bagelled you in front of everyone. Pay every player $25.', fx: { payEach: 25 } },
   { text: 'Advance to Payday and collect $200.', fx: { moveTo: 0 } },
-  { text: 'Hop on the nearest ride: seaplane, cable car, monorail or airport.', fx: { nearest: 'transit' } },
-  { text: 'Caught surfing in the harbour! Go straight to Jail.', fx: { jail: true } },
+  { text: 'Catch the nearest ride: Union, the M4 Express or an airport.', fx: { nearest: 'transit' } },
+  { text: 'Caught doing 140 on the 401! Go straight to Jail.', fx: { jail: true } },
   { text: 'Get Out of Jail Free. Keep this until you need it.', fx: { jailCard: true } },
-  { text: 'You forgot your wallet. Go back 3 spaces.', fx: { back: 3 } },
-  { text: 'Party night at Inferno Plaza! Advance there.', fx: { moveTo: 20 } },
-  { text: 'Treat yourself: advance to Diamond Isle.', fx: { moveTo: 31 } },
-  { text: 'You found $50 buried in the sand.', fx: { money: 50 } },
-  { text: 'Parking ticket! Pay $40.', fx: { money: -40 } },
+  { text: 'You forgot your racquet. Go back 3 spaces.', fx: { back: 3 } },
+  { text: 'Sunset walk at Harbourfront! Advance there.', fx: { moveTo: 20 } },
+  { text: 'House hunting: advance to The Bridle Path.', fx: { moveTo: 31 } },
+  { text: 'You found $50 in your tennis bag.', fx: { money: 50 } },
+  { text: 'Parking ticket at the Eaton Centre. Pay $40.', fx: { money: -40 } },
   { text: 'Home repairs: pay $25 per house and $100 per hotel.', fx: { repairs: [25, 100] } },
-  { text: 'Your sunset photo went viral! Collect $100.', fx: { money: 100 } },
-  { text: 'Your yacht club membership renewed. Pay $50.', fx: { money: -50 } },
+  { text: 'Your rally went viral on the FGTA stream! Collect $100.', fx: { money: 100 } },
+  { text: 'Time to restring your racquet. Pay $50.', fx: { money: -50 } },
 ];
 const JAIL_CARD = CARDS.findIndex((c) => c.fx.jailCard);
 
@@ -84,7 +84,7 @@ const options = [
   { key: 'cash', label: 'Starting cash', default: 1500, choices: [
     { value: 1000, label: '$1,000 (fast & brutal)' }, { value: 1500, label: '$1,500' }, { value: 2000, label: '$2,000 (long game)' },
   ] },
-  { key: 'pot', label: 'Beach Cabana pot', default: 'on', choices: [
+  { key: 'pot', label: 'Tims Run pot', default: 'on', choices: [
     { value: 'on', label: 'On: taxes & fines pile up for whoever lands there' }, { value: 'off', label: 'Off' },
   ] },
   { key: 'doubleGo', label: 'Land exactly on Payday', default: 'on', choices: [
@@ -103,6 +103,7 @@ const options = [
 const HOUSE_SUPPLY = 32;
 const HOTEL_SUPPLY = 12;
 const GO_WAIT_MS = 20000; // the roller has this long to press GO before the piece moves by itself
+const AWAY_GRACE_MS = 60000; // a disconnected player's turn waits this long before it's skipped
 
 // ---------- money & property helpers ----------
 const groupSpaces = (g) => SPACES.map((sp, i) => (sp.group === g ? i : -1)).filter((i) => i >= 0);
@@ -221,7 +222,7 @@ function init(players, settings = {}) {
     standings: null,
   };
   s.deck = shuffle(s.deck);
-  log(s, `🏝️ Welcome to Costa Fortuna! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
+  log(s, `🏙️ Welcome to the 6ix! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
   return s;
 }
 
@@ -275,7 +276,7 @@ function land(s, p, dice) {
     p.money += START_PAY;
     log(s, `💰 ${nm(s, p.id)} landed right on Payday: double pay, another ${money(START_PAY)}!`);
   } else if (sp.type === 'free' && s.usePot && s.pot > 0) {
-    log(s, `🏖️ ${nm(s, p.id)} relaxed at the Beach Cabana and scooped the ${money(s.pot)} pot!`);
+    log(s, `☕ ${nm(s, p.id)} grabbed a double-double at Tims Run and scooped the ${money(s.pot)} pot!`);
     p.money += s.pot;
     s.pot = 0;
   }
@@ -422,7 +423,7 @@ function finish(s, why) {
   s.over = true;
   s.phase = 'over';
   s.auction = null;
-  log(s, `🏆 ${why} ${nm(s, s.winner)} is the tycoon of Costa Fortuna!`);
+  log(s, `🏆 ${why} ${nm(s, s.winner)} runs the 6ix!`);
 }
 
 function nextTurn(s) {
@@ -690,12 +691,16 @@ function check(s, ctx) {
   if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
   if (s.auction && ctx.now >= s.auction.endsAt) closeAuction(s);
   const t = s.turn;
-  if (t.stage === 'rolled' && !s.debts.length && (ctx.now >= t.goBy || !ctx.present.has(t.pid))) doMove(s);
-  // A player who has left doesn't hold everyone up: their turn is skipped.
+  if (t.stage === 'rolled' && !s.debts.length && ctx.now >= t.goBy) doMove(s);
+  // Everyone waits their turn. Only if the current player has really gone (disconnected
+  // for a full minute) is their turn skipped, so a phone briefly in the background is fine.
   if (!ctx.present.has(t.pid) && !s.auction && !s.debts.length) {
-    log(s, `⏭️ ${nm(s, t.pid)} is away, so their turn was skipped.`);
-    nextTurn(s);
-  }
+    if (!t.awaySince) t.awaySince = ctx.now;
+    else if (ctx.now - t.awaySince >= AWAY_GRACE_MS) {
+      log(s, `⏭️ ${nm(s, t.pid)} has been away for a minute, so their turn was skipped.`);
+      nextTurn(s);
+    }
+  } else if (t.awaySince) t.awaySince = null;
 }
 
 function tick(s, ctx) {
@@ -853,6 +858,7 @@ function view(s, pid) {
     endsAt: s.endsAt,
     myRaise: P(s, pid) ? raisable(s, pid) : 0,
     jailFine: JAIL_FINE,
+    awayGrace: AWAY_GRACE_MS,
     over: s.over,
     winner: s.winner,
     standings: s.standings,
@@ -861,9 +867,9 @@ function view(s, pid) {
 
 module.exports = {
   id: 'tycoon',
-  name: 'Costa Fortuna',
-  emoji: '🏝️',
-  description: 'The 3D property-trading board game set in a tropical resort city. Roll, buy streets, build hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
+  name: 'The 6ix Tycoon',
+  emoji: '🏙️',
+  description: 'The 3D property-trading board game set in Toronto, from Thorncliffe Park to The Bridle Path. Roll, buy, build hotels, trade and auction. The website is the bank. Bankrupt your friends: last one standing wins.',
   minPlayers: 2,
   maxPlayers: 8,
   ownPage: '/tycoon',

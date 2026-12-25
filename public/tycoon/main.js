@@ -1,4 +1,4 @@
-// Costa Fortuna: full-screen 3D client. Shares the party server, identity and rooms.
+// The 6ix Tycoon: full-screen 3D client. Shares the party server, identity and rooms.
 import { createScene, TOKEN_KINDS, TOKEN_EMOJI } from './scene.js';
 import { sfx } from './audio.js';
 
@@ -73,7 +73,7 @@ function ribbonsFor(entries) {
     else if (text.startsWith('💸') && text.includes('rent')) picks.push(['RENT PAID', strip(text), '#ef233c']);
     else if (text.startsWith('🚔')) picks.push(['BUSTED!', strip(text), '#3a5bff']);
     else if (text.startsWith('🏗️')) picks.push(['NEW BUILDING!', strip(text), '#06d6a0']);
-    else if (text.startsWith('🏖️')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
+    else if (text.startsWith('☕')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
     else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
     else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
     else if (text.startsWith('🎲') && text.includes('doubles!') && !text.includes('Jail')) picks.push(['DOUBLES!', 'Roll again after this move', '#ff4fa3']);
@@ -217,6 +217,9 @@ async function applyView(v) {
   if (v.turn && prev.turn && v.turn.pid !== prev.turn.pid && !v.over) {
     await scene.sleep(700);
     if (scene.follow) scene.overview();
+    const nextP = v.players.find((x) => x.id === v.turn.pid);
+    if (v.turn.pid === state.me) { ribbon('YOUR TURN!', 'Hold ROLL to power up your throw', nextP.color); sfx.fanfare(); }
+    else ribbon(`${nameOf(v.turn.pid).toUpperCase()}'S TURN`, 'Wait for them to roll', nextP.color);
   }
   state.shown = v;
   render();
@@ -245,7 +248,7 @@ const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
 const P = (id) => state.view && state.view.players.find((p) => p.id === id);
 const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return TOKEN_KINDS[Math.max(0, i) % TOKEN_KINDS.length]; };
 const btn = (label, payload, cls = '', extra = '') => `<button class="btn ${cls}" data-act='${esc(JSON.stringify(payload))}' ${extra}>${label}</button>`;
-const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🌴 Tycoon</span><span class="logo-main">COSTA FORTUNA</span></div>`;
+const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🍁 Tycoon</span><span class="logo-main">THE 6IX</span></div>`;
 
 function render() {
   const code = codeFromPath();
@@ -261,7 +264,7 @@ function renderLanding() {
     <div class="landing">
       <div class="glass landing-card">
         ${logo('big')}
-        <p class="tagline">Buy up a tropical paradise. Build hotels on Diamond Isle, bankrupt your friends, rule the island.</p>
+        <p class="tagline">Buy up Toronto, from Thorncliffe Park to The Bridle Path. Build hotels on Aftab Tower, bankrupt the crew, run the 6ix.</p>
         <label class="field"><span>Your name</span><input id="name" maxlength="20" value="${esc(store.name)}" placeholder="Nickname" autocomplete="nickname"></label>
         <button class="btn gold big" data-cmd="create">🎲 HOST A GAME</button>
         <label class="row small" style="justify-content:center"><input type="checkbox" id="public" checked> List it publicly</label>
@@ -322,7 +325,7 @@ function topButtons() {
     ${v ? logo('mini') : ''}
     ${r ? `<span class="code small-code">${r.code}</span>` : ''}
     ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
-    ${v && v.pot ? `<span class="chip">🏖️ Pot ${$m(v.pot)}</span>` : ''}
+    ${v && v.pot ? `<span class="chip">☕ Pot ${$m(v.pot)}</span>` : ''}
     <div class="spacer"></div>
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
       <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
@@ -403,6 +406,7 @@ function actionDock(v) {
     }
     if (t.stage === 'end') return `<div class="dock">${btn('END TURN ➜', { type: 'endTurn' }, 'blue big')}</div>`;
   }
+  if (t.awaySince) return `<div class="dock"><div class="pill">😴 ${esc(nameOf(t.pid))} seems to be away · skipping their turn in <span data-countdown="${t.awaySince + v.awayGrace}">--</span></div></div>`;
   const what = { roll: 'is about to roll', rolled: `rolled ${t.pending ? t.pending.total : ''}, waiting to GO`, buy: `is deciding on ${esc(sp.name)}`, end: 'is finishing their turn' }[t.stage] || '';
   return `<div class="dock"><div class="pill"><span class="avatar sm" style="--c:${cur.color}">${TOKEN_EMOJI[kindOf(t.pid)]}</span> ${esc(nameOf(t.pid))} ${what}${t.dice ? ` · ${DIE[t.dice[0]]}${DIE[t.dice[1]]}` : ''}</div></div>`;
 }
@@ -412,8 +416,8 @@ function propertyModal(v, i) {
   const owner = v.owner[i];
   const h = v.houses[i] || 0;
   const mine = owner === state.me;
-  const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to scoop the Beach Cabana pot of taxes and fines.',
-    gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)} to the island.` }[sp.type];
+  const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to scoop the Tims Run pot of taxes and fines.',
+    gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)} to the city.` }[sp.type];
   const labels = ['Rent', 'With 1 house', 'With 2 houses', 'With 3 houses', 'With 4 houses', 'With a HOTEL'];
   let table = '';
   if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}</td><td>${$m(r)}</td></tr>`).join('')
@@ -467,7 +471,7 @@ function cardModal(c) {
 function overModal(v) {
   const isHost = state.room.hostId === state.me;
   return `<div class="modal-bg"></div><div class="modal glass over">
-    <div class="trophy">🏆</div><div class="pc-title">${esc(nameOf(v.winner).toUpperCase())} RULES COSTA FORTUNA!</div>
+    <div class="trophy">🏆</div><div class="pc-title">${esc(nameOf(v.winner).toUpperCase())} RUNS THE 6IX!</div>
     <table class="deed-table">${v.standings.map((s, k) => `<tr><td>${['🥇', '🥈', '🥉'][k] || `${k + 1}.`} ${esc(nameOf(s.id))}</td><td>${s.out ? '💀 bankrupt' : $m(s.worth)}</td></tr>`).join('')}</table>
     ${isHost ? `<div class="row center"><button class="btn gold" data-cmd="start">🔁 PLAY AGAIN</button><button class="btn" data-cmd="to-lobby">LOBBY</button></div>` : '<p class="small muted">Waiting for the host…</p>'}</div>`;
 }
@@ -502,7 +506,7 @@ function renderDrawerHtml() {
     const seg = (cmd, opts, cur) => `<div class="seg">${opts.map(([val, label]) => `<button class="btn small ${cur === val ? 'gold' : ''}" data-cmd="${cmd}" data-value="${val}">${label}</button>`).join('')}</div>`;
     body = `<div class="pc-title">☰ MENU</div>
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
-      <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏝️ Whole island</button></div>` : ''}
+      <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
       <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
       ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn small danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>` : ''}`;
@@ -567,7 +571,7 @@ document.addEventListener('click', async (e) => {
       if (!name) return toast('Pick a name first.', true);
       store.name = name.slice(0, 20);
       await emit('setName', { name: store.name });
-      const r = await call('room:create', { gameType: 'tycoon', name: `${store.name}'s island`, isPublic: document.getElementById('public').checked });
+      const r = await call('room:create', { gameType: 'tycoon', name: `${store.name}'s game`, isPublic: document.getElementById('public').checked });
       if (r.ok) go(`/tycoon/room/${r.code}`);
       break;
     }

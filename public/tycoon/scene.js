@@ -1,4 +1,4 @@
-// Costa Fortuna 3D world: an island city around the board, original game pieces, dice,
+// The 6ix Tycoon 3D world: Toronto by the lake around the board, original game pieces, dice,
 // buildings that rise on owned streets, a cinematic follow camera and the animation engine.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -12,8 +12,8 @@ const easeOutBack = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export const TOKEN_KINDS = ['balloon', 'rocket', 'sailboat', 'crown', 'palm', 'diamond', 'ufo', 'icecream'];
-export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', sailboat: '⛵', crown: '👑', palm: '🌴', diamond: '💎', ufo: '🛸', icecream: '🍦' };
+export const TOKEN_KINDS = ['balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream'];
+export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦' };
 
 // Position, size and facing of each of the 32 spaces. Text faces whoever sits on that side.
 export function tileInfo(i) {
@@ -124,8 +124,8 @@ function plazaTexture(renderer) {
     g.save(); g.translate(S / 2, S / 2); g.rotate(-Math.PI / 4);
     g.fillStyle = '#ff5a5f'; g.strokeStyle = '#fff'; g.lineWidth = 10;
     g.beginPath(); g.roundRect(-300, 120, 600, 120, 26); g.fill(); g.stroke();
-    g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `700 76px ${FONT}`;
-    g.fillText('COSTA FORTUNA', 0, 205);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `700 92px ${FONT}`;
+    g.fillText('THE 6IX', 0, 212);
     g.restore();
   }, renderer);
 }
@@ -207,15 +207,11 @@ function makeToken(kind, color) {
       add(new THREE.SphereGeometry(0.1, 16, 12), std(color, { roughness: 0.6 }), 0, 0.17).scale.y = 0.6;
       break;
     }
-    case 'palm': {
-      add(new THREE.CylinderGeometry(0.035, 0.05, 0.5, 10), std('#b07a45'), 0, 0.3).rotation.z = 0.12;
-      for (let k = 0; k < 6; k++) {
-        const a = (k / 6) * Math.PI * 2;
-        const leaf = add(new THREE.ConeGeometry(0.06, 0.32, 4), main, 0.03 + Math.cos(a) * 0.12, 0.55, -Math.sin(a) * 0.12);
-        leaf.rotation.set(0, a, Math.PI / 2.3);
-        leaf.scale.set(1, 1, 0.35);
-      }
-      for (const a of [0, 2, 4]) add(new THREE.SphereGeometry(0.03, 8, 6), std('#6b4423'), 0.03 + Math.cos(a) * 0.04, 0.52, Math.sin(a) * 0.04);
+    case 'racquet': {
+      add(new THREE.TorusGeometry(0.15, 0.025, 10, 28), main, 0, 0.5).scale.set(0.85, 1.1, 1);
+      add(new THREE.CircleGeometry(0.13, 20), std('#ffffff', { transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 0, 0.5).scale.set(0.85, 1.1, 1);
+      add(new THREE.CylinderGeometry(0.022, 0.026, 0.26, 10), std('#1f2440'), 0, 0.22);
+      add(new THREE.SphereGeometry(0.06, 14, 10), std('#d7f542', { roughness: 0.8 }), 0.13, 0.11, 0.05);
       break;
     }
     case 'diamond': {
@@ -285,7 +281,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   scene.add(sun);
   const m4 = new THREE.Matrix4();
 
-  // ---------- island, sea and road ----------
+  // ---------- land, lake and road ----------
   const seaMat = std('#1fb6d9', { roughness: 0.15, metalness: 0.1 });
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), seaMat);
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.55;
@@ -327,7 +323,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.004; plaza.receiveShadow = true;
   scene.add(plaza);
 
-  // ---------- palm trees (instanced) ----------
+  // ---------- trees (instanced) ----------
   const palmSpots = [];
   for (let k = 0; k < 40; k++) {
     const t = -7 + (k % 10) * 1.55;
@@ -335,28 +331,50 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }
   [[-1.9, -1.9], [1.9, 1.9], [-1.95, 1.7], [1.7, -2.0], [0.2, -2.1], [-2.1, 0.1]].forEach((p) => palmSpots.push(p));
   for (let k = 0; k < 14; k++) palmSpots.push([rand(9, 14) * (Math.random() < 0.5 ? 1 : -1), rand(9, 14)]);
-  const trunkGeo = new THREE.CylinderGeometry(0.05, 0.08, 1.1, 7);
-  trunkGeo.translate(0, 0.55, 0);
-  const trunks = new THREE.InstancedMesh(trunkGeo, std('#a8743f', { roughness: 0.9, metalness: 0 }), palmSpots.length);
-  const leafGeo = new THREE.ConeGeometry(0.13, 0.75, 4);
-  leafGeo.rotateZ(Math.PI / 2.1); leafGeo.translate(0.35, 0, 0); leafGeo.scale(1, 1, 0.35);
-  const leaves = new THREE.InstancedMesh(leafGeo, std('#2fa84f', { roughness: 0.8, metalness: 0 }), palmSpots.length * 7);
+  // Maple and oak trees, with a few in autumn colours.
+  const trunkGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.7, 7);
+  trunkGeo.translate(0, 0.35, 0);
+  const trunks = new THREE.InstancedMesh(trunkGeo, std('#7a5230', { roughness: 0.9, metalness: 0 }), palmSpots.length);
+  const crownGeo = new THREE.IcosahedronGeometry(0.42, 1);
+  const leaves = new THREE.InstancedMesh(crownGeo, std('#ffffff', { roughness: 0.85, metalness: 0, flatShading: true }), palmSpots.length * 2);
   trunks.castShadow = true; leaves.castShadow = true;
+  const leafColors = ['#2f9e44', '#37b24d', '#2b8a3e', '#40c057', '#2f9e44', '#e8590c', '#d9480f', '#f59f00'];
   let li = 0;
   palmSpots.forEach(([x, z], k) => {
     const inside = Math.abs(x) < 3 && Math.abs(z) < 3;
     const y = inside ? 0.004 : -0.3;
-    const s = inside ? 0.6 : 1 + Math.random() * 0.35;
-    const lean = rand(-0.12, 0.12);
-    m4.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, 0, lean)), new THREE.Vector3(s, s, s));
+    const sc = inside ? 0.6 : 0.9 + Math.random() * 0.4;
+    m4.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sc, sc, sc));
     trunks.setMatrixAt(k, m4);
-    for (let f = 0; f < 7; f++) {
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, (f / 7) * Math.PI * 2 + k, -0.35 + Math.random() * 0.25));
-      m4.compose(new THREE.Vector3(x + lean * 1.1 * s, y + 1.1 * s, z - lean * 1.1 * s), q, new THREE.Vector3(s, s, s));
-      leaves.setMatrixAt(li++, m4);
+    const col = new THREE.Color(leafColors[Math.floor(Math.random() * leafColors.length)]);
+    for (let f = 0; f < 2; f++) {
+      const r = sc * (f ? 0.75 : 1);
+      m4.compose(new THREE.Vector3(x + (f ? 0.18 : 0) * sc, y + (0.85 + f * 0.35) * sc, z + (f ? -0.1 : 0) * sc), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, k, 0)), new THREE.Vector3(r, r * 0.9, r));
+      leaves.setMatrixAt(li, m4);
+      leaves.setColorAt(li++, col);
     }
   });
   scene.add(trunks, leaves);
+
+  // The CN Tower on the skyline
+  const cn = new THREE.Group();
+  const concrete = std('#d9d4cc', { roughness: 0.7, metalness: 0 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.6, 9, 12), concrete);
+  shaft.position.y = 4.5;
+  const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.6, 0.55, 20), concrete);
+  pod.position.y = 6.6;
+  const podGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.77, 0.77, 0.18, 20), std('#7fc8ff', { roughness: 0.1, metalness: 0.6, emissive: '#3a7bd5', emissiveIntensity: 0.2 }));
+  podGlass.position.y = 6.75;
+  const sky = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.3, 14), concrete);
+  sky.position.y = 8.3;
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 3.2, 8), std('#c8c2b8'));
+  mast.position.y = 10.4;
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), std('#ff3b3b', { emissive: '#ff2020', emissiveIntensity: 1.2 }));
+  tip.position.y = 12.05;
+  cn.add(shaft, pod, podGlass, sky, mast, tip);
+  cn.traverse((m) => { m.castShadow = true; });
+  cn.position.set(-5.5, -0.3, -11.5);
+  scene.add(cn);
 
   // ---------- skyline (instanced) ----------
   const towerSpots = [];
