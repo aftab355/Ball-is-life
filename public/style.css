@@ -176,3 +176,41 @@ body.mafia-mode .badge.live { background: rgba(22,59,46,.8); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* ================= Scribble Chain ================= */
+.draw-canvas, canvas.drawing { display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff; border-radius: 12px; border: 1px solid var(--line); }
+.draw-canvas { touch-action: none; cursor: crosshair; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+canvas.drawing { max-width: 520px; }
+.draw-tools { gap: 6px; }
+.swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatch.selected { outline: 3px solid var(--accent2); outline-offset: 2px; }
+.brush { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); display: grid; place-items: center; cursor: pointer; }
+.brush span { display: block; background: var(--text); border-radius: 50%; }
+.brush.selected { border-color: var(--accent2); background: #3a2140; }
+.sc-task { font-size: 18px; }
+.sc-phrase { font-size: 22px; font-weight: 700; margin: 4px 0; }
+.sc-entry { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+.sc-entry.pop { animation: pop .45s cubic-bezier(.2,1.4,.4,1) both; border-color: var(--accent); }
+@keyframes pop { from { opacity: 0; transform: scale(.92) translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* ================= Fake Out ================= */
+.fo-word { font-size: 40px !important; letter-spacing: .01em; }
+.fo-real { border-color: var(--good) !important; background: #12352a !important; }
+
+/* ================= Mind Reader ================= */
+.mr-meter { padding: 4px 0 8px; }
+.mr-ends { display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; margin-bottom: 6px; gap: 12px; }
+.mr-ends span:last-child { text-align: right; }
+.mr-track { position: relative; height: 44px; border-radius: 22px; background: linear-gradient(90deg, #3a6bff, #8a5cff 50%, #ff5c8a); overflow: visible; }
+.mr-band { position: absolute; top: 0; bottom: 0; }
+.mr-band.b2 { background: rgba(255,255,255,.22); }
+.mr-band.b3 { background: rgba(255,255,255,.38); }
+.mr-band.b4 { background: rgba(255,214,10,.85); }
+.mr-target { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 10px #fff; border-radius: 2px; }
+.mr-marker { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #111; border: 2px solid #fff; animation: pop .5s ease both; }
+.mr-marker span { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); font-size: 11px; white-space: nowrap; background: rgba(0,0,0,.65); padding: 1px 5px; border-radius: 6px; }
+.mr-slider { width: 100%; margin-top: -44px; height: 44px; position: relative; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.mr-slider::-webkit-slider-runnable-track { height: 44px; background: transparent; }
+.mr-slider::-moz-range-track { height: 44px; background: transparent; }
+.mr-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 56px; margin-top: -6px; border-radius: 10px; background: #fff; border: 3px solid #111; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+.mr-slider::-moz-range-thumb { width: 26px; height: 52px; border-radius: 10px; background: #fff; border: 3px solid #111; }

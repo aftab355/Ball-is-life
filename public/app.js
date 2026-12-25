@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const { esc, renderers } = window.GameUI;
+  const { esc, renderers, PALETTE, BRUSHES } = window.GameUI;
   const $app = document.getElementById('app');
 
   const store = {
@@ -23,6 +23,9 @@
     roleRevealed: false, // Mafia role card flipped
     narrationSeen: null, // last narration id rendered (to animate new ones)
     sceneKey: null, // last Mafia phase shown in the overlay
+    drawTool: { color: 0, size: 1 }, // Scribble Chain brush
+    autoSubmitted: new Set(), // keys of answers already sent automatically when time ran out
+    sliderTouched: null, // Mind Reader slider the player has moved
   };
 
   // ---------------- utilities ----------------
@@ -302,7 +305,15 @@
       </li>`).join('');
 
     const panel = document.getElementById('game-panel');
+    const oldCanvas = panel.querySelector('#draw-canvas');
     preserveInputs(panel, () => { panel.innerHTML = r.state === 'lobby' ? lobbyPanel(r, isHost) : gamePanel(r, isHost); });
+    // Keep the drawing in progress when someone else's move refreshes the screen.
+    const newCanvas = panel.querySelector('#draw-canvas');
+    if (newCanvas) {
+      if (oldCanvas && oldCanvas.dataset.key === newCanvas.dataset.key) newCanvas.replaceWith(oldCanvas);
+      else setupCanvas(newCanvas);
+    }
+    paintDrawings(panel);
     if (r.view && r.view.narration) state.narrationSeen = r.view.narration.id;
     updateScene(r);
     tickCountdowns();
@@ -345,7 +356,9 @@
     if (!r.view) {
       html = `<div class="panel"><h2>${r.game.emoji} A game of ${esc(r.game.name)} is in progress</h2><p class="muted">You'll be able to play in the next round. Hang out in the chat!</p></div>`;
     } else {
+      window.GameUI.resetDrawings();
       html = render(r.view, {
+        drawTool: state.drawTool,
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
         guessMode: state.guessMode,
@@ -387,7 +400,95 @@
     el.classList.add('show');
   }
 
+  // ---------------- drawing (Scribble Chain) ----------------
+  const DW = 1000;
+  const DH = 750;
+  function paintStrokes(canvas, strokes) {
+    const g = canvas.getContext('2d');
+    const k = canvas.width / DW;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    for (const st of strokes) {
+      g.strokeStyle = g.fillStyle = PALETTE[st.c] || '#000';
+      g.lineWidth = BRUSHES[st.w] * k;
+      if (st.p.length <= 2) {
+        g.beginPath(); g.arc(st.p[0] * k, st.p[1] * k, (BRUSHES[st.w] * k) / 2, 0, Math.PI * 2); g.fill();
+        continue;
+      }
+      g.beginPath();
+      g.moveTo(st.p[0] * k, st.p[1] * k);
+      for (let i = 2; i < st.p.length; i += 2) g.lineTo(st.p[i] * k, st.p[i + 1] * k);
+      g.stroke();
+    }
+  }
+  function paintDrawings(root) {
+    root.querySelectorAll('canvas[data-drawing]').forEach((c) => paintStrokes(c, window.GameUI.drawings[c.dataset.drawing] || []));
+  }
+  function setupCanvas(canvas) {
+    canvas._strokes = [];
+    paintStrokes(canvas, []);
+    let cur = null;
+    const pos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [Math.round(((e.clientX - r.left) / r.width) * DW), Math.round(((e.clientY - r.top) / r.height) * DH)];
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      cur = { c: state.drawTool.color, w: state.drawTool.size, p: pos(e) };
+      canvas._strokes.push(cur);
+      paintStrokes(canvas, canvas._strokes);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!cur) return;
+      const [x, y] = pos(e);
+      const n = cur.p.length;
+      if (Math.hypot(x - cur.p[n - 2], y - cur.p[n - 1]) < 4) return; // keep drawings small
+      cur.p.push(x, y);
+      const g = canvas.getContext('2d');
+      const k = canvas.width / DW;
+      g.strokeStyle = PALETTE[cur.c];
+      g.lineWidth = BRUSHES[cur.w] * k;
+      g.lineCap = 'round';
+      g.beginPath(); g.moveTo(cur.p[n - 2] * k, cur.p[n - 1] * k); g.lineTo(x * k, y * k); g.stroke();
+    });
+    const end = () => { cur = null; };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointerleave', end);
+  }
+  async function sendDrawing(auto) {
+    const canvas = document.getElementById('draw-canvas');
+    if (!canvas || !canvas._strokes) return;
+    if (!canvas._strokes.length) { if (!auto) toast('Draw something first!', true); return; }
+    state.autoSubmitted.add(canvas.dataset.autoKey);
+    const res = auto ? await emit('game:action', { type: 'submit', strokes: canvas._strokes }) : await call('game:action', { type: 'submit', strokes: canvas._strokes });
+    if (!res.ok) state.autoSubmitted.delete(canvas.dataset.autoKey);
+  }
+
+  // When a round's clock runs out, send whatever the player has so far.
+  function autoSubmit() {
+    document.querySelectorAll('[data-deadline]').forEach((el) => {
+      const key = el.dataset.autoKey;
+      if (!key || state.autoSubmitted.has(key) || Date.now() < Number(el.dataset.deadline) - 600) return;
+      if (el.tagName === 'CANVAS') return sendDrawing(true);
+      if (el.tagName === 'FORM') {
+        const input = el.querySelector('input[type=text]');
+        if (!input || !input.value.trim()) return;
+        state.autoSubmitted.add(key);
+        emit('game:action', { type: el.dataset.autoType || 'submit', text: input.value });
+      }
+      if (el.matches('[data-mr-slider]') && state.sliderTouched === el.id) {
+        state.autoSubmitted.add(key);
+        emit('game:action', { type: 'guess', value: Number(el.value) });
+      }
+    });
+  }
+
   function tickCountdowns() {
+    autoSubmit();
     document.querySelectorAll('[data-countdown]').forEach((el) => {
       const ms = Math.max(0, Number(el.dataset.countdown) - Date.now());
       const s = Math.ceil(ms / 1000);
@@ -438,6 +539,33 @@
         if (state.crossed.has(val)) state.crossed.delete(val); else state.crossed.add(val);
         cmdEl.classList.toggle('crossed');
         break;
+      case 'draw-color':
+      case 'draw-size': {
+        const prop = cmdEl.dataset.cmd === 'draw-color' ? 'color' : 'size';
+        state.drawTool[prop] = Number(val);
+        document.querySelectorAll(`[data-cmd="${cmdEl.dataset.cmd}"]`).forEach((b) => b.classList.toggle('selected', b === cmdEl));
+        break;
+      }
+      case 'draw-undo':
+      case 'draw-clear': {
+        const canvas = document.getElementById('draw-canvas');
+        if (!canvas) break;
+        if (cmdEl.dataset.cmd === 'draw-undo') canvas._strokes.pop();
+        else if (canvas._strokes.length && confirm('Clear your whole drawing?')) canvas._strokes = [];
+        paintStrokes(canvas, canvas._strokes);
+        break;
+      }
+      case 'sc-send-drawing': sendDrawing(false); break;
+      case 'sc-suggest': {
+        const input = document.getElementById(cmdEl.dataset.target);
+        if (input) { input.value = val; input.focus(); }
+        break;
+      }
+      case 'mr-lock': {
+        const slider = document.querySelector('[data-mr-slider]');
+        if (slider) { state.sliderTouched = slider.id; call('game:action', { type: 'guess', value: Number(slider.value) }); }
+        break;
+      }
       case 'reveal-role':
         state.roleRevealed = !state.roleRevealed;
         updateRoom();
@@ -447,6 +575,10 @@
         updateRoom();
         break;
     }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target.matches && e.target.matches('[data-mr-slider]')) state.sliderTouched = e.target.id;
   });
 
   document.addEventListener('change', (e) => {
@@ -491,6 +623,22 @@
         if (!text) return;
         const res = await call('chat', { text });
         if (res.ok) input.value = '';
+        break;
+      }
+      case 'sc-text': {
+        const input = form.querySelector('input[type=text]');
+        const res = await call('game:action', { type: 'submit', text: input.value });
+        if (res.ok) state.autoSubmitted.add(form.dataset.autoKey);
+        break;
+      }
+      case 'fo-fake': {
+        const input = form.querySelector('input[type=text]');
+        call('game:action', { type: 'fake', text: input.value });
+        break;
+      }
+      case 'mr-clue': {
+        const input = form.querySelector('input[type=text]');
+        call('game:action', { type: 'clue', text: input.value });
         break;
       }
       case 'truths': {
