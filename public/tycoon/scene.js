@@ -30,10 +30,13 @@ export function tileInfo(i) {
 }
 
 // ---------- canvas textures ----------
+// willReadFrequently keeps these canvases in ordinary memory. GPU-backed canvases can be
+// dropped by mobile browsers under memory pressure (e.g. right after a reload), which
+// turned every painted surface black.
 function canvasTex(w, h, draw, renderer) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
+  draw(c.getContext('2d', { willReadFrequently: true }), w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   if (renderer) tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -82,19 +85,25 @@ function tileTexture(sp, info, renderer) {
   }, renderer);
 }
 
-function skyTexture() {
+const SKIES = {
+  day: ['#2f8fff', '#8fd0ff', '#e6f7ff'],
+  sunset: ['#3b2a7a', '#ff7e5f', '#ffd29a'],
+  night: ['#050a24', '#14214f', '#2c3a6e'],
+};
+function skyTexture(mode = 'day') {
+  const [a, b, c] = SKIES[mode];
   return canvasTex(4, 512, (g, W, H) => {
     const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#2f8fff'); grad.addColorStop(0.55, '#8fd0ff'); grad.addColorStop(1, '#e6f7ff');
+    grad.addColorStop(0, a); grad.addColorStop(0.55, b); grad.addColorStop(1, c);
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
   });
 }
 
-function windowsTexture() {
+function windowsTexture(lit) {
   const tex = canvasTex(64, 128, (g, W, H) => {
-    g.fillStyle = '#e8edf5'; g.fillRect(0, 0, W, H);
+    g.fillStyle = lit ? '#000000' : '#e8edf5'; g.fillRect(0, 0, W, H);
     for (let y = 8; y < H - 6; y += 14) for (let x = 6; x < W - 6; x += 14) {
-      g.fillStyle = Math.random() < 0.15 ? '#9fc6ff' : '#5a7bb5';
+      g.fillStyle = lit ? (Math.random() < 0.6 ? '#ffd27a' : '#000000') : (Math.random() < 0.15 ? '#9fc6ff' : '#5a7bb5');
       g.fillRect(x, y, 8, 9);
     }
   });
@@ -245,6 +254,12 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   container.appendChild(renderer.domElement);
+  // If the graphics context is lost (backgrounded tab, memory pressure), let it come back.
+  renderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());
+  renderer.domElement.addEventListener('webglcontextrestored', () => scene.traverse((o) => {
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    mats.forEach((m) => { if (m.map) m.map.needsUpdate = true; m.needsUpdate = true; });
+  }));
 
   const scene = new THREE.Scene();
   scene.background = skyTexture();
@@ -259,7 +274,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   controls.maxDistance = 52;
   controls.enablePan = false;
 
-  scene.add(new THREE.HemisphereLight('#cfeaff', '#7a6a4f', 1.3));
+  const hemi = new THREE.HemisphereLight('#cfeaff', '#7a6a4f', 1.3);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#fff1d6', 3.0);
   sun.position.set(8, 15, 7);
   sun.castShadow = true;
@@ -270,7 +286,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const m4 = new THREE.Matrix4();
 
   // ---------- island, sea and road ----------
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), std('#1fb6d9', { roughness: 0.15, metalness: 0.1 }));
+  const seaMat = std('#1fb6d9', { roughness: 0.15, metalness: 0.1 });
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), seaMat);
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.55;
   scene.add(sea);
   const sand = new THREE.Mesh(new THREE.BoxGeometry(32, 0.3, 32), std('#f3dcaa', { roughness: 0.95, metalness: 0 }));
@@ -349,7 +366,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   for (let k = 0; k < 22 * dense; k++) towerSpots.push([rand(-8, 3), rand(8.6, 10.5), rand(0.5, 1.2)]);
   const towerGeo = new THREE.BoxGeometry(1, 1, 1);
   towerGeo.translate(0, 0.5, 0);
-  const towers = new THREE.InstancedMesh(towerGeo, new THREE.MeshStandardMaterial({ map: windowsTexture(), roughness: 0.4, metalness: 0.3 }), towerSpots.length);
+  const towerMat = new THREE.MeshStandardMaterial({ map: windowsTexture(false), emissiveMap: windowsTexture(true), emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.4, metalness: 0.3 });
+  const towers = new THREE.InstancedMesh(towerGeo, towerMat, towerSpots.length);
   const palette = ['#ffffff', '#e8f1ff', '#ffe8d6', '#d9f2ff', '#fff2c7', '#f1e3ff'];
   towerSpots.forEach(([x, z, h], k) => {
     m4.compose(new THREE.Vector3(x, -0.3, z), new THREE.Quaternion(), new THREE.Vector3(rand(0.8, 1.5), h, rand(0.8, 1.5)));
@@ -490,6 +508,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const tiles = [];
   const tileTops = [];
   let board = null;
+  const saleSigns = {};
+  const saleSign = (color) => saleSigns[color] || (saleSigns[color] = new THREE.MeshStandardMaterial({ map: canvasTex(192, 96, (g) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 192, 96); g.fillStyle = color; g.fillRect(0, 0, 192, 18);
+    g.fillStyle = '#1f2440'; g.font = `700 34px ${FONT}`; g.textAlign = 'center'; g.fillText('FOR SALE', 96, 64);
+  }) }));
   const lotMat = std('#e9e4d8', { roughness: 0.9, metalness: 0 });
   function build(b) {
     if (board) return;
@@ -523,10 +546,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
           sign = new THREE.Group();
           const post = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.32), std('#ffffff'));
           post.position.y = 0.16;
-          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.02), new THREE.MeshStandardMaterial({ map: canvasTex(192, 96, (g) => {
-            g.fillStyle = '#fff'; g.fillRect(0, 0, 192, 96); g.fillStyle = sp.color; g.fillRect(0, 0, 192, 18);
-            g.fillStyle = '#1f2440'; g.font = `700 34px ${FONT}`; g.textAlign = 'center'; g.fillText('FOR SALE', 96, 64);
-          }) }));
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.02), saleSign(sp.color));
           plate.position.y = 0.32;
           sign.add(post, plate);
           sign.position.set(0, 0, 0.1);
@@ -729,7 +749,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }
 
   // ---------- camera ----------
-  let followMode = true;
+  let camMode = localStorage.getItem('cf_cam') || 'follow'; // follow | free | top
   let goal = null;
   let idleSpin = false;
   const overviewPose = () => {
@@ -753,9 +773,22 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       target: new THREE.Vector3(t.x + out.x * lead, 0.3, t.z + out.z * lead),
     };
   }
+  const topPose = () => {
+    const vHalf = THREE.MathUtils.degToRad(camera.fov / 2);
+    const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+    const dist = Math.max(6.0 / Math.tan(hHalf), 6.0 / Math.tan(vHalf));
+    return { pos: new THREE.Vector3(0, dist, 0.01), target: new THREE.Vector3(0, 0, 0) };
+  };
   controls.addEventListener('start', () => { goal = null; idleSpin = false; });
-  const overview = () => { goal = overviewPose(); };
-  const focusTile = (i) => { goal = tilePose(i); };
+  const overview = () => { goal = camMode === 'top' ? topPose() : overviewPose(); };
+  const followOn = () => camMode === 'follow';
+  const focusTile = (i, force) => { if (followOn() || force) goal = tilePose(i); };
+  // During a throw the camera dips towards the dice in the plaza.
+  const focusDice = () => {
+    if (!followOn()) return;
+    const portrait = camera.aspect < 0.9;
+    goal = { pos: new THREE.Vector3(-0.2, portrait ? 7.5 : 4.4, portrait ? 7.4 : 5.2), target: new THREE.Vector3(-0.2, 0.2, 1.2) };
+  };
 
   // ---------- dice ----------
   const dieMats = FACE_VALUES.map((n) => new THREE.MeshStandardMaterial({ map: dieFace(n), roughness: 0.25 }));
@@ -767,17 +800,36 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     return m;
   });
   const DICE_REST = [new THREE.Vector3(-0.55, 0.23, 1.25), new THREE.Vector3(0.2, 0.23, 1.45)];
-  async function rollDice(values) {
-    const spins = dice.map(() => new THREE.Vector3((3 + Math.random() * 3) * Math.PI * (Math.random() < 0.5 ? -1 : 1), (2 + Math.random() * 2) * Math.PI, (3 + Math.random() * 3) * Math.PI));
+  const HAND = [new THREE.Vector3(-1.7, 1.6, 3.0), new THREE.Vector3(-1.25, 1.7, 3.15)];
+  let holding = false;
+  // Hold to roll: the dice rattle in your hand, shaking harder as the power builds.
+  function holdDice(on, power = 0) {
+    holding = on;
+    holdPower = power;
+    if (on) { dice.forEach((d, k) => { d.visible = true; d.position.copy(HAND[k]); }); focusDice(); }
+  }
+  let holdPower = 0;
+  function setHoldPower(p) { holdPower = p; }
+  async function rollDice(values, power = 0.5) {
+    holding = false;
+    const pw = Math.max(0, Math.min(1, power));
+    const spinMul = 0.6 + pw * 1.4;
+    const spins = dice.map(() => new THREE.Vector3((3 + Math.random() * 3) * Math.PI * spinMul * (Math.random() < 0.5 ? -1 : 1), (2 + Math.random() * 2) * Math.PI * spinMul, (3 + Math.random() * 3) * Math.PI * spinMul));
     const finals = values.map((v) => { const [x, z] = FACE_UP[v]; return new THREE.Euler(x, rand(-0.6, 0.6), z, 'YXZ'); });
-    const starts = DICE_REST.map((e) => e.clone().add(new THREE.Vector3(rand(-2.6, -2), 3.4, rand(2, 2.6))));
+    const starts = dice.map((d, k) => (d.visible && d.position.y > 0.5 ? d.position.clone() : HAND[k].clone()));
+    const peak = 1.2 + pw * 3.2;
+    const duration = 1000 + pw * 900;
+    const bounces = 2 + pw * 2.5;
+    focusDice();
     dice.forEach((d) => { d.visible = true; d.rotation.order = 'YXZ'; });
-    await animate(1200, (e, raw) => {
+    await animate(duration, (e, raw) => {
       dice.forEach((d, k) => {
         const tt = Math.min(1, raw * 1.04 + k * 0.03);
-        const bounce = Math.abs(Math.sin(tt * Math.PI * 2.6)) * (1 - tt) * 0.9;
-        d.position.lerpVectors(starts[k], DICE_REST[k], 1 - (1 - tt) ** 2);
-        d.position.y = 0.23 + Math.max(0, (starts[k].y - 0.23) * (1 - tt) ** 2.3) + bounce * 0.5;
+        const travel = Math.min(1, tt * 1.6);
+        d.position.lerpVectors(starts[k], DICE_REST[k], 1 - (1 - travel) ** 2);
+        const arc = travel < 1 ? Math.sin(travel * Math.PI) * peak * (1 - travel * 0.4) + (starts[k].y - 0.23) * (1 - travel) : 0;
+        const bounce = travel >= 1 ? Math.abs(Math.sin(((tt - 0.625) / 0.375) * Math.PI * bounces)) * (1 - tt) * (0.4 + pw * 0.6) : 0;
+        d.position.y = 0.23 + arc + bounce;
         const left = (1 - tt) ** 2;
         d.rotation.set(finals[k].x + spins[k].x * left, finals[k].y + spins[k].y * left, finals[k].z + spins[k].z * left);
       });
@@ -792,24 +844,25 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     let toRot = tileInfo(i).rot;
     while (toRot - fromRot > Math.PI) toRot -= Math.PI * 2;
     while (fromRot - toRot > Math.PI) toRot += Math.PI * 2;
-    return animate(240, (e) => {
+    return animate(360, (e) => {
       pw.group.position.lerpVectors(from, to, e);
-      pw.group.position.y = TILE_H + Math.sin(e * Math.PI) * 0.5;
+      pw.group.position.y = TILE_H + Math.sin(e * Math.PI) * 0.6;
       pw.group.rotation.y = fromRot + (toRot - fromRot) * e;
       const sq = 1 + Math.sin(e * Math.PI) * 0.14;
       pw.token.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
     }, (x) => x).then(() => { pw.token.scale.set(1, 1, 1); pw.pos = i; });
   };
-  async function walk(pid, from, steps, dir = 1) {
+  async function walk(pid, from, steps, dir = 1, onStep) {
     const pw = pawns.get(pid);
     if (!pw) return;
     pw.busy = true;
     let pos = from;
     for (let k = 0; k < steps; k++) {
       pos = (pos + dir + 32) % 32;
-      if (followMode) focusTile(pos);
+      focusTile(pos);
       // eslint-disable-next-line no-await-in-loop
       await hopTo(pw, pos);
+      if (onStep) onStep(k + 1, steps, pos);
       if (pos === 0 && dir > 0) float(pid, '+$200', '#3ecf8e');
     }
     pw.busy = false;
@@ -821,7 +874,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     pw.busy = true;
     const from = pw.group.position.clone();
     const end = slotPos(to, 0, 1);
-    if (followMode) focusTile(to);
+    focusTile(to);
     await animate(1000, (e) => {
       pw.group.position.lerpVectors(from, end, e);
       pw.group.position.y = TILE_H + Math.sin(e * Math.PI) * 2.8;
@@ -834,11 +887,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
 
   // ---------- floating text ----------
   const floats = [];
-  function float(pid, text, color) {
+  function float(pid, text, color, cls = '') {
     const pw = pawns.get(pid);
     if (!pw) return;
     const el = document.createElement('div');
-    el.className = 'float-text';
+    el.className = `float-text ${cls}`;
     el.textContent = text;
     el.style.color = color;
     overlay.appendChild(el);
@@ -915,6 +968,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const b of boats) { b.position.y = -0.5 + Math.sin(time * 1.2 + b.userData.phase) * 0.06; b.rotation.z = Math.sin(time + b.userData.phase) * 0.06; }
     for (const c of clouds) { c.position.x += c.userData.speed * dt; if (c.position.x > 40) c.position.x = -40; }
     for (const t of tiles) if (t.flag) t.flag.userData.cloth.rotation.y = Math.sin(time * 3 + t.info.x) * 0.3;
+    if (holding) dice.forEach((d, k) => {
+      const amp = 0.04 + holdPower * 0.14;
+      d.position.set(HAND[k].x + Math.sin(time * 40 + k) * amp, HAND[k].y + Math.abs(Math.sin(time * 33 + k * 2)) * amp, HAND[k].z + Math.cos(time * 37 + k) * amp);
+      d.rotation.x += dt * (6 + holdPower * 18); d.rotation.y += dt * (5 + holdPower * 14);
+    });
     controls.autoRotate = idleSpin;
     controls.autoRotateSpeed = 0.5;
     for (const pw of pawns.values()) {
@@ -950,9 +1008,29 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       idleSpin = on;
       if (on) goal = { pos: new THREE.Vector3(0, 9, 17), target: new THREE.Vector3(0, 0.5, 0) };
     },
-    setFollow(on) { followMode = on; if (!on) overview(); },
-    get follow() { return followMode; },
-    focusPlayer(pid) { const pw = pawns.get(pid); if (pw) focusTile(pw.pos); },
+    get camMode() { return camMode; },
+    setCamMode(m) { camMode = m; localStorage.setItem('cf_cam', m); goal = m === 'top' ? topPose() : m === 'follow' ? goal : null; if (m !== 'free') overview(); },
+    get follow() { return camMode === 'follow'; },
+    focusPlayer(pid) { const pw = pawns.get(pid); if (pw) focusTile(pw.pos, true); },
+    holdDice,
+    setHoldPower,
+    setTime(mode) {
+      if (!SKIES[mode]) mode = 'day';
+      scene.background = skyTexture(mode);
+      const L = {
+        day: { fog: '#cdeeff', sun: '#fff1d6', si: 3.0, hemi: 1.3, sky: '#cfeaff', glow: 0, sea: '#1fb6d9', exp: 1.05, sunPos: [8, 15, 7] },
+        sunset: { fog: '#ffc49a', sun: '#ffab6b', si: 2.2, hemi: 0.9, sky: '#ffb38a', glow: 0.5, sea: '#2a7fb0', exp: 1.0, sunPos: [14, 5, 4] },
+        night: { fog: '#18234d', sun: '#9fb4ff', si: 0.55, hemi: 0.35, sky: '#4a5fa8', glow: 1.3, sea: '#0f3a63', exp: 1.1, sunPos: [-6, 12, -4] },
+      }[mode];
+      scene.fog.color.set(L.fog);
+      sun.color.set(L.sun); sun.intensity = L.si; sun.position.set(...L.sunPos);
+      hemi.intensity = L.hemi; hemi.color.set(L.sky);
+      towerMat.emissiveIntensity = L.glow;
+      seaMat.color.set(L.sea);
+      renderer.toneMappingExposure = L.exp;
+      beam.material.opacity = mode === 'night' ? 0.35 : mode === 'sunset' ? 0.22 : 0.12;
+      localStorage.setItem('cf_time', mode);
+    },
     sync(v, meId, nameOf) {
       syncPawns(v.players, meId, nameOf);
       v.board.forEach((sp, i) => {

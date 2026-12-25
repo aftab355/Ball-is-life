@@ -1,5 +1,6 @@
 // Costa Fortuna: full-screen 3D client. Shares the party server, identity and rooms.
 import { createScene, TOKEN_KINDS, TOKEN_EMOJI } from './scene.js';
+import { sfx } from './audio.js';
 
 const $ui = document.getElementById('ui');
 const $ribbon = document.getElementById('ribbon');
@@ -21,6 +22,8 @@ const state = {
   selected: null, tradeWith: null, card: null,
   animating: false,
   money: {}, // money currently displayed per player (animates towards the real value)
+  result: null, // the dice result card shown after a roll
+  charging: null, // { start } while the roll button is held
 };
 
 function toast(msg, isErr) {
@@ -41,6 +44,7 @@ const scene = createScene(document.getElementById('stage'), document.getElementB
   scene.build(state.board);
 })();
 scene.setIdle(true);
+scene.setTime(localStorage.getItem('cf_time') || 'day');
 
 // ---------- announcement ribbons ----------
 const ribbonQueue = [];
@@ -75,7 +79,8 @@ function ribbonsFor(entries) {
     else if (text.startsWith('🎲') && text.includes('doubles!') && !text.includes('Jail')) picks.push(['DOUBLES!', 'Roll again after this move', '#ff4fa3']);
     else if (text.startsWith('🏆')) picks.push(['WINNER!', strip(text), '#ffb703']);
   }
-  picks.slice(-3).forEach(([t, s, c]) => ribbon(t, s, c));
+  const SOUND = { 'SOLD!': 'cash', 'GOING, GOING, GONE!': 'gavel', 'AUCTION!': 'gavel', 'BUSTED!': 'jail', 'NEW BUILDING!': 'build', 'JACKPOT!': 'fanfare', 'WINNER!': 'fanfare', 'DEAL!': 'cash', 'DOUBLES!': 'reveal' };
+  picks.slice(-3).forEach(([t, s, c], k) => { ribbon(t, s, c); if (SOUND[t]) setTimeout(() => sfx[SOUND[t]](), k * 1900); });
 }
 
 // ---------- socket ----------
@@ -148,18 +153,47 @@ async function applyView(v) {
     state.shown = v;
     return render();
   }
-  if (v.rollSeq !== prev.rollSeq && v.turn && v.turn.dice && v.trace && v.trace.seq === v.rollSeq) {
-    state.animating = true;
+  // 1) The throw: dice fly with the thrower's power, then the result card pops up.
+  if (v.rollSeq !== prev.rollSeq && v.turn && v.turn.dice) {
+    state.animating = 'roll';
+    state.result = null;
     render();
-    await scene.rollDice(v.turn.dice);
+    sfx.throwDice();
+    const power = v.turn.power ?? 0.5;
+    setTimeout(() => sfx.diceLand(power), 500 + power * 500);
+    await scene.rollDice(v.turn.dice, power);
+    const [a, b] = v.turn.dice;
+    const stillJailed = v.turn.stage === 'end' && v.players.find((x) => x.id === v.turn.pid).jail > 0 && !v.turn.pending;
+    state.result = { a, b, total: a + b, doubles: a === b, pid: v.turn.pid, kind: v.turn.pending ? v.turn.pending.kind : stillJailed ? 'jailed' : null, seq: v.rollSeq };
+    sfx.reveal();
+    if (!v.turn.pending) { const r = state.result; setTimeout(() => { if (state.result === r) { state.result = null; render(); } }, 2600); }
+    state.animating = false;
+  }
+  // 2) GO pressed: the piece hops space by space with a countdown, then lands.
+  if (v.moveSeq !== prev.moveSeq && v.trace && v.trace.seq === v.moveSeq) {
+    state.animating = 'move';
+    state.result = null;
+    render();
     const pid = v.trace.pid;
+    let hop = 0;
     for (const seg of v.trace.segs) {
-      if (seg.walk) await scene.walk(pid, seg.from, seg.walk, 1);
-      else if (seg.back) await scene.walk(pid, seg.from, seg.back, -1);
-      else if (seg.jump != null) await scene.jump(pid, seg.jump);
+      const n = seg.walk || seg.back;
+      if (n) {
+        await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (k, total) => {
+          sfx.hop(hop++);
+          if (total - k > 0) scene.float(pid, String(total - k), '#ffe27a', 'count');
+        });
+      } else if (seg.jump != null) { sfx.jail(); await scene.jump(pid, seg.jump); }
     }
     const p = v.players.find((x) => x.id === pid);
-    if (p && v.trace.segs.length) scene.flash(p.pos);
+    if (p && v.trace.segs.length) {
+      sfx.land();
+      scene.flash(p.pos);
+      const sp = v.board[p.pos];
+      const owner = v.owner[p.pos];
+      const sub = sp.price ? (owner ? (owner === pid ? 'Your own street' : `Owned by ${nameOf(owner)}`) : `For sale · ${$m(sp.price)}`) : '';
+      ribbon(sp.name.toUpperCase(), sub, sp.color || '#5b6af5');
+    }
     state.animating = false;
   }
   for (const p of v.players) {
@@ -169,6 +203,8 @@ async function applyView(v) {
       ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * 200 : 0;
     const delta = p.money - before.money - passed;
     if (delta) scene.float(p.id, `${delta > 0 ? '+' : '−'}${$m(Math.abs(delta))}`, delta > 0 ? '#3ecf8e' : '#ff6b6b');
+    if (p.id === state.me && delta > 0) sfx.cash();
+    if (p.id === state.me && delta < 0) sfx.pay();
   }
   const lastN = prev.log.length ? prev.log[prev.log.length - 1].n : 0;
   ribbonsFor(v.log.filter((l) => l.n > lastN));
@@ -263,9 +299,12 @@ function renderWaiting() {
       ${logo()}
       <div class="row" style="justify-content:center"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Invite link</button></div>
       <div class="section-title">TYCOONS (${n}/${r.maxPlayers})</div>
-      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
+      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.bot ? ` <span class="bot-tag">${p.bot.toUpperCase()} AI</span>` : ''}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
         ${p.connected ? '<span class="ready">READY</span>' : '<span class="muted small">offline</span>'}
         ${isHost && p.id !== state.me ? `<button class="btn tiny" data-cmd="kick" data-value="${p.id}">✕</button>` : ''}</div>`).join('')}</div>
+      ${isHost && r.botsAllowed && r.players.length < r.maxPlayers ? `<div class="row bot-row"><span class="small muted">Short on friends?</span><div class="spacer"></div>
+        <select id="bot-level"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
+        <button class="btn small" data-cmd="add-bot">🤖 Add AI player</button></div>` : ''}
       <div class="stack">${optionsHtml(r, isHost)}</div>
       ${isHost ? `<label class="row small"><input type="checkbox" data-cmd="public" ${r.isPublic ? 'checked' : ''}> Listed publicly</label>
         <button class="btn gold big" data-cmd="start" ${n < 2 ? 'disabled' : ''}>▶ START GAME</button>
@@ -286,14 +325,10 @@ function topButtons() {
     ${v && v.pot ? `<span class="chip">🏖️ Pot ${$m(v.pot)}</span>` : ''}
     <div class="spacer"></div>
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
-      <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>
-      <button class="btn icon" data-cmd="drawer" data-value="log" title="What happened">📜</button>` : ''}
+      <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
-    ${v ? `<button class="btn icon ${scene.follow ? 'on' : ''}" data-cmd="follow" title="Camera follows the action">🎥</button>
-      <button class="btn icon" data-cmd="findme" title="Find my piece">📍</button>
-      <button class="btn icon" data-cmd="overview" title="Whole island">🗺️</button>` : ''}
-    <button class="btn icon" data-cmd="fullscreen" title="Full screen">⛶</button>
-    ${isHost && v ? '<button class="btn icon" data-cmd="drawer" data-value="menu" title="Host menu">⚙️</button>' : ''}
+    <button class="btn icon" data-cmd="sound" title="Sound">${sfx.muted ? '🔇' : '🔊'}</button>
+    <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">☰</button>
   </div>`;
 }
 function renderTopButtons() { const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
@@ -329,7 +364,8 @@ function actionDock(v) {
   const cur = P(t.pid);
   const sp = v.board[cur.pos];
   if (v.over) return '';
-  if (state.animating) return `<div class="dock"><div class="pill">🎲 ${esc(nameOf(t.pid))} is on the move…</div></div>`;
+  if (state.animating === 'roll') return `<div class="dock"><div class="pill">🎲 ${esc(nameOf(t.pid))} threw the dice…</div></div>`;
+  if (state.animating) return `<div class="dock"><div class="pill">${TOKEN_EMOJI[kindOf(t.pid)]} ${esc(nameOf(t.pid))} is on the move…</div></div>`;
   const myDebt = v.debts.find((d) => d.pid === state.me);
   if (myDebt) {
     return `<div class="dock"><div class="panel-card glass warn"><div class="pc-title">💸 YOU OWE ${$m(myDebt.amount)}</div>
@@ -352,7 +388,14 @@ function actionDock(v) {
         return `<div class="dock"><div class="panel-card glass"><div class="pc-title">🚔 IN JAIL · TRY ${me.jail}/3</div>
           <div class="row center">${btn('🎲 ROLL DOUBLES', { type: 'roll' }, 'gold')}${btn(`PAY ${$m(v.jailFine)}`, { type: 'payJail' }, '', me.money < v.jailFine ? 'disabled' : '')}${me.jailCards ? btn('🔑 USE CARD', { type: 'useJailCard' }, 'green') : ''}</div></div></div>`;
       }
-      return `<div class="dock">${btn(`<span class="dice-ico">🎲</span><span>${t.dice && t.again ? 'AGAIN!' : 'ROLL'}</span>`, { type: 'roll' }, 'roll-btn')}</div>`;
+      return `<div class="dock"><div class="roll-wrap"><button class="btn roll-btn" data-hold-roll>
+        <span class="dice-ico">🎲</span><span>${t.dice && t.again ? 'AGAIN!' : 'ROLL'}</span></button>
+        <div class="roll-hint">Hold to power up · release to throw</div></div></div>`;
+    }
+    if (t.stage === 'rolled' && t.pending) {
+      const steps = t.pending.kind === 'speeding' ? 'TO JAIL' : `${t.pending.total} SPACES`;
+      return `<div class="dock"><div class="go-wrap">${btn(`GO ➜ <small>${steps}</small>`, { type: 'go' }, 'green go-btn')}
+        <div class="roll-hint">Moves by itself in <span data-countdown="${t.goBy}">--</span></div></div></div>`;
     }
     if (t.stage === 'buy') {
       return `<div class="dock"><div class="panel-card glass buy">${deedMini(sp)}
@@ -360,7 +403,7 @@ function actionDock(v) {
     }
     if (t.stage === 'end') return `<div class="dock">${btn('END TURN ➜', { type: 'endTurn' }, 'blue big')}</div>`;
   }
-  const what = { roll: 'is about to roll', buy: `is deciding on ${esc(sp.name)}`, end: 'is finishing their turn' }[t.stage] || '';
+  const what = { roll: 'is about to roll', rolled: `rolled ${t.pending ? t.pending.total : ''}, waiting to GO`, buy: `is deciding on ${esc(sp.name)}`, end: 'is finishing their turn' }[t.stage] || '';
   return `<div class="dock"><div class="pill"><span class="avatar sm" style="--c:${cur.color}">${TOKEN_EMOJI[kindOf(t.pid)]}</span> ${esc(nameOf(t.pid))} ${what}${t.dice ? ` · ${DIE[t.dice[0]]}${DIE[t.dice[1]]}` : ''}</div></div>`;
 }
 
@@ -408,6 +451,14 @@ function tradeModal(v, pid) {
     <div class="row"><span class="small muted">Streets with buildings can't be traded.</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
 }
 
+const DIE_FACE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+function resultCard(r) {
+  const label = { speeding: '🚨 THREE DOUBLES: SPEEDING!', escape: '🔓 DOUBLES! OUT OF JAIL', fine: 'Paid the fine, out of Jail', jailed: '🚔 No doubles. Still in Jail' }[r.kind] || (r.doubles ? '✨ DOUBLES! ROLL AGAIN AFTER' : '');
+  return `<div class="result-card ${r.doubles ? 'dbl' : ''}"><div class="rc-who">${esc(nameOf(r.pid))} rolled</div>
+    <div class="rc-dice"><span>${DIE_FACE[r.a]}</span><span class="rc-plus">+</span><span>${DIE_FACE[r.b]}</span></div>
+    <div class="rc-total">${r.total}</div>${label ? `<div class="rc-tag">${label}</div>` : ''}</div>`;
+}
+
 function cardModal(c) {
   return `<div class="surprise" data-cmd="close-card"><div class="surprise-inner">
     <div class="surprise-head">🎁 SURPRISE!</div><div class="surprise-text">${esc(c.text)}</div><div class="small">${esc(nameOf(c.pid))} drew this</div></div></div>`;
@@ -445,7 +496,16 @@ function renderDrawerHtml() {
       ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('WITHDRAW', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
       ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 on a player panel at the bottom to make one.</p>' : ''}`;
   } else if (state.drawer === 'menu') {
-    body = `<div class="pc-title">⚙️ HOST</div><div class="stack"><button class="btn" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>`;
+    const isHost = state.room && state.room.hostId === state.me;
+    const cam = scene.camMode;
+    const time = localStorage.getItem('cf_time') || 'day';
+    const seg = (cmd, opts, cur) => `<div class="seg">${opts.map(([val, label]) => `<button class="btn small ${cur === val ? 'gold' : ''}" data-cmd="${cmd}" data-value="${val}">${label}</button>`).join('')}</div>`;
+    body = `<div class="pc-title">☰ MENU</div>
+      ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
+      <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏝️ Whole island</button></div>` : ''}
+      <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
+      <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
+      ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn small danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>` : ''}`;
   }
   return `<div class="drawer glass"><button class="btn tiny close-x" data-cmd="drawer" data-value="">✕</button>${body}</div>`;
 }
@@ -471,6 +531,7 @@ function renderGame() {
     ${renderDrawerHtml()}
     ${state.selected != null ? propertyModal(v, state.selected) : ''}
     ${state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : ''}
+    ${state.result && !state.animating ? resultCard(state.result) : ''}
     ${state.card && !state.animating ? cardModal(state.card) : ''}
     ${v.over ? overModal(v) : ''}`;
   for (const [id, val] of Object.entries(saved)) { const el = document.getElementById(id); if (el) { if (el.type === 'checkbox') el.checked = val; else el.value = val; } }
@@ -540,7 +601,10 @@ document.addEventListener('click', async (e) => {
       if (r.ok) { state.tradeWith = null; toast('Offer sent!'); render(); }
       break;
     }
-    case 'follow': scene.setFollow(!scene.follow); renderTopButtons(); break;
+    case 'cam': scene.setCamMode(val); renderDrawer(); break;
+    case 'time': scene.setTime(val); renderDrawer(); break;
+    case 'sound': sfx.toggle(); renderTopButtons(); break;
+    case 'add-bot': call('room:addBot', { level: (document.getElementById('bot-level') || {}).value || 'normal' }); break;
     case 'findme': scene.focusPlayer(state.me); break;
     case 'overview': scene.overview(); break;
     case 'fullscreen':
@@ -551,6 +615,51 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('input', (e) => { if (e.target.id === 'name' && e.target.value.trim()) store.name = e.target.value.trim().slice(0, 20); });
+
+// ---------- hold to roll ----------
+// Hold the button (or Space): the dice rattle in your hand while a power ring swings
+// between weak and strong. Let go to throw; a stronger throw flies higher and tumbles longer.
+const powerAt = (ms) => { const p = (ms % 1600) / 800; return p <= 1 ? p : 2 - p; };
+function canRoll() {
+  const v = state.view;
+  return v && !v.over && !state.animating && v.turn.pid === state.me && v.turn.stage === 'roll' && !v.debts.length && !v.auction;
+}
+function startCharge() {
+  if (state.charging || !canRoll()) return;
+  state.charging = { start: performance.now(), power: 0 };
+  scene.holdDice(true, 0);
+  sfx.startRattle();
+  const loop = () => {
+    if (!state.charging) return;
+    const p = powerAt(performance.now() - state.charging.start);
+    state.charging.power = p;
+    scene.setHoldPower(p);
+    const b = document.querySelector('.roll-btn');
+    if (b) { b.style.setProperty('--p', p.toFixed(3)); b.classList.add('charging'); }
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+async function releaseCharge() {
+  if (!state.charging) return;
+  const held = performance.now() - state.charging.start;
+  const power = held < 150 ? 0.35 : Math.max(0.1, state.charging.power);
+  state.charging = null;
+  sfx.stopRattle();
+  const r = await act({ type: 'roll', power: Number(power.toFixed(3)) });
+  if (!r.ok) scene.holdDice(false);
+}
+document.addEventListener('pointerdown', (e) => { if (e.target.closest('[data-hold-roll]')) { e.preventDefault(); startCharge(); } });
+window.addEventListener('pointerup', releaseCharge);
+window.addEventListener('pointercancel', releaseCharge);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold-roll]')) e.preventDefault(); });
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' || e.repeat || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+  const v = state.view;
+  if (v && v.turn.pid === state.me && v.turn.stage === 'rolled' && !state.animating) { e.preventDefault(); act({ type: 'go' }); return; }
+  if (canRoll()) { e.preventDefault(); startCharge(); }
+});
+document.addEventListener('keyup', (e) => { if (e.code === 'Space') releaseCharge(); });
 
 document.addEventListener('change', (e) => {
   const el = e.target;

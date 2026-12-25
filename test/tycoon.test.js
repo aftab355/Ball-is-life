@@ -14,6 +14,11 @@ function withDice(values, fn) {
   Math.random = () => (queue.length ? queue.shift() : orig());
   try { return fn(); } finally { Math.random = orig; }
 }
+// Roll, then press GO (rolling and moving are separate steps).
+function roll(s, pid, ctx) {
+  g.action(s, pid, { type: 'roll' }, ctx);
+  if (s.turn.stage === 'rolled' && s.turn.pid === pid) g.action(s, pid, { type: 'go' }, ctx);
+}
 function setup(n = 3, options = {}) {
   const ps = mkPlayers(n);
   const ctx = ctxFor(ps);
@@ -23,7 +28,7 @@ function setup(n = 3, options = {}) {
 
 test('tycoon: roll, move, buy, then end turn passes to the next player', () => {
   const { ctx, s, first } = setup();
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx)); // 3 -> Pelican Pier
+  withDice([1, 2], () => roll(s, first, ctx)); // 3 -> Pelican Pier
   assert.strictEqual(P(s, first).pos, idx('Pelican Pier'));
   assert.strictEqual(s.turn.stage, 'buy');
   assert.throws(() => g.action(s, first, { type: 'endTurn' }, ctx), /can't end/);
@@ -61,7 +66,7 @@ test('tycoon: landing on an owned street pays rent automatically; transit rent s
   const other = s.players.find((p) => p.id !== first).id;
   s.owner[idx('Seaplane Dock')] = other;
   s.owner[idx('Cable Car Line')] = other;
-  withDice([2, 3], () => g.action(s, first, { type: 'roll' }, ctx)); // 5 -> Bus Depot
+  withDice([2, 3], () => roll(s, first, ctx)); // 5 -> Bus Depot
   assert.strictEqual(P(s, first).money, 1450);
   assert.strictEqual(P(s, other).money, 1550);
 });
@@ -74,7 +79,7 @@ test('tycoon: unaffordable rent becomes a debt; bankruptcy hands everything to t
   s.houses[idx('Driftwood Row')] = 5; s.houses[target] = 5;
   P(s, first).money = 100;
   s.owner[idx('Lagoon Promenade')] = first;
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx));
+  withDice([1, 2], () => roll(s, first, ctx));
   assert.strictEqual(s.debts.length, 1);
   assert.strictEqual(s.debts[0].amount, 275);
   assert.throws(() => g.action(s, first, { type: 'endTurn' }, ctx), /debts/);
@@ -95,7 +100,7 @@ test('tycoon: raising money by mortgaging pays off a debt', () => {
   s.houses[idx('Pelican Pier')] = 3; s.houses[idx('Driftwood Row')] = 3;
   P(s, first).money = 50;
   s.owner[idx('Diamond Isle')] = first;
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx)); // rent 175
+  withDice([1, 2], () => roll(s, first, ctx)); // rent 175
   g.action(s, first, { type: 'mortgage', space: idx('Diamond Isle') }, ctx); // +200
   g.action(s, first, { type: 'payDebt' }, ctx);
   assert.strictEqual(s.debts.length, 0);
@@ -107,7 +112,7 @@ test('tycoon: declining to buy starts an auction anyone can win', () => {
   const { ps, s, first } = setup(3);
   let now = 1000;
   const ctx = () => ctxFor(ps, { now });
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx()));
+  withDice([1, 2], () => roll(s, first, ctx()));
   g.action(s, first, { type: 'decline' }, ctx());
   assert.ok(s.auction);
   const [a, b] = s.players.map((p) => p.id).filter((id) => id !== first);
@@ -126,26 +131,26 @@ test('tycoon: three doubles is jail; jail needs doubles, a card or the fine', ()
   const { ctx, s, first } = setup(2);
   const harmless = require('../server/games/tycoon').SPACES && 11; // "You found $50" card
   s.deck = Array(40).fill(harmless);
-  withDice([1, 1], () => g.action(s, first, { type: 'roll' }, ctx));
+  withDice([1, 1], () => roll(s, first, ctx));
   if (s.turn.stage === 'buy') g.action(s, first, { type: 'buy' }, ctx);
   assert.strictEqual(s.turn.stage, 'roll', 'doubles roll again');
-  withDice([2, 2], () => g.action(s, first, { type: 'roll' }, ctx));
+  withDice([2, 2], () => roll(s, first, ctx));
   if (s.turn.stage === 'buy') g.action(s, first, { type: 'buy' }, ctx);
-  withDice([3, 3], () => g.action(s, first, { type: 'roll' }, ctx));
+  withDice([3, 3], () => roll(s, first, ctx));
   assert.strictEqual(P(s, first).jail, 1);
   assert.strictEqual(P(s, first).pos, 8);
   assert.strictEqual(s.turn.stage, 'end');
   g.action(s, first, { type: 'endTurn' }, ctx);
   const other = s.turn.pid;
-  withDice([1, 2], () => g.action(s, other, { type: 'roll' }, ctx));
+  withDice([1, 2], () => roll(s, other, ctx));
   if (s.turn.stage === 'buy') g.action(s, other, { type: 'buy' }, ctx);
   g.action(s, other, { type: 'endTurn' }, ctx);
-  withDice([1, 2], () => g.action(s, first, { type: 'roll' }, ctx));
+  withDice([1, 2], () => roll(s, first, ctx));
   assert.strictEqual(P(s, first).jail, 2, 'still in jail without doubles');
   g.action(s, first, { type: 'endTurn' }, ctx);
-  g.action(s, other, { type: 'roll' }, ctx);
+  roll(s, other, ctx);
   if (s.turn.stage === 'buy') g.action(s, other, { type: 'buy' }, ctx);
-  while (s.turn.stage === 'roll' && s.turn.pid === other) { g.action(s, other, { type: 'roll' }, ctx); if (s.turn.stage === 'buy') g.action(s, other, { type: 'buy' }, ctx); }
+  while (s.turn.stage === 'roll' && s.turn.pid === other) { roll(s, other, ctx); if (s.turn.stage === 'buy') g.action(s, other, { type: 'buy' }, ctx); }
   if (s.debts.length) return; // rare: random rent debt; core jail flow already checked
   g.action(s, other, { type: 'endTurn' }, ctx);
   const cash = P(s, first).money;
@@ -213,6 +218,7 @@ test('tycoon: an absent player\'s turn is skipped; random full games never crash
       const t2 = st.turn;
       if (st.auction) { g.advance(st, c); continue; }
       if (t2.stage === 'roll') g.action(st, t2.pid, P(st, t2.pid).jail && P(st, t2.pid).money > 100 && Math.random() < 0.5 ? { type: 'payJail' } : { type: 'roll' }, c);
+      else if (t2.stage === 'rolled') g.action(st, t2.pid, { type: 'go' }, c);
       else if (t2.stage === 'buy') {
         if (P(st, t2.pid).money >= st.board?.[0] || P(st, t2.pid).money > 400) g.action(st, t2.pid, { type: 'buy' }, c);
         else g.action(st, t2.pid, { type: 'decline' }, c);
@@ -225,10 +231,101 @@ test('tycoon: an absent player\'s turn is skipped; random full games never crash
 test('tycoon: each roll records the exact path for the 3D board to replay', () => {
   const { ctx, s, first } = setup(2);
   s.deck = Array(40).fill(8); // "Go back 3 spaces"
-  withDice([1, 1], () => g.action(s, first, { type: 'roll' }, ctx)); // 2 -> Surprise -> back 3 -> 31
+  withDice([1, 1], () => roll(s, first, ctx)); // 2 -> Surprise -> back 3 -> 31
   const v = g.view(s, first, ctx);
   assert.strictEqual(v.trace.pid, first);
   assert.deepStrictEqual(v.trace.segs.map((x) => Object.keys(x).find((k) => ['walk', 'back', 'jump'].includes(k))), ['walk', 'back']);
   assert.strictEqual(v.trace.segs[0].walk, 2);
   assert.strictEqual(P(s, first).pos, 31);
+});
+
+
+test('tycoon: the dice land first; the piece only moves on GO (or by itself after the wait)', () => {
+  const { ps, s, first } = setup(2);
+  let now = 1000;
+  const ctx = () => ctxFor(ps, { now });
+  withDice([2, 3], () => g.action(s, first, { type: 'roll', power: 0.9 }, ctx()));
+  assert.strictEqual(s.turn.stage, 'rolled');
+  assert.strictEqual(P(s, first).pos, 0, 'no movement yet');
+  assert.deepStrictEqual(s.turn.pending, { total: 5, doubles: false, kind: 'move' });
+  assert.strictEqual(s.turn.power, 0.9);
+  assert.throws(() => g.action(s, first, { type: 'endTurn' }, ctx()), /can't end/);
+  const other = s.players.find((p) => p.id !== first).id;
+  assert.throws(() => g.action(s, other, { type: 'go' }, ctx()), /Roll the dice first/);
+  g.action(s, first, { type: 'go' }, ctx());
+  assert.strictEqual(P(s, first).pos, 5);
+  assert.strictEqual(s.trace.seq, s.moveSeq);
+  // the auto-GO
+  g.action(s, first, { type: 'buy' }, ctx());
+  g.action(s, first, { type: 'endTurn' }, ctx());
+  withDice([1, 2], () => g.action(s, other, { type: 'roll' }, ctx()));
+  assert.strictEqual(g.tick(s, ctx()), false);
+  now += 20001;
+  assert.strictEqual(g.tick(s, ctx()), true);
+  assert.strictEqual(P(s, other).pos, 3);
+});
+
+test('tycoon: house rules — double Payday, no jail rent, no auctions', () => {
+  const { ctx, s, first } = setup(2, { doubleGo: 'on', jailRent: 'off', auctions: 'off' });
+  const other = s.players.find((p) => p.id !== first).id;
+  s.deck = Array(40).fill(11); // harmless "found $50" card
+  // Double Payday: land exactly on Payday
+  P(s, first).pos = 28;
+  withDice([1, 3], () => roll(s, first, ctx)); // 28 + 4 -> 0
+  assert.strictEqual(P(s, first).pos, 0);
+  assert.strictEqual(P(s, first).money, 1900, '$200 for passing + $200 for landing exactly');
+  g.action(s, first, { type: 'endTurn' }, ctx);
+  // No rent while the owner is in Jail
+  s.owner[idx('Driftwood Row')] = first;
+  P(s, first).jail = 1;
+  P(s, other).pos = 31;
+  const before = P(s, other).money;
+  withDice([1, 1], () => roll(s, other, ctx)); // 31 + 2 -> 1, passing Payday
+  assert.strictEqual(P(s, other).pos, 1);
+  assert.strictEqual(P(s, other).money, before + 200, 'paid no rent, only collected Payday');
+  // No auctions: declining just leaves it unsold
+  s.turn = { pid: other, stage: 'roll', doubles: 0, dice: null, again: false };
+  P(s, other).pos = 0;
+  withDice([1, 2], () => roll(s, other, ctx));
+  assert.strictEqual(s.turn.stage, 'buy');
+  g.action(s, other, { type: 'decline' }, ctx);
+  assert.strictEqual(s.auction, null);
+  assert.strictEqual(s.owner[idx('Pelican Pier')], undefined);
+});
+
+test('tycoon: the bank only has 32 houses and 12 hotels', () => {
+  const { ctx, s, first } = setup(2, { supply: 'limited' });
+  const a = idx('Driftwood Row');
+  const b = idx('Pelican Pier');
+  s.owner[a] = first; s.owner[b] = first;
+  P(s, first).money = 100000;
+  // use up the bank's houses elsewhere
+  let k = 0;
+  for (let i = 0; i < 32 && k < 32; i++) { if (g.SPACES[i].type === 'prop' && i !== a && i !== b) { const take = Math.min(4, 32 - k); s.houses[i] = take; k += take; } }
+  assert.strictEqual(g.view(s, first, ctx).supply.houses, 0);
+  assert.throws(() => g.action(s, first, { type: 'build', space: a }, ctx), /out of houses/);
+});
+
+test('tycoon: AI players can play a whole game by themselves', () => {
+  for (const level of ['easy', 'normal', 'hard']) {
+    const ps = mkPlayers(4);
+    const c = ctxFor(ps);
+    const st = g.init(ps, { now: 0, options: { length: 'knockout', cash: 1000, pot: 'on', supply: 'limited' } });
+    let acted = 0;
+    for (let step = 0; step < 20000 && !st.over; step++) {
+      let any = false;
+      for (const p of st.players) {
+        const a = g.botAct(st, p.id, c, level);
+        if (!a) continue;
+        g.action(st, p.id, a, c);
+        acted++;
+        any = true;
+        assert.ok(g.botPause(st, a) > 0);
+        break;
+      }
+      if (!any && st.auction) g.check(st, { ...c, now: st.auction.endsAt });
+      for (const p of st.players) assert.ok(p.money >= 0);
+    }
+    assert.ok(acted > 50, `${level} bots made moves`);
+  }
 });

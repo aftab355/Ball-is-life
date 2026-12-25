@@ -48,6 +48,9 @@ function createApp() {
 
   const player = (room, id) => room.players.find((p) => p.id === id);
   const connectedPlayers = (room) => room.players.filter((p) => p.connected);
+  // AI players are always "connected" but never keep a room alive or become host.
+  const connectedHumans = (room) => room.players.filter((p) => p.connected && !p.bot);
+  const BOT_NAMES = ['Captain Coco', 'Señor Mango', 'Lady Lagoon', 'Baron Breeze', 'Tiki Tom', 'Duchess Dune', 'Sir Seashell', 'Madame Marina'];
 
   function ctxFor(room) {
     return {
@@ -101,7 +104,8 @@ function createApp() {
       gameType: room.gameType,
       minutes: room.minutes,
       game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers, timer: g.timer || null, options: g.options || [] },
-      players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id) })),
+      players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id), bot: p.bot || null })),
+      botsAllowed: !!g.supportsBots,
       names: room.allNames,
     };
     for (const p of room.players) {
@@ -128,8 +132,8 @@ function createApp() {
 
   function ensureHost(room) {
     const h = player(room, room.hostId);
-    if (h && h.connected) return;
-    const next = connectedPlayers(room)[0] || room.players[0];
+    if (h && h.connected && !h.bot) return;
+    const next = connectedHumans(room)[0] || room.players.find((p) => !p.bot);
     if (next && next.id !== room.hostId) {
       room.hostId = next.id;
       systemMessage(room, `${next.name} is now the host.`);
@@ -146,7 +150,7 @@ function createApp() {
       const s = io.sockets.sockets.get(p.socketId);
       if (s) s.leave('room:' + room.code);
     }
-    if (!room.players.length) {
+    if (!room.players.some((x) => !x.bot)) {
       deleteRoom(room);
       return;
     }
@@ -164,9 +168,9 @@ function createApp() {
 
   function scheduleEmptyCheck(room) {
     clearTimeout(room.emptyTimer);
-    if (connectedPlayers(room).length) return;
+    if (connectedHumans(room).length) return;
     room.emptyTimer = setTimeout(() => {
-      if (rooms.get(room.code) === room && !connectedPlayers(room).length) deleteRoom(room);
+      if (rooms.get(room.code) === room && !connectedHumans(room).length) deleteRoom(room);
     }, EMPTY_ROOM_MS);
     room.emptyTimer.unref();
   }
@@ -212,10 +216,31 @@ function createApp() {
     for (const room of rooms.values()) {
       if (room.state !== 'playing' || !room.game) continue;
       const g = games.byId[room.gameType];
-      if (!g.tick) continue;
-      if (g.tick(room.game, ctxFor(room))) afterGameChange(room);
+      if (g.tick && g.tick(room.game, ctxFor(room))) afterGameChange(room);
+      if (g.botAct) runBots(room, g);
     }
   }, 1000);
+
+  // Let one AI player act per room per tick, pausing between moves so humans can follow.
+  function runBots(room, g) {
+    const now = Date.now();
+    if (now < (room.botWait || 0) || room.game.over) return;
+    const bots = room.players.filter((p) => p.bot && room.gameIds.includes(p.id));
+    for (const b of bots.sort(() => Math.random() - 0.5)) {
+      const act = g.botAct(room.game, b.id, ctxFor(room), b.bot);
+      if (!act) continue;
+      try {
+        g.action(room.game, b.id, act, ctxFor(room));
+      } catch (err) {
+        if (!(err instanceof GameError)) console.error(err);
+        room.botWait = now + 1500;
+        return;
+      }
+      room.botWait = now + g.botPause(room.game, act);
+      afterGameChange(room);
+      return;
+    }
+  }
   tickInterval.unref();
 
   // ---------- sockets ----------
@@ -297,6 +322,23 @@ function createApp() {
       const code = playerRoom.get(socket.data.id);
       const room = code && rooms.get(code);
       if (room) removePlayer(room, socket.data.id, 'left');
+    });
+
+    on('room:addBot', ({ level }) => {
+      const room = currentRoom(socket);
+      requireHost(room, socket);
+      const g = games.byId[room.gameType];
+      if (!g.supportsBots) throw new GameError("This game doesn't have AI players.");
+      if (room.state === 'playing') throw new GameError('Add AI players before the game starts.');
+      if (room.players.length >= room.maxPlayers) throw new GameError('The lobby is full.');
+      const lvl = ['easy', 'normal', 'hard'].includes(level) ? level : 'normal';
+      const used = new Set(room.players.map((p) => p.name));
+      const base = BOT_NAMES.find((n) => !used.has(`🤖 ${n}`)) || `Bot ${room.players.length + 1}`;
+      const bot = { id: 'bot_' + newId(), name: `🤖 ${base}`, connected: true, socketId: null, bot: lvl };
+      room.players.push(bot);
+      room.allNames[bot.id] = bot.name;
+      systemMessage(room, `${bot.name} (${lvl} AI) joined.`);
+      sendRoom(room);
     });
 
     on('room:kick', ({ id }) => {

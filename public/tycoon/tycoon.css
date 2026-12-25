@@ -172,10 +172,34 @@ input:focus, select:focus { border-color: var(--gold2); }
 .over { text-align: center; }
 .trophy { font-size: 64px; animation: bounce 1.2s ease-in-out infinite; }
 @keyframes bounce { 50% { transform: translateY(-10px); } }
+.float-text.count { font-size: 46px; color: #ffe27a; }
 .float-text { position: absolute; left: 0; top: 0; font-weight: 700; font-size: 26px; text-shadow: 0 3px 0 rgba(0,0,0,.45), 0 0 6px rgba(0,0,0,.5); white-space: nowrap; will-change: transform; font-family: Fredoka, system-ui, sans-serif; }
 #toasts { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 20; pointer-events: none; }
 .toast { background: var(--navy); border: 2px solid var(--line); padding: 10px 16px; border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.4); animation: fade .2s ease both; font-weight: 600; }
 .toast.err { background: #7a1d2a; }
+
+/* hold-to-roll, GO and the dice result */
+.roll-wrap, .go-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.roll-hint { background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.roll-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.roll-btn::before { content: ''; position: absolute; inset: -14px; border-radius: 50%; background: conic-gradient(#ff4fa3 calc(var(--p, 0) * 360deg), rgba(255,255,255,.18) 0); -webkit-mask: radial-gradient(circle closest-side, transparent 80%, #000 81%); mask: radial-gradient(circle closest-side, transparent 80%, #000 81%); opacity: 0; transition: opacity .15s; z-index: -1; }
+.roll-btn.charging { animation: none; transform: scale(calc(1 + var(--p, 0) * .08)); filter: brightness(calc(1 + var(--p, 0) * .25)); }
+.roll-btn.charging::before { opacity: 1; }
+.go-btn { font-size: 30px; padding: 16px 40px 18px; border-radius: 22px; animation: goPulse 1s ease-in-out infinite, rise .35s ease both; box-shadow: 0 7px 0 #0b6b34, 0 0 0 5px rgba(255,255,255,.85), 0 16px 40px rgba(0,0,0,.35); }
+.go-btn small { font-size: 15px; display: block; letter-spacing: .1em; }
+@keyframes goPulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.15) drop-shadow(0 0 16px rgba(94,240,143,.9)); } }
+.result-card { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); z-index: 6; text-align: center; padding: 14px 30px 18px; border-radius: 26px; pointer-events: none;
+  background: linear-gradient(180deg, #ffffff, #e8eeff); color: #1f2440; border: 5px solid #fff; box-shadow: 0 10px 0 rgba(0,0,0,.2), 0 24px 60px rgba(0,0,0,.4); animation: resultPop .55s cubic-bezier(.2,1.5,.4,1) both; }
+.result-card.dbl { background: linear-gradient(180deg, #fff6c9, #ffd23f); }
+@keyframes resultPop { from { opacity: 0; transform: translate(-50%, -50%) scale(.3) rotate(-10deg); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+.rc-who { font-weight: 600; font-size: 14px; color: #5a6380; }
+.rc-dice { font-size: 54px; line-height: 1; display: flex; gap: 6px; align-items: center; justify-content: center; }
+.rc-plus { font-size: 26px; color: #8a93b5; }
+.rc-total { font-weight: 700; font-size: 76px; line-height: .95; color: #ef233c; text-shadow: 0 4px 0 rgba(0,0,0,.12); }
+.rc-tag { margin-top: 6px; font-weight: 700; font-size: 14px; letter-spacing: .05em; background: #1f2440; color: #ffe27a; border-radius: 999px; padding: 4px 12px; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.bot-row select { padding: 6px 8px; }
+.bot-tag { background: #8f6bff; color: #fff; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: .06em; }
 
 @media (max-width: 700px) {
   .btn.icon { width: 36px; height: 36px; font-size: 15px; }
@@ -188,6 +212,10 @@ input:focus, select:focus { border-color: var(--gold2); }
   .set i { width: 4px; height: 7px; }
   .dock { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 92px); }
   .roll-btn { width: 96px; height: 96px; font-size: 21px; }
+  .go-btn { font-size: 24px; padding: 12px 30px 14px; }
+  .rc-dice { font-size: 42px; }
+  .rc-total { font-size: 60px; }
+  .result-card { top: 28%; }
   .dice-ico { font-size: 32px; }
   .btn.big { padding: 12px 18px; font-size: 16px; }
   .ribbon-title { font-size: 28px; }

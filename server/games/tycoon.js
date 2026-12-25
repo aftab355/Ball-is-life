@@ -87,7 +87,22 @@ const options = [
   { key: 'pot', label: 'Beach Cabana pot', default: 'on', choices: [
     { value: 'on', label: 'On: taxes & fines pile up for whoever lands there' }, { value: 'off', label: 'Off' },
   ] },
+  { key: 'doubleGo', label: 'Land exactly on Payday', default: 'on', choices: [
+    { value: 'on', label: 'Double pay: $400' }, { value: 'off', label: 'Normal: $200' },
+  ] },
+  { key: 'jailRent', label: 'Rent while in Jail', default: 'on', choices: [
+    { value: 'on', label: 'Owners in Jail still collect rent' }, { value: 'off', label: 'No rent while in Jail' },
+  ] },
+  { key: 'auctions', label: 'Auctions', default: 'on', choices: [
+    { value: 'on', label: 'On: skipped streets go to auction' }, { value: 'off', label: 'Off: skipped streets stay unsold' },
+  ] },
+  { key: 'supply', label: 'Bank building supply', default: 'limited', choices: [
+    { value: 'limited', label: 'Limited: 32 houses, 12 hotels' }, { value: 'unlimited', label: 'Unlimited' },
+  ] },
 ];
+const HOUSE_SUPPLY = 32;
+const HOTEL_SUPPLY = 12;
+const GO_WAIT_MS = 20000; // the roller has this long to press GO before the piece moves by itself
 
 // ---------- money & property helpers ----------
 const groupSpaces = (g) => SPACES.map((sp, i) => (sp.group === g ? i : -1)).filter((i) => i >= 0);
@@ -99,6 +114,14 @@ const money = (n) => `$${n.toLocaleString('en-US')}`;
 function propRents(i) {
   const base = Math.max(2, Math.round(SPACES[i].price * 0.08));
   return [base, base * 5, base * 14, base * 35, base * 45, base * 55];
+}
+
+// Buildings still in the bank (only matters with the limited-supply rule).
+function supply(s) {
+  let houses = 0;
+  let hotels = 0;
+  for (const h of Object.values(s.houses)) { if (h === 5) hotels += 1; else houses += h || 0; }
+  return { houses: HOUSE_SUPPLY - houses, hotels: HOTEL_SUPPLY - hotels };
 }
 
 function ownsSet(s, pid, g) { return groupSpaces(g).every((i) => s.owner[i] === pid); }
@@ -179,6 +202,8 @@ function init(players, settings = {}) {
     discard: [],
     pot: 0,
     usePot: opts.pot !== 'off',
+    rules: { doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited' },
+    moveSeq: 0,
     turn: { pid: order[0], stage: 'roll', doubles: 0, dice: null, again: false },
     rollSeq: 0,
     auction: null,
@@ -238,6 +263,7 @@ function land(s, p, dice) {
     if (o == null) { s.turn.stage = 'buy'; return; }
     if (o === p.id) return;
     if (s.mortgaged[i]) { log(s, `${sp.name} is mortgaged, so ${nm(s, p.id)} pays no rent.`); return; }
+    if (s.rules && !s.rules.jailRent && P(s, o).jail) { log(s, `${nm(s, o)} is in Jail, so ${nm(s, p.id)} stays at ${sp.name} for free.`); return; }
     charge(s, p.id, o, rentFor(s, i, dice), `rent at ${sp.name}`);
   } else if (sp.type === 'card') {
     drawCard(s, p, dice);
@@ -245,6 +271,9 @@ function land(s, p, dice) {
     charge(s, p.id, null, sp.amount, sp.name, true);
   } else if (sp.type === 'gotojail') {
     sendToJail(s, p);
+  } else if (sp.type === 'start' && s.rules && s.rules.doubleGo) {
+    p.money += START_PAY;
+    log(s, `💰 ${nm(s, p.id)} landed right on Payday: double pay, another ${money(START_PAY)}!`);
   } else if (sp.type === 'free' && s.usePot && s.pot > 0) {
     log(s, `🏖️ ${nm(s, p.id)} relaxed at the Beach Cabana and scooped the ${money(s.pot)} pot!`);
     p.money += s.pot;
@@ -293,45 +322,70 @@ function afterLanding(s) {
   t.stage = t.again && !p.jail && !p.bankrupt ? 'roll' : 'end';
 }
 
-function rollDice(s, pid) {
+// Rolling and moving are separate: the dice land, everyone sees the number, and the
+// piece only moves when the roller presses GO (or after GO_WAIT_MS, so nobody stalls).
+function rollDice(s, pid, power, now) {
   const t = s.turn;
   const p = P(s, pid);
   const d1 = 1 + Math.floor(Math.random() * 6);
   const d2 = 1 + Math.floor(Math.random() * 6);
   t.dice = [d1, d2];
+  t.power = Math.max(0, Math.min(1, Number(power) || 0.5));
   s.rollSeq += 1;
-  s.trace = { seq: s.rollSeq, pid, from: p.pos, segs: [] };
   const doubles = d1 === d2;
   const total = d1 + d2;
+  let kind = 'move';
   if (p.jail) {
     if (doubles) {
       p.jail = 0;
       t.again = false;
+      kind = 'escape';
       log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}, doubles! Out of Jail.`);
     } else if (p.jail >= 3) {
       p.jail = 0;
       t.again = false;
+      kind = 'fine';
       log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}. Third try, so they pay the ${money(JAIL_FINE)} fine and leave Jail.`);
       charge(s, pid, null, JAIL_FINE, 'the jail fine', true);
     } else {
       p.jail += 1;
       t.stage = 'end';
+      t.pending = null;
       log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}, no doubles. Still in Jail.`);
       return;
     }
   } else {
     if (doubles) t.doubles += 1;
     if (t.doubles >= 3) {
+      kind = 'speeding';
       log(s, `🎲 ${nm(s, pid)} rolled doubles three times in a row. Speeding!`);
-      sendToJail(s, p);
-      return;
+    } else {
+      t.again = doubles;
+      log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2} = ${total}${doubles ? ', doubles! Roll again after this move.' : '.'}`);
     }
-    t.again = doubles;
-    log(s, `🎲 ${nm(s, pid)} rolled ${d1}+${d2}${doubles ? ' (doubles, roll again after!)' : ''}.`);
   }
-  moveBy(s, p, total);
-  log(s, `📍 ${nm(s, pid)} landed on ${SPACES[p.pos].name}.`);
-  land(s, p, total);
+  t.pending = { total, doubles, kind };
+  t.stage = 'rolled';
+  t.goBy = now + GO_WAIT_MS;
+}
+
+function doMove(s) {
+  const t = s.turn;
+  const p = P(s, t.pid);
+  const pend = t.pending;
+  t.pending = null;
+  t.goBy = null;
+  s.moveSeq += 1;
+  s.trace = { seq: s.moveSeq, pid: p.id, from: p.pos, segs: [] };
+  if (!pend) { afterLanding(s); return; }
+  if (pend.kind === 'speeding') {
+    sendToJail(s, p);
+    return;
+  }
+  moveBy(s, p, pend.total);
+  log(s, `📍 ${nm(s, p.id)} landed on ${SPACES[p.pos].name}.`);
+  t.stage = 'landed';
+  land(s, p, pend.total);
   afterLanding(s);
 }
 
@@ -377,7 +431,7 @@ function nextTurn(s) {
   for (let k = 1; k <= n; k++) {
     const q = s.players[(idx + k) % n];
     if (!q.bankrupt) {
-      s.turn = { pid: q.id, stage: 'roll', doubles: 0, dice: null, again: false };
+      s.turn = { pid: q.id, stage: 'roll', doubles: 0, dice: null, again: false, pending: null };
       return;
     }
   }
@@ -429,6 +483,11 @@ function build(s, pid, i) {
   const h = s.houses[i] || 0;
   assert(h < 5, 'That already has a hotel.');
   assert(h <= Math.min(...set.map((j) => s.houses[j] || 0)), 'Build evenly: add to the other streets in the set first.');
+  if (s.rules && s.rules.limited) {
+    const sup = supply(s);
+    if (h < 4) assert(sup.houses > 0, 'The bank is out of houses! Wait for someone to sell, or build a hotel.');
+    else assert(sup.hotels > 0, 'The bank is out of hotels!');
+  }
   const cost = GROUPS[sp.group].house;
   const p = P(s, pid);
   assert(p.money >= cost, `A building costs ${money(cost)}.`);
@@ -444,6 +503,7 @@ function sellBuilding(s, pid, i) {
   assert(sp.type === 'prop' && h > 0, 'There is nothing built there.');
   const set = groupSpaces(sp.group);
   assert(h >= Math.max(...set.map((j) => s.houses[j] || 0)), 'Sell evenly: sell from the busier streets first.');
+  if (h === 5 && s.rules && s.rules.limited) assert(supply(s).houses >= 4, "The bank doesn't have 4 houses to break this hotel down into.");
   s.houses[i] = h - 1;
   P(s, pid).money += GROUPS[sp.group].house / 2;
   log(s, `🏚️ ${nm(s, pid)} sold a building on ${sp.name} for ${money(GROUPS[sp.group].house / 2)}.`);
@@ -533,7 +593,12 @@ function action(s, pid, act, ctx) {
     case 'roll':
       assert(myTurn && t.stage === 'roll', "It's not your roll.");
       assert(!blocked, 'Settle the debts first.');
-      rollDice(s, pid);
+      rollDice(s, pid, act.power, ctx.now);
+      break;
+    case 'go':
+      assert(myTurn && t.stage === 'rolled', 'Roll the dice first.');
+      assert(!blocked, 'Settle the debts first.');
+      doMove(s);
       break;
     case 'payJail':
       assert(myTurn && t.stage === 'roll' && me.jail, "You're not in Jail.");
@@ -564,7 +629,11 @@ function action(s, pid, act, ctx) {
     }
     case 'decline':
       assert(myTurn && t.stage === 'buy', 'Nothing to decline.');
-      startAuction(s, ctx.now);
+      if (s.rules && !s.rules.auctions) {
+        log(s, `${nm(s, pid)} passed on ${SPACES[me.pos].name}. It stays unsold.`);
+        t.stage = 'landed';
+        afterLanding(s);
+      } else startAuction(s, ctx.now);
       break;
     case 'bid': {
       const a = s.auction;
@@ -620,8 +689,9 @@ function check(s, ctx) {
   if (s.over) return;
   if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
   if (s.auction && ctx.now >= s.auction.endsAt) closeAuction(s);
-  // A player who has left doesn't hold everyone up: their turn is skipped.
   const t = s.turn;
+  if (t.stage === 'rolled' && !s.debts.length && (ctx.now >= t.goBy || !ctx.present.has(t.pid))) doMove(s);
+  // A player who has left doesn't hold everyone up: their turn is skipped.
   if (!ctx.present.has(t.pid) && !s.auction && !s.debts.length) {
     log(s, `⏭️ ${nm(s, t.pid)} is away, so their turn was skipped.`);
     nextTurn(s);
@@ -640,10 +710,117 @@ function advance(s, ctx) {
   const t = s.turn;
   if (s.auction) closeAuction(s);
   else if (s.debts.length) goBankrupt(s, s.debts[0].pid);
-  else if (t.stage === 'roll') rollDice(s, t.pid);
+  else if (t.stage === 'roll') rollDice(s, t.pid, 0.5, ctx.now);
+  else if (t.stage === 'rolled') doMove(s);
   else if (t.stage === 'buy') { log(s, `⏭️ The host skipped buying ${SPACES[P(s, t.pid).pos].name}.`); t.stage = 'landed'; afterLanding(s); }
   else nextTurn(s);
   check(s, ctx);
+}
+
+// ---------- AI players ----------
+// Returns the next action an AI player wants to take, or null to wait.
+const BOT = {
+  easy: { reserve: 60, greed: 0.85, build: 2.6, accept: 0.95 },
+  normal: { reserve: 150, greed: 1.0, build: 2.0, accept: 1.1 },
+  hard: { reserve: 220, greed: 1.2, build: 1.5, accept: 1.25 },
+};
+function propValue(s, pid, i) {
+  const sp = SPACES[i];
+  let v = sp.price;
+  if (sp.group) {
+    const set = groupSpaces(sp.group);
+    const mine = set.filter((j) => s.owner[j] === pid).length;
+    const theirs = new Set(set.map((j) => s.owner[j]).filter((o) => o && o !== pid));
+    if (mine === set.length - 1 && !s.owner[i]) v *= 1.9; // completes my set
+    else if (mine > 0) v *= 1.35;
+    if (theirs.size === 1 && set.filter((j) => s.owner[j] && s.owner[j] !== pid).length === set.length - 1) v *= 1.5; // blocks a rival's set
+  } else if (sp.type === 'transit') v *= 1 + 0.3 * countOwned(s, pid, 'transit');
+  return v;
+}
+function botAct(s, pid, ctx, level = 'normal') {
+  if (s.over) return null;
+  const me = P(s, pid);
+  if (!me || me.bankrupt) return null;
+  const cfg = BOT[level] || BOT.normal;
+  const mineList = Object.keys(s.owner).map(Number).filter((i) => s.owner[i] === pid);
+
+  const debt = s.debts.find((d) => d.pid === pid);
+  if (debt) {
+    if (me.money >= debt.amount) return { type: 'payDebt' };
+    const built = mineList.filter((i) => s.houses[i] > 0).sort((a, b) => (s.houses[b] - s.houses[a]) || (SPACES[a].price - SPACES[b].price));
+    for (const i of built) {
+      const set = groupSpaces(SPACES[i].group);
+      if (s.houses[i] >= Math.max(...set.map((j) => s.houses[j] || 0))) return { type: 'sell', space: i };
+    }
+    const canMortgage = mineList.filter((i) => !s.mortgaged[i] && (!SPACES[i].group || groupSpaces(SPACES[i].group).every((j) => !s.houses[j])))
+      .sort((a, b) => propValue(s, pid, a) - propValue(s, pid, b));
+    if (canMortgage.length) return { type: 'mortgage', space: canMortgage[0] };
+    return { type: 'bankrupt' };
+  }
+  if (s.debts.length) return null;
+
+  const offer = s.trades.find((t) => t.to === pid);
+  if (offer) {
+    const val = (side) => side.money + side.props.reduce((n, i) => n + propValue(s, pid, i), 0);
+    const getting = val(offer.give);
+    const giving = val(offer.get) * cfg.accept;
+    return getting >= giving && me.money >= offer.get.money ? { type: 'acceptTrade', id: offer.id } : { type: 'declineTrade', id: offer.id };
+  }
+
+  if (s.auction) {
+    const a = s.auction;
+    if (a.bidder === pid) return null;
+    const max = Math.min(propValue(s, pid, a.space) * cfg.greed, me.money - cfg.reserve * 0.5);
+    const inc = a.high < 100 ? 10 : Math.random() < 0.5 ? 10 : 50;
+    if (a.high + inc <= max && Math.random() < 0.7) return { type: 'bid', amount: a.high + inc };
+    return null;
+  }
+
+  const t = s.turn;
+  if (t.pid !== pid) return null;
+  if (t.stage === 'roll') {
+    if (me.jail) {
+      if (me.jailCards) return { type: 'useJailCard' };
+      if (me.money > 400 && me.jail === 1 && level !== 'easy') return { type: 'payJail' };
+    }
+    return { type: 'roll', power: 0.3 + Math.random() * 0.7 };
+  }
+  if (t.stage === 'rolled') return { type: 'go' };
+  if (t.stage === 'buy') {
+    const i = me.pos;
+    const price = SPACES[i].price;
+    const value = propValue(s, pid, i) * cfg.greed;
+    const left = me.money - price;
+    if (left >= 0 && (left >= cfg.reserve || value >= price * 1.8)) return { type: 'buy' };
+    return { type: 'decline' };
+  }
+  if (t.stage === 'end') {
+    // Build on complete sets while keeping a safety cushion.
+    const sets = [...new Set(mineList.map((i) => SPACES[i].group).filter(Boolean))].filter((g) => ownsSet(s, pid, g) && groupSpaces(g).every((j) => !s.mortgaged[j]));
+    sets.sort((a, b) => GROUPS[b].house - GROUPS[a].house);
+    for (const g of sets) {
+      const set = groupSpaces(g);
+      const low = Math.min(...set.map((j) => s.houses[j] || 0));
+      if (low >= 5) continue;
+      const cost = GROUPS[g].house;
+      if (me.money - cost < cfg.reserve * cfg.build) continue;
+      if (s.rules && s.rules.limited) { const sup = supply(s); if ((low < 4 && sup.houses <= 0) || (low === 4 && sup.hotels <= 0)) continue; }
+      return { type: 'build', space: set.find((j) => (s.houses[j] || 0) === low) };
+    }
+    const mort = mineList.filter((i) => s.mortgaged[i]).sort((a, b) => propValue(s, pid, b) - propValue(s, pid, a));
+    if (mort.length && me.money - Math.ceil(SPACES[mort[0]].price * 0.55) > cfg.reserve * 3) return { type: 'unmortgage', space: mort[0] };
+    return { type: 'endTurn' };
+  }
+  return null;
+}
+
+// How long the room should pause after an AI move so everyone can watch it play out.
+function botPause(s, act) {
+  if (act.type === 'roll') return 3200;
+  if (act.type === 'go') return 1800 + ((s.turn && s.trace && s.trace.segs) ? s.trace.segs.reduce((n, g) => n + (g.walk || g.back || 3), 0) * 420 : 3000);
+  if (act.type === 'bid') return 900 + Math.random() * 1500;
+  if (act.type === 'endTurn') return 900;
+  return 1300;
 }
 
 const BOARD = SPACES.map((sp, i) => ({
@@ -663,7 +840,10 @@ function view(s, pid) {
     mortgaged: s.mortgaged,
     turn: s.turn,
     rollSeq: s.rollSeq,
+    moveSeq: s.moveSeq,
     trace: s.trace || null,
+    rules: s.rules,
+    supply: s.rules && s.rules.limited ? supply(s) : null,
     auction: s.auction,
     debts: s.debts,
     trades: s.trades.filter((t) => t.from === pid || t.to === pid),
@@ -690,6 +870,9 @@ module.exports = {
   options,
   init, action, check, tick, advance, view,
   BOARD,
+  supportsBots: true,
+  botAct,
+  botPause,
   // exported for tests
   SPACES, GROUPS, rentFor, netWorth,
 };
