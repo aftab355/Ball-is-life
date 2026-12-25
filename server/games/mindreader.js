@@ -25,7 +25,7 @@ function init(players, settings = {}) {
     scores,
     over: false,
   };
-  startRound(s, settings.now || Date.now());
+  startRound(s, settings.now ?? Date.now());
   return s;
 }
 

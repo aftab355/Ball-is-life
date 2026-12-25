@@ -545,6 +545,11 @@
         if (res.ok) input.value = '';
         break;
       }
+      case 'qs-answer': {
+        const input = form.querySelector('input[type=text]');
+        call('game:action', { type: 'submit', text: input.value });
+        break;
+      }
       case 'imp-blank': {
         const input = form.querySelector('input[type=text]');
         const res = await call('game:action', { type: 'blankGuess', text: input.value });

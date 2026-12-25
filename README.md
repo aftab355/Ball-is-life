@@ -7,7 +7,9 @@ A real-time web app for hosting small party games with friends who are together 
 | Game | Players | How it plays |
 | --- | --- | --- |
 | 🕵️ **Mafia** | 4–16 | Hidden roles (Mafia, Doctor, Detective, Villagers). A built-in narrator script lets the host read the story aloud and still play. At night *everyone* makes a secret move on their phone (villagers name a suspect), so tapping gives nothing away. Each day is a timed out-loud discussion followed by an in-app vote. Day/night scenes and title cards set the mood. |
-| 🎭 **Imposter** | 3–12 | Everyone gets the same secret word except one player, who gets a similar word and **doesn't know** they're the imposter. Ask each other questions out loud until the timer ends, then vote. |
+| 🎭 **Imposter** | 3–16 | Everyone gets the same secret word except the imposter, who gets a similar word and **doesn't know** it. Ask each other questions out loud, then vote. Wrong votes knock out innocents and the hunt continues. Host options: word packs, custom words (host becomes game master), 1–2 imposters, and a "blank" player with no word who can steal the win by guessing it. |
+| 🔀 **Question Swap** | 3–14 | Everyone answers the same secret question except the imposter, whose question is slightly different. All answers appear at once next to the real question. Explain yourselves out loud, then vote. |
+| 📸 **Remember When?** | 3–12 | Everyone gets the same made-up group memory (often starring people in the room), except one player who remembers two details differently and doesn't know it. Reminisce out loud, find whose story doesn't add up, then vote. |
 | 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other out loud against the timer, then vote. The spy can win by guessing the location. |
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |

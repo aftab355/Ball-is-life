@@ -8,7 +8,7 @@ function init(players, settings = {}) {
   const roles = {};
   const pool = shuffle(loc.roles);
   players.filter((p) => p.id !== spy).forEach((p, i) => { roles[p.id] = pool[i % pool.length]; });
-  const now = settings.now || Date.now();
+  const now = settings.now ?? Date.now();
   return {
     phase: 'question',
     location: loc.name,

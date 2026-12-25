@@ -2,6 +2,8 @@
 const list = [
   require('./mafia'),
   require('./imposter'),
+  require('./questionswap'),
+  require('./rememberwhen'),
   require('./location'),
   require('./mostlikely'),
   require('./twotruths'),

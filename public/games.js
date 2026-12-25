@@ -396,8 +396,93 @@
     return out.join('');
   }
 
+  // ---------------- shared: one-vote imposter endings ----------------
+  function voteBlock(ctx, v, ids, question) {
+    return `<div class="panel stack"><h2>🗳️ ${question}</h2>
+      ${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} started the vote.</p>` : '<p class="muted small">Time is up!</p>'}
+      ${playerChoices(ctx, ids, 'vote', v.myVote, [ctx.me])}
+      <p class="small muted">${v.votedCount}/${ids.length} voted. A tie means the imposter escapes.</p></div>`;
+  }
+  function caughtBanner(ctx, v) {
+    const me = v.imposter === ctx.me;
+    const won = v.result.caught !== me;
+    return `<div class="banner ${won ? 'good' : 'bad'}">${v.result.caught ? `🎯 Caught! The imposter was ${esc(ctx.name(v.imposter))}.` : `🎭 ${esc(ctx.name(v.imposter))} was the imposter and got away!`} ${me ? '(That was you!)' : ''}</div>`;
+  }
+  function votesList(ctx, votes) {
+    return Object.entries(votes).map(([a, t]) => `<div class="small">${esc(ctx.name(a))} → <b>${esc(ctx.name(t))}</b></div>`).join('') || '<p class="muted small">No votes.</p>';
+  }
+
+  // ---------------- Question Swap ----------------
+  function questionswap(v, ctx) {
+    const out = [];
+    const answers = () => `<div class="panel"><h3>Everyone's answers</h3><div class="qs-answers">${v.players.map((id) => `
+      <div class="qs-answer ${v.over && id === v.imposter ? 'is-imp' : ''}">${ctx.avatar(id, 26)} <div><div class="muted small">${esc(ctx.name(id))}</div><div class="qs-text">${esc(v.answers[id])}</div></div></div>`).join('')}</div></div>`;
+    if (v.phase === 'answer') {
+      out.push(`<div class="card-secret"><div class="row"><span class="muted small">Your secret question</span><div class="spacer"></div><span class="timer" data-countdown="${v.endsAt}">--:--</span></div>
+        <div class="big" style="font-size:26px">${esc(v.question)}</div>
+        <div class="small muted">Everyone has this question… except one player, whose question is slightly different. It could be you.</div></div>`);
+      out.push(`<form class="panel stack" data-form="qs-answer" data-deadline="${v.endsAt}" data-auto-key="qs-answer">
+        <p class="muted small">Answer honestly. All answers are revealed at the same time.</p>
+        <div class="row"><input id="qs-answer" type="text" maxlength="60" autocomplete="off" placeholder="Your answer" style="flex:1" required>
+          <button class="btn primary">${v.myAnswer ? 'Update' : 'Lock in'}</button></div>
+        ${v.myAnswer ? `<p class="small">✓ Locked in: <b>${esc(v.myAnswer)}</b> <span class="muted">(you can change it until everyone's in)</span></p>` : ''}
+        <div class="choices">${v.players.map((id) => `<span class="badge ${v.answeredIds.includes(id) ? 'live' : ''}">${v.answeredIds.includes(id) ? '✓' : '…'} ${esc(ctx.name(id))}</span>`).join('')}</div></form>`);
+      return out.join('');
+    }
+    if (v.over) {
+      out.push(caughtBanner(ctx, v));
+      out.push(`<div class="panel"><div class="muted small">Everyone else answered</div><div style="font-size:20px;font-weight:700">${esc(v.realQuestion)}</div>
+        <div class="muted small" style="margin-top:10px">${esc(ctx.name(v.imposter))} actually answered</div><div style="font-size:20px;font-weight:700;color:var(--accent2)">${esc(v.impQ)}</div></div>`);
+      out.push(answers());
+      out.push(`<div class="panel"><h3>Votes</h3>${votesList(ctx, v.votes)}</div>`);
+      return out.join('');
+    }
+    out.push(`<div class="card-secret"><div class="muted small">The question was</div><div class="big" style="font-size:26px">${esc(v.realQuestion)}</div></div>`);
+    if (v.myQuestionDiffered) {
+      out.push(`<div class="banner bad">🤫 Your question was different: “${esc(v.question)}”. You're the imposter, so bluff! Explain your answer as if it fits.</div>`);
+    }
+    out.push(answers());
+    if (v.phase === 'discuss') {
+      out.push(discussPanel('🗣️ Explain yourselves', v.endsAt,
+        '<p class="muted">Go round the room: everyone explains their answer out loud. Whose answer doesn\'t quite fit the question?</p>',
+        'End the discussion and start voting now?'));
+    } else {
+      out.push(voteBlock(ctx, v, v.players, 'Who had a different question?'));
+    }
+    return out.join('');
+  }
+
+  // ---------------- Remember When? ----------------
+  function memoryCard(v, details, extraCls = '') {
+    return `<div class="card-secret memory ${extraCls}"><div class="muted small">📸 A memory you all share</div>
+      <div class="big" style="font-size:26px">${esc(v.title)}</div><p class="memory-setup">${esc(v.setup)}</p>
+      <div class="memory-details">${details.map((d) => `<div class="memory-detail"><span class="muted small">${esc(d.label)}</span><b>${esc(d.value)}</b></div>`).join('')}</div></div>`;
+  }
+
+  function rememberwhen(v, ctx) {
+    const out = [];
+    if (v.over) {
+      out.push(caughtBanner(ctx, v));
+      out.push(`<div class="panel"><h3>${esc(v.title)}: how it really went</h3><table class="memory-compare">
+        <tr><td></td><td class="muted small">Everyone else</td><td class="muted small">${esc(ctx.name(v.imposter))} remembered</td></tr>
+        ${v.crew.map((d, i) => `<tr class="${v.changed.includes(i) ? 'diff' : ''}"><td class="muted small">${esc(d.label)}</td><td>${esc(d.value)}</td><td>${esc(v.imp[i].value)}${v.changed.includes(i) ? ' ❗' : ''}</td></tr>`).join('')}
+      </table></div>`);
+      out.push(`<div class="panel"><h3>Votes</h3>${votesList(ctx, v.votes)}</div>`);
+      return out.join('');
+    }
+    out.push(memoryCard(v, v.details));
+    if (v.phase === 'reminisce') {
+      out.push(discussPanel('🗣️ Reminisce', v.endsAt,
+        `<p class="muted">Take turns saying “Remember when…” and bring up details to prove you were there. One of you remembers two details differently and doesn't know it. Be careful: say too much and they'll quietly copy your version. <b>${esc(ctx.name(v.starter))}</b> starts.</p>`,
+        'Stop reminiscing and start voting now?'));
+    } else {
+      out.push(voteBlock(ctx, v, v.players, "Whose memory doesn't add up?"));
+    }
+    return out.join('');
+  }
+
   window.GameUI = {
     esc,
-    renderers: { mafia, imposter, location, mostlikely, twotruths, mindreader },
+    renderers: { mafia, imposter, questionswap, rememberwhen, location, mostlikely, twotruths, mindreader },
   };
 })();

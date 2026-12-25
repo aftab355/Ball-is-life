@@ -57,7 +57,7 @@ function init(players, settings = {}) {
     winner: null,
     over: false,
   };
-  startDiscussion(s, settings.now || Date.now());
+  startDiscussion(s, settings.now ?? Date.now());
   return s;
 }
 
