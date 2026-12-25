@@ -18,7 +18,35 @@ const WORD_PAIRS = [
   ['Nature', 'Volcano', 'Mountain'], ['Nature', 'Rain', 'Snow'], ['Nature', 'Sunrise', 'Sunset'],
   ['Nature', 'Desert', 'Savanna'], ['Events', 'Wedding', 'Birthday party'], ['Events', 'Concert', 'Festival'],
   ['Transport', 'Bicycle', 'Scooter'], ['Transport', 'Submarine', 'Ship'], ['Transport', 'Helicopter', 'Airplane'],
+  ['Food', 'Burrito', 'Sandwich'], ['Food', 'Fries', 'Onion rings'], ['Food', 'Cereal', 'Oatmeal'], ['Food', 'Popcorn', 'Chips'],
+  ['Food', 'Cheesecake', 'Brownie'], ['Food', 'Hot dog', 'Kebab'], ['Drinks', 'Energy drink', 'Soda'], ['Drinks', 'Hot chocolate', 'Latte'],
+  ['Entertainment', 'Horror movie', 'Thriller'], ['Entertainment', 'Cartoon', 'Anime'], ['Entertainment', 'Video game', 'Board game'],
+  ['Entertainment', 'Sitcom', 'Reality show'], ['Entertainment', 'Superhero', 'Supervillain'], ['Entertainment', 'Magician', 'Comedian'],
+  ['Entertainment', 'Karaoke', 'Talent show'], ['Entertainment', 'Theme park', 'Water park'], ['Entertainment', 'Escape room', 'Haunted house'],
+  ['Entertainment', 'Podcast', 'Radio show'], ['Entertainment', 'Rap', 'Rock'], ['Entertainment', 'Meme', 'GIF'],
+  ['Entertainment', 'Influencer', 'Celebrity'], ['Entertainment', 'Selfie', 'Group photo'], ['Entertainment', 'Movie trailer', 'Movie poster'],
+  ['Entertainment', 'Stand-up comedy', 'Improv'], ['Entertainment', 'Livestream', 'Vlog'], ['Entertainment', 'Bowling', 'Arcade'],
+  ['Dating', 'First date', 'Blind date'], ['Dating', 'Crush', 'Ex'], ['Dating', 'Wedding', 'Engagement'], ['Dating', 'Honeymoon', 'Anniversary'],
+  ['Dating', 'Love letter', 'Long text message'], ['Dating', 'Flirting', 'Teasing'], ['Dating', 'Dinner date', 'Picnic date'],
+  ['Dating', 'Dating app', 'Speed dating'], ['Dating', 'Breakup', 'Divorce'], ['Dating', 'Roses', 'Chocolates'],
+  ['Dating', 'Red flag', 'The ick'], ['Dating', 'Ghosting', 'Leaving on read'], ['Dating', 'Meeting the parents', 'Meeting the friends'],
+  ['Dating', 'Situationship', 'Talking stage'], ['Dating', 'Jealousy', 'Overthinking'], ['Dating', 'Matching outfits', 'Couple tattoo'],
 ];
+
+// Imposter word packs, built from the categories above.
+const IMPOSTER_PACKS = {
+  mixed: { label: 'Mixed (everything but dating)', categories: null },
+  food: { label: 'Food & drinks', categories: ['Food', 'Drinks'] },
+  animals: { label: 'Animals & nature', categories: ['Animals', 'Nature'] },
+  places: { label: 'Places & travel', categories: ['Places', 'Transport', 'Events'] },
+  everyday: { label: 'Everyday life', categories: ['Objects', 'Jobs', 'Sports'] },
+  entertainment: { label: 'Entertainment', categories: ['Entertainment'] },
+  dating: { label: 'Dating & drama (PG-13)', categories: ['Dating'] },
+};
+function packPairs(pack) {
+  const def = IMPOSTER_PACKS[pack] || IMPOSTER_PACKS.mixed;
+  return WORD_PAIRS.filter(([cat]) => (def.categories ? def.categories.includes(cat) : cat !== 'Dating'));
+}
 
 const LOCATIONS = [
   { name: 'Airplane', roles: ['Pilot', 'Flight attendant', 'Passenger in first class', 'Air marshal', 'Nervous flyer', 'Mechanic'] },
@@ -79,4 +107,4 @@ const SPECTRUMS = [
   ['Basic', 'Fancy'], ['Bad smell to have on a bus', 'Fine smell to have on a bus'], ['Plain', 'Spicy'],
 ];
 
-module.exports = { WORD_PAIRS, LOCATIONS, MOST_LIKELY_PROMPTS, SPECTRUMS };
+module.exports = { WORD_PAIRS, IMPOSTER_PACKS, packPairs, LOCATIONS, MOST_LIKELY_PROMPTS, SPECTRUMS };

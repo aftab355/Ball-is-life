@@ -85,11 +85,11 @@ test('imposter: discussion timer, voting, and catching the imposter', () => {
   const g = games.byId.imposter;
   const ps = mkPlayers(4);
   const s = g.init(ps, { now: 1000, minutes: 2 });
-  const imp = s.imposter;
+  const imp = Object.keys(s.roles).find((id) => s.roles[id] === 'imposter');
   const crew = ps.find((p) => p.id !== imp).id;
   assert.strictEqual(s.endsAt, 1000 + 2 * 60 * 1000);
   assert.notStrictEqual(g.view(s, imp).word, g.view(s, crew).word);
-  assert.strictEqual(g.view(s, imp).imposter, undefined, 'imposter identity is hidden until the end');
+  assert.strictEqual(g.view(s, imp).roles, undefined, 'roles are hidden until the end');
   assert.throws(() => act(g, s, crew, { type: 'vote', target: imp }, ctxFor(ps, { now: 2000 })), /not started/);
   assert.strictEqual(g.tick(s, ctxFor(ps, { now: 2000 })), false);
   assert.strictEqual(g.tick(s, ctxFor(ps, { now: s.endsAt })), true);
@@ -97,24 +97,96 @@ test('imposter: discussion timer, voting, and catching the imposter', () => {
   const ctx = ctxFor(ps, { now: s.endsAt + 1 });
   for (const p of ps) act(g, s, p.id, { type: 'vote', target: p.id === imp ? crew : imp }, ctx);
   assert.ok(s.over);
-  assert.strictEqual(s.result.caught, true);
+  assert.strictEqual(s.winner, 'crew');
 });
 
-test('imposter: anyone can start the vote early; ties let the imposter escape', () => {
+test('imposter: a wrong vote knocks out an innocent and the game goes on', () => {
+  const g = games.byId.imposter;
+  const ps = mkPlayers(5);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps, { now: ctx.now });
+  const imp = Object.keys(s.roles).find((id) => s.roles[id] === 'imposter');
+  const crew = Object.keys(s.roles).filter((id) => s.roles[id] === 'crew');
+  act(g, s, crew[0], { type: 'callVote' }, ctx);
+  for (const id of s.alive.slice()) act(g, s, id, { type: 'vote', target: id === crew[0] ? crew[1] : crew[0] }, ctx);
+  assert.strictEqual(s.phase, 'result');
+  assert.deepStrictEqual(s.lastOut.pid, crew[0]);
+  assert.strictEqual(s.alive.length, 4);
+  assert.throws(() => act(g, s, crew[0], { type: 'callVote' }, ctx), /not started|Nothing|already|out/);
+  assert.throws(() => act(g, s, ps.map((p) => p.id).find((id) => id !== 'p0'), { type: 'next' }, ctx), /Only the host/);
+  act(g, s, 'p0', { type: 'next' }, ctx);
+  assert.strictEqual(s.phase, 'discuss');
+  assert.strictEqual(s.round, 2);
+  act(g, s, crew[1], { type: 'callVote' }, ctx);
+  assert.throws(() => act(g, s, crew[0], { type: 'vote', target: imp }, ctx), /out of the game/);
+  // Another innocent goes: 1 imposter vs 2 crew -> continue; then a third would hand the imposter the win.
+  for (const id of s.alive.slice()) act(g, s, id, { type: 'vote', target: id === crew[1] ? crew[2] : crew[1] }, ctx);
+  assert.strictEqual(s.phase, 'result');
+  act(g, s, 'p0', { type: 'next' }, ctx);
+  act(g, s, crew[2], { type: 'callVote' }, ctx);
+  for (const id of s.alive.slice()) act(g, s, id, { type: 'vote', target: id === crew[2] ? crew[3] : crew[2] }, ctx);
+  assert.ok(s.over);
+  assert.strictEqual(s.winner, 'imposters');
+});
+
+test('imposter: ties knock nobody out', () => {
   const g = games.byId.imposter;
   const ps = mkPlayers(4);
   const ctx = ctxFor(ps);
   const s = g.init(ps, { now: Date.now() });
   act(g, s, 'p2', { type: 'callVote' }, ctx);
-  assert.strictEqual(s.phase, 'vote');
-  assert.strictEqual(s.calledBy, 'p2');
   act(g, s, 'p0', { type: 'vote', target: 'p1' }, ctx);
   act(g, s, 'p1', { type: 'vote', target: 'p0' }, ctx);
   act(g, s, 'p2', { type: 'vote', target: 'p3' }, ctx);
   act(g, s, 'p3', { type: 'vote', target: 'p2' }, ctx);
+  assert.strictEqual(s.phase, 'result');
+  assert.strictEqual(s.lastOut.pid, null);
+  assert.strictEqual(s.alive.length, 4);
+});
+
+test('imposter: two imposters, a blank player, and the blank stealing the win', () => {
+  const g = games.byId.imposter;
+  assert.match(g.validate(4, { imposters: 2, blank: 'off' }), /at least 5/);
+  assert.match(g.validate(6, { imposters: 2, blank: 'on' }), /at least 7/);
+  assert.strictEqual(g.validate(7, { imposters: 2, blank: 'on' }), null);
+  const ps = mkPlayers(7);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps, { now: ctx.now, options: { pack: 'food', imposters: 2, blank: 'on' } });
+  const roles = Object.values(s.roles);
+  assert.strictEqual(roles.filter((r) => r === 'imposter').length, 2);
+  assert.strictEqual(roles.filter((r) => r === 'blank').length, 1);
+  assert.ok(['Food', 'Drinks'].includes(s.category));
+  const blank = Object.keys(s.roles).find((id) => s.roles[id] === 'blank');
+  const bv = g.view(s, blank, ctx);
+  assert.strictEqual(bv.word, null);
+  assert.strictEqual(bv.isBlank, true);
+  assert.strictEqual(bv.category, s.category, 'the blank still sees the category');
+  act(g, s, 'p0', { type: 'callVote' }, ctx);
+  const other = s.alive.find((id) => id !== blank);
+  for (const id of s.alive.slice()) act(g, s, id, { type: 'vote', target: id === blank ? other : blank }, ctx);
+  assert.strictEqual(s.phase, 'blankGuess');
+  assert.throws(() => act(g, s, other, { type: 'blankGuess', text: 'x' }, ctx), /Only the caught blank/);
+  act(g, s, blank, { type: 'blankGuess', text: ` ${s.crewWord.toUpperCase()}!` }, ctx);
   assert.ok(s.over);
-  assert.strictEqual(s.result.accused, null);
-  assert.strictEqual(s.result.caught, false);
+  assert.strictEqual(s.winner, 'blank');
+});
+
+test('imposter: custom words make the host a game master who sees everything', () => {
+  const g = games.byId.imposter;
+  assert.deepStrictEqual(g.parseCustom('Messi, Ronaldo\nCats vs Dogs\nbad line\nTea / tea'), [['Custom', 'Messi', 'Ronaldo'], ['Custom', 'Cats', 'Dogs']]);
+  assert.strictEqual(g.gameMaster({ pack: 'custom' }), true);
+  assert.match(g.validate(3, { pack: 'custom', custom: '', imposters: 1 }), /custom word pair/);
+  const ps = mkPlayers(3);
+  const ctx = ctxFor(ps);
+  const s = g.init(ps, { now: ctx.now, gm: 'host', options: { pack: 'custom', custom: 'Messi, Ronaldo', imposters: 1, blank: 'off' } });
+  assert.deepStrictEqual([s.crewWord, s.imposterWord].sort(), ['Messi', 'Ronaldo']);
+  assert.ok(!s.players.includes('host'), 'the game master is not dealt in');
+  const gv = g.view(s, 'host', ctx);
+  assert.strictEqual(gv.isGM, true);
+  assert.ok(gv.roles && gv.crewWord && gv.imposterWord);
+  assert.throws(() => act(g, s, 'host', { type: 'vote', target: 'p1' }, ctx), /not started|out of the game/);
+  act(g, s, 'host', { type: 'callVote' }, ctx);
+  assert.strictEqual(s.phase, 'vote');
 });
 
 test('location: spy guessing and the timer forcing a vote', () => {

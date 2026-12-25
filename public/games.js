@@ -137,31 +137,79 @@
   }
 
   // ---------------- Imposter ----------------
+  const ROLE_LABEL = { crew: 'Crew', imposter: 'Imposter', blank: 'Blank' };
+  const ROLE_BADGE = { crew: 'live', imposter: 'dead', blank: 'busy' };
+
+  function imposterOut(ctx, v) {
+    if (!v.eliminated.length) return '';
+    return `<div class="panel"><h3>Out so far</h3><div class="choices">${v.eliminated.map((e) =>
+      `<span class="badge ${ROLE_BADGE[e.role]}">💀 ${esc(ctx.name(e.pid))} · ${ROLE_LABEL[e.role]} <span class="muted">(round ${e.round})</span></span>`).join('')}</div></div>`;
+  }
+
   function imposter(v, ctx) {
     const out = [];
+    const names = (ids) => ids.map((id) => esc(ctx.name(id))).join(', ');
     if (v.over) {
-      const caught = v.result.caught;
-      const amImposter = v.imposter === ctx.me;
-      const won = caught !== amImposter;
-      out.push(`<div class="banner ${won ? 'good' : 'bad'}">${caught ? `🎯 The imposter, ${esc(ctx.name(v.imposter))}, was caught!` : `🎭 The imposter, ${esc(ctx.name(v.imposter))}, got away!`} ${amImposter ? '(That was you!)' : ''}</div>`);
+      const myRole = v.roles[ctx.me];
+      const banners = {
+        crew: '🎯 The crew caught every infiltrator!',
+        imposters: `🎭 The ${v.infiltrators > 1 ? 'infiltrators win' : 'imposter wins'}! The crew got outnumbered.`,
+        blank: `🃏 The blank player guessed the word “${esc(v.blankGuess && v.blankGuess.text)}” and steals the win!`,
+      };
+      const won = v.isGM ? null : v.winner === 'crew' ? myRole === 'crew' : v.winner === 'blank' ? myRole === 'blank' : myRole !== 'crew';
+      out.push(`<div class="banner ${won === false ? 'bad' : 'good'}">${banners[v.winner]} ${won === null ? '' : won ? 'You won.' : 'You lost.'}</div>`);
       out.push(`<div class="panel"><div class="row"><div><div class="muted small">Crew word</div><div style="font-size:22px;font-weight:800">${esc(v.crewWord)}</div></div><div class="spacer"></div><div><div class="muted small">Imposter word</div><div style="font-size:22px;font-weight:800">${esc(v.imposterWord)}</div></div></div>
-        <h3 style="margin-top:14px">Votes</h3>${Object.entries(v.votes).map(([a, t]) => `<div class="small">${esc(ctx.name(a))} → <b>${esc(ctx.name(t))}</b></div>`).join('') || '<p class="muted">No votes.</p>'}</div>`);
+        <h3 style="margin-top:14px">Who was who</h3><div class="choices">${Object.entries(v.roles).map(([id, r]) => `<span class="badge ${ROLE_BADGE[r]}">${esc(ctx.name(id))} · ${ROLE_LABEL[r]}</span>`).join('')}</div></div>`);
+      out.push(imposterOut(ctx, v));
       return out.join('');
     }
-    out.push(`<div class="card-secret"><div class="muted small">Category: ${esc(v.category)}</div><div class="big">${esc(v.word)}</div>
-      <div class="small muted">Everyone has this word… except one player, who has a slightly different word. It could be you.</div></div>`);
+
+    // Secret card
+    if (v.isGM) {
+      const imps = Object.keys(v.roles).filter((id) => v.roles[id] === 'imposter');
+      const blank = Object.keys(v.roles).filter((id) => v.roles[id] === 'blank');
+      out.push(`<div class="card-secret"><div class="muted small">🎬 You are the game master. Keep a straight face!</div>
+        <div class="row" style="justify-content:center;gap:28px;margin-top:6px"><div><div class="muted small">Crew word</div><div class="big">${esc(v.crewWord)}</div></div>
+        <div><div class="muted small">Imposter word</div><div class="big">${esc(v.imposterWord)}</div></div></div>
+        <div class="small">Imposter${imps.length > 1 ? 's' : ''}: <b>${names(imps)}</b>${blank.length ? ` · Blank: <b>${names(blank)}</b>` : ''}</div></div>`);
+    } else if (v.isBlank) {
+      out.push(`<div class="card-secret spy"><div class="muted small">Category: ${esc(v.category)}</div><div class="big">🃏 You're the Blank</div>
+        <div class="small">You have <b>no word</b>. Listen closely, bluff your way through, and if you get voted out you get one guess at the crew's word to win.</div></div>`);
+    } else if (v.inGame) {
+      out.push(`<div class="card-secret"><div class="muted small">Category: ${esc(v.category)}</div><div class="big">${esc(v.word)}</div>
+        <div class="small muted">Everyone has this word except ${v.imposterCount > 1 ? 'the 2 imposters, who have' : 'the imposter, who has'} a slightly different one. It could be you.${v.hasBlank ? ' One more player has no word at all.' : ''}</div></div>`);
+    }
+    if (v.inGame && !v.amAlive) out.push('<div class="banner neutral">💀 You were voted out. Watch the rest quietly!</div>');
 
     const order = `<div class="small"><span class="muted">Asking order:</span> ${v.order.map((id, i) => `${i === 0 ? '<b>' : ''}${esc(ctx.name(id))}${i === 0 ? '</b>' : ''}`).join(' → ')}</div>`;
     if (v.phase === 'discuss') {
-      out.push(discussPanel('🗣️ Discuss', v.endsAt,
+      out.push(discussPanel(`🗣️ Round ${v.round}: discuss`, v.endsAt,
         `<p class="muted">Take turns asking each other questions about the word, out loud. Answer well enough to prove you're crew, but vaguely enough that the imposter can't guess it. <b>${esc(ctx.name(v.order[0]))}</b> asks first.</p>${order}`,
-        'End the discussion and start voting now?'));
+        'End the discussion and start voting now?', v.isGM || v.amAlive));
     } else if (v.phase === 'vote') {
-      out.push(`<div class="panel stack"><h2>🗳️ Who is the imposter?</h2>
+      out.push(`<div class="panel stack"><h2>🗳️ Round ${v.round}: who is an imposter?</h2>
         ${v.calledBy ? `<p class="muted small">${esc(ctx.name(v.calledBy))} started the vote.</p>` : '<p class="muted small">Time is up!</p>'}
-        ${playerChoices(ctx, v.order, 'vote', v.myVote, [ctx.me])}
-        <p class="small muted">${v.votedCount}/${v.order.length} voted. A tie means the imposter escapes.</p></div>`);
+        ${v.amAlive ? playerChoices(ctx, v.alive, 'vote', v.myVote, [ctx.me]) : '<p class="muted">The players still in are voting…</p>'}
+        <p class="small muted">${v.votedCount}/${v.alive.length} voted. Most votes is out; a tie means nobody is.</p></div>`);
+    } else if (v.phase === 'blankGuess') {
+      const blankId = v.lastOut.pid;
+      out.push(`<div class="banner neutral">🃏 ${esc(ctx.name(blankId))} was voted out, and they're the <b>Blank</b>! They get one guess at the crew's word…</div>`);
+      if (blankId === ctx.me) {
+        out.push(`<form class="panel stack" data-form="imp-blank" data-deadline="${v.endsAt}" data-auto-key="ib-${v.round}" data-auto-type="blankGuess">
+          <div class="row"><h2 style="margin:0">What's the crew's word?</h2><div class="spacer"></div><span class="timer" data-countdown="${v.endsAt}">--:--</span></div>
+          <div class="row"><input id="imp-blank-${v.round}" type="text" maxlength="30" autocomplete="off" placeholder="Your one guess" style="flex:1" required><button class="btn primary">Guess</button></div></form>`);
+      }
+    } else if (v.phase === 'result') {
+      const lo = v.lastOut;
+      const bg = v.blankGuess && lo.role === 'blank' ? (v.blankGuess.text ? ` They guessed “${esc(v.blankGuess.text)}”, which was wrong!` : ' They ran out of time to guess.') : '';
+      out.push(`<div class="banner ${lo.pid && lo.role !== 'crew' ? 'good' : 'neutral'}">${lo.pid
+        ? `${esc(ctx.name(lo.pid))} was voted out. They were <b>${ROLE_LABEL[lo.role]}</b>.${lo.role === 'crew' ? ' 😬 An innocent!' : ' 🎯'}${bg}`
+        : '🤝 The vote was tied, so nobody was voted out.'}</div>`);
+      const left = v.alive.length;
+      out.push(`<div class="panel row"><span>The hunt continues with ${left} players. ${v.eliminated.filter((e) => e.role !== 'crew').length < v.infiltrators ? 'At least one infiltrator is still among you…' : ''}</span><div class="spacer"></div>
+        ${ctx.isHost ? actBtn('Next round →', { type: 'next' }, { cls: 'primary' }) : '<span class="muted small">Waiting for the host…</span>'}</div>`);
     }
+    out.push(imposterOut(ctx, v));
     return out.join('');
   }
 

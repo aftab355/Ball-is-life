@@ -95,7 +95,7 @@ function createApp() {
       state: room.state,
       gameType: room.gameType,
       minutes: room.minutes,
-      game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers, timer: g.timer || null },
+      game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers, timer: g.timer || null, options: g.options || [] },
       players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id) })),
       names: room.allNames,
     };
@@ -103,7 +103,7 @@ function createApp() {
       if (!p.connected || !p.socketId) continue;
       let view = null;
       if (room.game && room.gameIds.includes(p.id)) view = g.view(room.game, p.id, ctx);
-      io.to(p.socketId).emit('room', { ...base, you: p.id, view });
+      io.to(p.socketId).emit('room', { ...base, options: games.publicOptions(g, room.options, p.id === room.hostId), you: p.id, view });
     }
     broadcastLobbies();
   }
@@ -265,6 +265,7 @@ function createApp() {
         name: cleanText(name, 40) || `${socket.data.name}'s lobby`,
         gameType: g.id,
         minutes: g.timer ? g.timer.defaultMinutes : null,
+        options: games.defaultOptions(g),
         isPublic: isPublic !== false,
         maxPlayers: max,
         hostId: socket.data.id,
@@ -303,7 +304,7 @@ function createApp() {
       removePlayer(room, id, 'was removed by the host');
     });
 
-    on('room:settings', ({ gameType, isPublic, maxPlayers, name, minutes }) => {
+    on('room:settings', ({ gameType, isPublic, maxPlayers, name, minutes, option }) => {
       const room = currentRoom(socket);
       requireHost(room, socket);
       if (room.state === 'playing') throw new GameError('Finish the current game first.');
@@ -313,9 +314,14 @@ function createApp() {
           room.gameType = gameType; room.game = null; room.gameIds = []; room.state = 'lobby';
           const t = games.byId[gameType].timer;
           room.minutes = t ? t.defaultMinutes : null;
+          room.options = games.defaultOptions(games.byId[gameType]);
         }
       }
       const g = games.byId[room.gameType];
+      if (option) {
+        const err = games.setOption(g, room.options, option.key, option.value);
+        if (err) throw new GameError(err);
+      }
       if (minutes !== undefined) {
         if (!g.timer || !g.timer.options.includes(Number(minutes))) throw new GameError('Pick one of the listed times.');
         room.minutes = Number(minutes);
@@ -336,9 +342,14 @@ function createApp() {
       for (const p of room.players.filter((x) => !x.connected)) removePlayer(room, p.id, 'was offline and left');
       const g = games.byId[room.gameType];
       const ps = connectedPlayers(room);
-      if (ps.length < g.minPlayers) throw new GameError(`${g.name} needs at least ${g.minPlayers} players.`);
-      if (ps.length > g.maxPlayers) throw new GameError(`${g.name} supports at most ${g.maxPlayers} players.`);
-      room.game = g.init(ps.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes });
+      // Some settings make the host a game master who runs the round instead of playing.
+      const gm = g.gameMaster && g.gameMaster(room.options) ? room.hostId : null;
+      const playing = ps.filter((p) => p.id !== gm);
+      if (playing.length < g.minPlayers) throw new GameError(`${g.name} needs at least ${g.minPlayers} players${gm ? ' besides the game master' : ''}.`);
+      if (playing.length > g.maxPlayers) throw new GameError(`${g.name} supports at most ${g.maxPlayers} players.`);
+      const problem = g.validate && g.validate(playing.length, room.options);
+      if (problem) throw new GameError(problem);
+      room.game = g.init(playing.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes, options: room.options, gm });
       room.gameIds = ps.map((p) => p.id);
       room.state = 'playing';
       systemMessage(room, `${g.emoji} ${g.name} has started!`);

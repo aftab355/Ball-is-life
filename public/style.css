@@ -194,3 +194,6 @@ body.mafia-mode .badge.live { background: rgba(22,59,46,.8); }
 .mr-slider::-moz-range-track { height: 44px; background: transparent; }
 .mr-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 56px; margin-top: -6px; border-radius: 10px; background: #fff; border: 3px solid #111; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
 .mr-slider::-moz-range-thumb { width: 26px; height: 52px; border-radius: 10px; background: #fff; border: 3px solid #111; }
+
+.options-box { border-top: 1px solid var(--line); padding-top: 12px; }
+.options-box textarea { background: #11132a; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; width: 100%; outline: none; resize: vertical; }

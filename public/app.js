@@ -310,6 +310,26 @@
     tickCountdowns();
   }
 
+  // Per-game settings the host can change in the lobby (word packs, imposter count…).
+  function gameOptionsHtml(g, r, isHost) {
+    const opts = r.options || {};
+    const visible = (g.options || []).filter((o) => !o.showIf || Object.entries(o.showIf).every(([k, v]) => String(opts[k]) === String(v)));
+    if (!visible.length) return '';
+    return `<div class="stack options-box">${visible.map((o) => {
+      if (o.type === 'text') {
+        return isHost
+          ? `<label class="field"><span>${esc(o.label)}</span><textarea id="opt-${o.key}" data-cmd="set-option-text" data-key="${o.key}" rows="4" placeholder="Messi, Ronaldo&#10;Pizza, Burger">${esc(opts[o.key] || '')}</textarea></label>
+             ${o.secret ? '<p class="small muted">🤫 Only you can see these. You\'ll be the game master: you see the words and who the imposters are, and run the game instead of playing.</p>' : ''}`
+          : `<p class="small muted">${esc(o.label.split('(')[0])}: ${opts[o.key] ? 'set by the host 🤫. The host is game master this round.' : 'the host is still typing…'}</p>`;
+      }
+      const cur = o.choices.find((c) => String(c.value) === String(opts[o.key])) || o.choices[0];
+      return isHost
+        ? `<label class="row small">${esc(o.label)}
+            <select data-cmd="set-option" data-key="${o.key}" style="width:auto">${o.choices.map((c) => `<option value="${esc(c.value)}" ${c === cur ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>`
+        : `<p class="small muted">${esc(o.label)}: <b>${esc(cur.label)}</b></p>`;
+    }).join('')}</div>`;
+  }
+
   function lobbyPanel(r, isHost) {
     const g = r.game;
     const n = r.players.filter((p) => p.connected).length;
@@ -326,6 +346,7 @@
           ? `<label class="row small">⏱️ ${esc(g.timer.label)}
               <select data-cmd="set-minutes" style="width:auto">${g.timer.options.map((m) => `<option value="${m}" ${m === r.minutes ? 'selected' : ''}>${m} min</option>`).join('')}</select></label>`
           : `<p class="small muted">⏱️ ${esc(g.timer.label)}: ${r.minutes} min</p>`) : ''}
+        ${gameOptionsHtml(g, r, isHost)}
         ${isHost ? `<div class="row">
             <label class="row small"><input type="checkbox" data-cmd="toggle-public" ${r.isPublic ? 'checked' : ''}> Public (listed on homepage)</label>
             <div class="spacer"></div>
@@ -483,6 +504,7 @@
     const el = e.target;
     if (el.dataset.cmd === 'toggle-public') call('room:settings', { isPublic: el.checked });
     if (el.dataset.cmd === 'set-max') call('room:settings', { maxPlayers: Number(el.value) });
+    if (el.dataset.cmd === 'set-option' || el.dataset.cmd === 'set-option-text') call('room:settings', { option: { key: el.dataset.key, value: el.value } });
     if (el.dataset.cmd === 'set-minutes') call('room:settings', { minutes: Number(el.value) });
     if (el.id === 'name-input' && el.value.trim() && state.view === 'home') {
       store.name = el.value.trim().slice(0, 20);
@@ -521,6 +543,12 @@
         if (!text) return;
         const res = await call('chat', { text });
         if (res.ok) input.value = '';
+        break;
+      }
+      case 'imp-blank': {
+        const input = form.querySelector('input[type=text]');
+        const res = await call('game:action', { type: 'blankGuess', text: input.value });
+        if (res.ok) state.autoSubmitted.add(form.dataset.autoKey);
         break;
       }
       case 'mr-clue': {
