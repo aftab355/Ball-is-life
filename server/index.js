@@ -16,8 +16,7 @@ const BUILD = process.env.RENDER_GIT_COMMIT || String(Date.now());
 function createApp() {
   const app = express();
   const server = http.createServer(app);
-  // Room for Scribble Chain drawings (sent as compact stroke lists, capped in size by the game).
-  const io = new Server(server, { maxHttpBufferSize: 3e5 });
+  const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
   app.use(express.static(path.join(__dirname, '..', 'public')));
   app.get('/api/games', (_req, res) => res.json(games.catalog));

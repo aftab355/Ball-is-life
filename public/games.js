@@ -281,129 +281,12 @@
   }
 
   // ---------------- shared bits for the newer games ----------------
-  // Drawing palette and brush sizes (in the 1000x750 drawing space). Shared with app.js.
-  const PALETTE = ['#1b1b1f', '#ffffff', '#e63946', '#f4a261', '#ffd60a', '#2a9d8f', '#4cc9f0', '#3a0ca3', '#8338ec', '#8d5524'];
-  const BRUSHES = [5, 12, 28];
-  const drawings = {}; // canvas id -> strokes; app.js paints these after each render
-  let drawSeq = 0;
-  function drawingHtml(strokes, cls = '') {
-    const id = 'd' + (drawSeq++);
-    drawings[id] = strokes || [];
-    return `<canvas class="drawing ${cls}" width="800" height="600" data-drawing="${id}"></canvas>`;
-  }
   const timerChip = (endsAt) => (endsAt ? `<span class="timer" data-countdown="${endsAt}">--:--</span>` : '');
   const nameList = (ctx, ids) => ids.map((id) => esc(ctx.name(id))).join(', ');
   function finalScores(ctx, scores, emoji) {
     const w = winnerOf(scores);
     return `<div class="banner good">${emoji} ${w.map((id) => esc(ctx.name(id))).join(' & ')} win${w.length > 1 ? '' : 's'}!</div>
       <div class="panel"><h3>Final scores</h3>${scoreTable(ctx, scores)}</div>`;
-  }
-
-  // ---------------- Scribble Chain ----------------
-  function scribbleEntry(ctx, e, isNew) {
-    const who = `${ctx.avatar(e.pid, 22)} <b>${esc(ctx.name(e.pid))}</b>`;
-    const body = e.kind === 'drawing'
-      ? `<div class="muted small">${who} drew:</div>${e.missing ? '<div class="muted">(nothing, they ran out of time)</div>' : drawingHtml(e.strokes)}`
-      : `<div class="muted small">${who} ${e.step === 0 ? 'started with' : 'guessed'}:</div><div class="sc-phrase">“${esc(e.text)}”</div>`;
-    return `<div class="sc-entry ${isNew ? 'pop' : ''}">${body}
-      <div class="row" style="margin-top:6px">${actBtn(`😂 ${e.laughs || ''}`, { type: 'react', chain: e.chain, step: e.step }, { cls: 'small', selected: e.laughed })}</div></div>`;
-  }
-
-  function scribble(v, ctx) {
-    const out = [];
-    if (v.phase === 'play') {
-      const labels = { write: '✍️ Write a phrase', draw: '🎨 Draw it', describe: '🤔 What is this?' };
-      out.push(`<div class="panel"><div class="row"><h2 style="margin:0">${labels[v.kind]}</h2><div class="spacer"></div>${timerChip(v.endsAt)}</div>
-        <div class="muted small">Step ${v.step + 1} of ${v.steps} · ${v.progress.done}/${v.progress.total} players done</div></div>`);
-      if (v.submitted) {
-        out.push(`<div class="banner neutral">✅ Sent! Waiting for ${v.progress.total - v.progress.done} more…</div>`);
-        return out.join('');
-      }
-      const key = `sc-${v.step}`;
-      if (v.kind === 'draw') {
-        const phrase = v.prompt && !v.prompt.missing ? v.prompt.text : null;
-        out.push(`<div class="panel stack">
-          <div class="sc-task">Draw this: <b>${phrase ? `“${esc(phrase)}”` : '(the last player ran out of time, so draw anything!)'}</b></div>
-          <canvas id="draw-canvas" class="draw-canvas" width="800" height="600" data-key="${key}" data-deadline="${v.endsAt}" data-auto-key="${key}"></canvas>
-          <div class="draw-tools row">
-            ${PALETTE.map((c, i) => `<button class="swatch ${ctx.drawTool.color === i ? 'selected' : ''}" style="background:${c}" data-cmd="draw-color" data-value="${i}" title="${i === 1 ? 'White / eraser' : 'Colour'}"></button>`).join('')}
-            <span class="spacer"></span>
-            ${BRUSHES.map((b, i) => `<button class="brush ${ctx.drawTool.size === i ? 'selected' : ''}" data-cmd="draw-size" data-value="${i}" title="Brush size"><span style="width:${6 + i * 6}px;height:${6 + i * 6}px"></span></button>`).join('')}
-            <button class="btn small" data-cmd="draw-undo">↶ Undo</button>
-            <button class="btn small" data-cmd="draw-clear">🗑 Clear</button>
-          </div>
-          <div class="row"><span class="muted small">No letters or words in your drawing! When time runs out, whatever you've drawn is sent.</span><div class="spacer"></div>
-            <button class="btn primary" data-cmd="sc-send-drawing">Done ✓</button></div></div>`);
-      } else {
-        const write = v.kind === 'write';
-        out.push(`<form class="panel stack" data-form="sc-text" data-deadline="${v.endsAt}" data-auto-key="${key}">
-          ${write
-            ? '<p class="muted">Write something fun for the next player to draw. Weird is good!</p>'
-            : `<p class="muted">What do you think this drawing shows?</p>${v.prompt.missing ? '<div class="muted">(nothing was drawn, so take a wild guess!)</div>' : drawingHtml(v.prompt.strokes)}`}
-          <div class="row"><input id="sc-text-${v.step}" type="text" maxlength="80" autocomplete="off" placeholder="${write ? 'e.g. a penguin wearing sunglasses' : 'Your guess'}" style="flex:1" required>
-            <button class="btn primary">Send</button></div>
-          ${write && v.suggestions ? `<div class="choices"><span class="muted small">Stuck? Tap one:</span>${v.suggestions.map((t) => `<button type="button" class="btn small" data-cmd="sc-suggest" data-target="sc-text-${v.step}" data-value="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-        </form>`);
-      }
-      return out.join('');
-    }
-    if (v.phase === 'reveal') {
-      const r = v.reveal;
-      const lastInChain = r.upTo >= r.length - 1;
-      const lastChain = r.chain >= v.totalChains - 1;
-      out.push(`<div class="panel"><div class="muted small">Chain ${r.chain + 1} of ${v.totalChains}</div>
-        <h2 style="margin:4px 0 0">${esc(ctx.name(r.owner))}'s chain</h2></div>`);
-      out.push(r.entries.map((e, i) => scribbleEntry(ctx, e, i === r.upTo)).join(''));
-      out.push(`<div class="panel row">${ctx.isHost
-        ? actBtn(!lastInChain ? 'Reveal next ▶' : lastChain ? 'Finish 🏁' : 'Next chain ▶', { type: 'next' }, { cls: 'primary' })
-        : '<span class="muted">The host reveals the next step. Tap 😂 on your favourites!</span>'}
-        <div class="spacer"></div><span class="muted small">${r.upTo + 1}/${r.length}</span></div>`);
-      return out.join('');
-    }
-    // over
-    if (v.favorite) {
-      out.push(`<div class="banner good">🏆 Crowd favourite: ${esc(ctx.name(v.favorite.pid))} with ${v.favorite.laughs} 😂</div>`);
-      out.push(scribbleEntry(ctx, v.favorite, false));
-    } else {
-      out.push('<div class="banner good">🏁 That\'s every chain!</div>');
-    }
-    out.push(v.chains.map((ch, c) => `<details class="panel"><summary><b>${esc(ctx.name(ch.owner))}'s chain</b> <span class="muted small">(${ch.entries.length} steps)</span></summary>
-      <div class="stack" style="margin-top:10px">${ch.entries.map((e) => scribbleEntry(ctx, e, false)).join('')}</div></details>`).join(''));
-    return out.join('');
-  }
-
-  // ---------------- Fake Out ----------------
-  function fakeout(v, ctx) {
-    const out = [];
-    if (v.over) return finalScores(ctx, v.scores, '📖');
-    out.push(`<div class="card-secret"><div class="row"><span class="muted small">Round ${v.round} of ${v.totalRounds}</span><div class="spacer"></div>${timerChip(v.endsAt)}</div>
-      <div class="muted small" style="margin-top:6px">What does this word really mean?</div><div class="big fo-word">${esc(v.word)}</div></div>`);
-    if (v.phase === 'write') {
-      out.push(`<form class="panel stack" data-form="fo-fake" data-deadline="${v.endsAt}" data-auto-key="fo-${v.round}" data-auto-type="fake">
-        <h2 style="margin:0">✍️ Write a fake meaning</h2>
-        <p class="muted small">Make it sound like a real dictionary definition so others pick yours. If you actually know the word, write a fake anyway!</p>
-        <div class="row"><input id="fo-input-${v.round}" type="text" maxlength="120" autocomplete="off" placeholder="e.g. A small spoon used for eating soup" style="flex:1" required>
-          <button class="btn primary">${v.myFake ? 'Update' : 'Submit'}</button></div>
-        ${v.myFake ? `<p class="small">✓ Your fake: <i>${esc(v.myFake)}</i> <span class="muted">(you can change it until voting starts)</span></p>` : ''}
-        <div class="choices">${v.players.map((id) => `<span class="badge ${v.submitted.includes(id) ? 'live' : ''}">${v.submitted.includes(id) ? '✓' : '…'} ${esc(ctx.name(id))}</span>`).join('')}</div>
-      </form>`);
-    } else if (v.phase === 'vote') {
-      out.push(`<div class="panel stack"><h2 style="margin:0">🗳️ Which meaning is real?</h2>
-        <p class="muted small">+2 for finding the real one. You can't pick your own fake.</p>
-        ${v.options.map((o, i) => o.mine
-          ? `<div class="btn statement" style="opacity:.55;cursor:default">${esc(o.text)} <span class="muted small">(your fake)</span></div>`
-          : actBtn(esc(o.text), { type: 'vote', index: i }, { cls: 'statement', selected: v.myVote === i })).join('')}
-        <p class="small muted">${v.votedCount} voted</p></div>`);
-    } else if (v.phase === 'reveal') {
-      const r = v.reveal;
-      out.push(`<div class="panel stack"><h2 style="margin:0">The truth about “${esc(v.word)}”</h2>
-        ${r.options.slice().sort((a, b) => (b.real ? 1 : 0) - (a.real ? 1 : 0)).map((o) => `<div class="btn statement ${o.real ? 'truth fo-real' : 'lie'}" style="cursor:default">
-          ${o.real ? '✅ <b>REAL:</b> ' : '🃏 '}${esc(o.text)}
-          <div class="small muted">${o.real ? '' : `Fake by ${nameList(ctx, o.authors)} · `}${o.voters.length ? `${o.real ? 'Found by' : 'Fooled'}: ${nameList(ctx, o.voters)}` : (o.real ? 'Nobody found it!' : 'Fooled nobody')}</div></div>`).join('')}
-        ${ctx.isHost ? actBtn(v.round >= v.totalRounds ? 'See final scores' : 'Next word →', { type: 'next' }, { cls: 'primary' }) : '<p class="muted small">Waiting for the host to continue…</p>'}</div>`);
-    }
-    out.push(`<div class="panel"><h3>Scores</h3>${scoreTable(ctx, v.scores, v.reveal ? Object.keys(v.reveal.gained) : [])}</div>`);
-    return out.join('');
   }
 
   // ---------------- Mind Reader ----------------
@@ -466,8 +349,7 @@
   }
 
   window.GameUI = {
-    esc, PALETTE, BRUSHES, drawings,
-    resetDrawings() { for (const k of Object.keys(drawings)) delete drawings[k]; },
-    renderers: { mafia, imposter, location, mostlikely, twotruths, scribble, fakeout, mindreader },
+    esc,
+    renderers: { mafia, imposter, location, mostlikely, twotruths, mindreader },
   };
 })();

@@ -177,26 +177,6 @@ body.mafia-mode .badge.live { background: rgba(22,59,46,.8); }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
-/* ================= Scribble Chain ================= */
-.draw-canvas, canvas.drawing { display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff; border-radius: 12px; border: 1px solid var(--line); }
-.draw-canvas { touch-action: none; cursor: crosshair; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-canvas.drawing { max-width: 520px; }
-.draw-tools { gap: 6px; }
-.swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
-.swatch.selected { outline: 3px solid var(--accent2); outline-offset: 2px; }
-.brush { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); display: grid; place-items: center; cursor: pointer; }
-.brush span { display: block; background: var(--text); border-radius: 50%; }
-.brush.selected { border-color: var(--accent2); background: #3a2140; }
-.sc-task { font-size: 18px; }
-.sc-phrase { font-size: 22px; font-weight: 700; margin: 4px 0; }
-.sc-entry { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
-.sc-entry.pop { animation: pop .45s cubic-bezier(.2,1.4,.4,1) both; border-color: var(--accent); }
-@keyframes pop { from { opacity: 0; transform: scale(.92) translateY(10px); } to { opacity: 1; transform: none; } }
-
-/* ================= Fake Out ================= */
-.fo-word { font-size: 40px !important; letter-spacing: .01em; }
-.fo-real { border-color: var(--good) !important; background: #12352a !important; }
-
 /* ================= Mind Reader ================= */
 .mr-meter { padding: 4px 0 8px; }
 .mr-ends { display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; margin-bottom: 6px; gap: 12px; }

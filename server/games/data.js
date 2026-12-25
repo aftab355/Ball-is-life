@@ -61,60 +61,6 @@ const MOST_LIKELY_PROMPTS = [
   'sing karaoke without being asked', 'know all the gossip',
 ];
 
-// Fake Out: real but obscure words. Players invent fake definitions and try to spot the real one.
-const OBSCURE_WORDS = [
-  ['Snollygoster', 'A shrewd, unprincipled person, especially a politician'],
-  ['Bumfuzzle', 'To confuse or fluster someone'],
-  ['Gardyloo', 'A warning shouted before throwing dirty water out of a window'],
-  ['Collywobbles', 'Stomach pain, or a nervous fluttery feeling in the stomach'],
-  ['Cattywampus', 'Crooked, askew, not lined up properly'],
-  ['Widdershins', 'In a counterclockwise direction'],
-  ['Gongoozler', 'A person who idly watches boats on a canal'],
-  ['Crapulence', 'Feeling sick from eating or drinking too much'],
-  ['Ultracrepidarian', 'Someone who gives opinions on things they know nothing about'],
-  ['Borborygmus', 'A rumbling noise made by gas in the intestines'],
-  ['Pandiculation', 'Stretching and yawning at the same time, like when you wake up'],
-  ['Hobbledehoy', 'A clumsy, awkward young man'],
-  ['Taradiddle', 'A small lie, or pretentious nonsense'],
-  ['Absquatulate', 'To leave suddenly; to run off'],
-  ['Mumpsimus', 'Someone who sticks to a mistaken habit even after being shown it is wrong'],
-  ['Quockerwodger', 'A wooden puppet on strings; a politician controlled by someone else'],
-  ['Lethologica', 'Being unable to remember the word you want'],
-  ['Apricity', 'The warmth of the sun on a winter day'],
-  ['Groak', 'To silently watch someone eat, hoping they will offer you some'],
-  ['Flibbertigibbet', 'A flighty, frivolous person who talks too much'],
-  ['Agelast', 'A person who never laughs'],
-  ['Ninnyhammer', 'A fool or simpleton'],
-  ['Erinaceous', 'Like a hedgehog'],
-  ['Bloviate', 'To talk at length in a pompous, empty way'],
-  ['Zugzwang', 'In chess, a position where any move you make will hurt you'],
-  ['Brabble', 'To argue loudly about something trivial'],
-  ['Jentacular', 'Relating to breakfast'],
-  ['Fudgel', 'To pretend to work when you are actually doing nothing'],
-  ['Cockalorum', 'A small but very self-important person'],
-  ['Abibliophobia', 'The fear of running out of things to read'],
-  ['Phosphenes', 'The lights and colours you see when you rub your closed eyes'],
-  ['Formication', 'The feeling of insects crawling over your skin'],
-  ['Nudiustertian', 'Relating to the day before yesterday'],
-  ['Grawlix', 'A string of symbols used in comics in place of a swear word, like @#$%!'],
-  ['Aglet', 'The plastic tip on the end of a shoelace'],
-  ['Tittle', 'The dot over a lowercase i or j'],
-  ['Philtrum', 'The groove between your nose and your upper lip'],
-  ['Minimus', 'Your little finger or little toe'],
-  ['Vagitus', "A newborn baby's first cry"],
-  ['Lalochezia', 'Swearing to relieve stress or pain'],
-  ['Pogonophobia', 'The fear of beards'],
-  ['Octothorpe', 'The # symbol'],
-  ['Griffonage', 'Careless, illegible handwriting'],
-  ['Wabbit', 'Exhausted or slightly unwell (Scottish)'],
-  ['Kerplunk', 'With a dull thud, as of something heavy falling into water'],
-  ['Sesquipedalian', 'Using long words, or a long word itself'],
-  ['Defenestration', 'The act of throwing someone out of a window'],
-  ['Brontide', 'A low rumbling sound like distant thunder'],
-  ['Susurrus', 'A soft whispering or rustling sound'],
-  ['Petrichor', 'The pleasant earthy smell after rain falls on dry ground'],
-];
-
 // Mind Reader: a scale with two ends. The psychic gives a clue for a hidden point on it.
 const SPECTRUMS = [
   ['Cold', 'Hot'], ['Useless', 'Useful'], ['Underrated', 'Overrated'], ['Terrible pizza topping', 'Perfect pizza topping'],
@@ -133,19 +79,4 @@ const SPECTRUMS = [
   ['Basic', 'Fancy'], ['Bad smell to have on a bus', 'Fine smell to have on a bus'], ['Plain', 'Spicy'],
 ];
 
-// Scribble Chain: starting phrases, offered when someone can't think of one.
-const SCRIBBLE_PROMPTS = [
-  'a cat running a bank', 'grandma on a skateboard', 'a shark at a job interview', 'a haunted vending machine',
-  'a giraffe stuck in an elevator', 'pizza that is afraid of the dark', 'a superhero doing laundry',
-  'a snowman on vacation in the desert', 'a dog teaching a math class', 'a dragon at the dentist',
-  'an octopus playing drums', 'a penguin wearing sunglasses', 'a robot falling in love', 'a cow on the moon',
-  'a wizard stuck in traffic', 'a banana doing yoga', 'a ghost taking a selfie', 'a frog winning an award',
-  'a tiny horse in a big car', 'an alien ordering fast food', 'a pirate afraid of water', 'a cactus giving a hug',
-  'a chicken crossing a busy road', 'a bear at a birthday party', 'a burger with legs running away',
-  'a knight fighting a vacuum cleaner', 'a mermaid at the gym', 'a volcano sneezing', 'a sloth in a race',
-  'the moon eating cheese', 'a mouse lifting weights', 'a baby driving a tractor', 'a lion getting a haircut',
-  'a toaster with feelings', 'a hamster piloting a plane', 'a vampire at the beach', 'an elephant on a tightrope',
-  'a broccoli superhero', 'a sleepy owl at a nightclub', 'a goldfish in space',
-];
-
-module.exports = { WORD_PAIRS, LOCATIONS, MOST_LIKELY_PROMPTS, OBSCURE_WORDS, SPECTRUMS, SCRIBBLE_PROMPTS };
+module.exports = { WORD_PAIRS, LOCATIONS, MOST_LIKELY_PROMPTS, SPECTRUMS };

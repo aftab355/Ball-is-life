@@ -11,8 +11,6 @@ A real-time web app for hosting small party games with friends who are together 
 | 📍 **Secret Location** | 3–10 | Everyone but the spy knows the location and has a role there. Question each other out loud against the timer, then vote. The spy can win by guessing the location. |
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
-| 🖍️ **Scribble Chain** | 3–12 | Drawing telephone. Everyone writes a silly phrase, the next player draws it on their phone, the next guesses the drawing, and so on. The host then reveals each chain step by step while everyone taps 😂 on their favourites. |
-| 📖 **Fake Out** | 3–12 | A real but bizarre word appears. Everyone writes a fake meaning, then votes for the one they think is real: +2 for finding the truth, +1 for each player your fake fools. 5 rounds. |
 | 🔮 **Mind Reader** | 3–16 | One player secretly sees a spot on a scale like “Cold ↔ Hot” and types a clue. Everyone else drags a slider on their own phone; closer guesses score more, and the mind reader scores the group's average. |
 
 ## Features
