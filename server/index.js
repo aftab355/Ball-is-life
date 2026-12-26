@@ -53,6 +53,53 @@ function createApp(opts = {}) {
     try { return fn(); } catch (err) { console.error(`[${label}]`, err); return undefined; }
   }
 
+  // ---------- admin mode ----------
+  // A password-locked control panel at /admin. The password comes from the ADMIN_PASSWORD environment
+  // variable (never stored in the code). Sessions last 12 hours; 5 wrong tries lock that address out
+  // for 15 minutes.
+  const ADMIN_PASSWORD = opts.adminPassword !== undefined ? opts.adminPassword : process.env.ADMIN_PASSWORD || '';
+  const adminSessions = new Map(); // token -> expiry
+  const adminFails = new Map(); // address -> { count, until }
+  const CARDS_FILE = opts.cardsFile || path.join(__dirname, '..', 'data', 'admin-cards.txt');
+  let adminCards = '';
+  try { adminCards = require('fs').readFileSync(CARDS_FILE, 'utf8'); } catch { /* none saved yet */ }
+  const startedAt = Date.now();
+  const sha = (x) => crypto.createHash('sha256').update(String(x)).digest();
+  function adminLogin(password, addr) {
+    if (!ADMIN_PASSWORD) throw new GameError('Admin mode is off. Set ADMIN_PASSWORD in the server\'s environment variables to turn it on.');
+    const now = Date.now();
+    let f = adminFails.get(addr);
+    if (f && f.until > now) throw new GameError('Too many wrong passwords. Try again in 15 minutes.');
+    // failures count within a 15-minute window; an expired lock or window starts afresh
+    if (!f || (f.until && f.until <= now) || now - f.first > 15 * 60 * 1000) f = { count: 0, first: now, until: 0 };
+    if (!crypto.timingSafeEqual(sha(password), sha(ADMIN_PASSWORD))) {
+      f.count += 1;
+      if (f.count >= 5) f.until = now + 15 * 60 * 1000;
+      adminFails.set(addr, f);
+      throw new GameError('Wrong password.');
+    }
+    adminFails.delete(addr);
+    const token = crypto.randomBytes(32).toString('hex');
+    adminSessions.set(token, Date.now() + 12 * 60 * 60 * 1000);
+    return token;
+  }
+  function requireAdmin(token) {
+    const exp = typeof token === 'string' && adminSessions.get(token);
+    if (!exp || exp < Date.now()) { adminSessions.delete(token); throw new GameError('Please log in again.'); }
+  }
+  function adminOverview() {
+    return {
+      uptimeMin: Math.round((Date.now() - startedAt) / 60000),
+      memoryMb: Math.round(process.memoryUsage().rss / 1e6),
+      cards: adminCards,
+      rooms: [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt).map((r) => ({
+        code: r.code, name: r.name, game: games.byId[r.gameType].name, emoji: games.byId[r.gameType].emoji, state: r.state,
+        isPublic: r.isPublic, createdAt: r.createdAt, restored: !!r.restored,
+        players: r.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, bot: p.bot || null, host: p.id === r.hostId })),
+      })),
+    };
+  }
+
   // ---------- saved games (the fail-safe) ----------
   function seal(obj) {
     const iv = crypto.randomBytes(12);
@@ -511,7 +558,7 @@ function createApp(opts = {}) {
       if (playing.length > g.maxPlayers) throw new GameError(`${g.name} supports at most ${g.maxPlayers} players.`);
       const problem = g.validate && g.validate(playing.length, room.options);
       if (problem) throw new GameError(problem);
-      room.game = g.init(playing.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes, options: room.options, gm });
+      room.game = g.init(playing.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes, options: { ...room.options, adminCards }, gm });
       room.gameIds = ps.map((p) => p.id);
       room.state = 'playing';
       systemMessage(room, `${g.emoji} ${g.name} has started!`);
@@ -542,6 +589,52 @@ function createApp(opts = {}) {
       if (!room.gameIds.includes(socket.data.id)) throw new GameError("You're not in this game.");
       games.byId[room.gameType].action(room.game, socket.data.id, act, ctxFor(room));
       afterGameChange(room);
+    });
+
+    // ---------- admin panel ----------
+    const addr = String(socket.handshake.headers['x-forwarded-for'] || socket.handshake.address || '').split(',')[0].trim();
+    socket.on('admin:login', ({ password } = {}, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      try { reply({ ok: true, token: adminLogin(String(password || ''), addr) }); } catch (err) { reply({ ok: false, error: err instanceof GameError ? err.message : 'Something went wrong.' }); }
+    });
+    const admin = (event, fn) => socket.on(event, (payload = {}, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      try { requireAdmin(payload.token); reply({ ok: true, ...(fn(payload) || {}) }); } catch (err) {
+        if (!(err instanceof GameError)) console.error(err);
+        reply({ ok: false, error: err instanceof GameError ? err.message : 'Something went wrong.' });
+      }
+    });
+    admin('admin:overview', () => adminOverview());
+    admin('admin:announce', ({ text }) => {
+      const t = cleanText(text, 200);
+      if (!t) throw new GameError('Write a message first.');
+      io.emit('announce', { text: t });
+    });
+    admin('admin:cards', ({ text }) => {
+      adminCards = String(text || '').slice(0, 6000);
+      try { require('fs').mkdirSync(path.dirname(CARDS_FILE), { recursive: true }); require('fs').writeFileSync(CARDS_FILE, adminCards); } catch (err) { console.error('[admin cards]', err.message); }
+      const parsed = games.byId.tycoon.parseCustomCards ? games.byId.tycoon.parseCustomCards(adminCards).length : 0;
+      return { count: parsed };
+    });
+    admin('admin:endGame', ({ code }) => {
+      const room = rooms.get(code);
+      if (!room) throw new GameError('That room is gone.');
+      room.state = 'lobby'; room.game = null; room.gameIds = [];
+      systemMessage(room, 'An admin ended this game.');
+      sendRoom(room);
+    });
+    admin('admin:closeRoom', ({ code }) => {
+      const room = rooms.get(code);
+      if (!room) throw new GameError('That room is gone.');
+      for (const p of room.players) if (p.socketId) io.to(p.socketId).emit('kicked', { code: room.code });
+      deleteRoom(room);
+    });
+    admin('admin:kick', ({ code, id }) => {
+      const room = rooms.get(code);
+      if (!room || !player(room, id)) throw new GameError('That player is gone.');
+      const p = player(room, id);
+      if (p.socketId) io.to(p.socketId).emit('kicked', { code: room.code });
+      removePlayer(room, id, 'was removed by an admin');
     });
 
     // Bring a game back after a server restart, from the sealed save a player's browser kept.

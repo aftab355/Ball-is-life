@@ -53,6 +53,20 @@ test/                  node:test suites
 
 Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minPlayers, maxPlayers, init, action, check, advance, view }`, register it in `server/games/index.js`, and add a renderer with the same `id` in `public/games.js`. `check` receives `ctx.present` (connected players) so phases never wait on someone who has dropped.
 
+## Customising The 6ix Tycoon
+
+- **Surprise cards for everyone:** edit `server/games/tycoon-cards.js` (instructions at the top of the file). On GitHub: open the file, click the pencil, commit; it goes live with the next deploy.
+- **Cards for one game:** in the lobby, the host types extra cards, one per line, as `card text | effect`. Effects: `+50`, `-50`, `each +20` (every player pays you), `each -20` (you pay every player), `jail`, `back 3`, `go Eaton Centre`. A card with no effect uses a `$` amount from its text, or is just a message. Choose "Only your own cards" to play with a custom deck (5 or more cards). The host's cards are remembered on their device.
+- **House rules in the lobby:** game length, starting cash, double Payday, rent in jail, auctions, building supply, the Tims Run pot, and Overtime (on by default: if nobody goes broke for 25 rounds once every street is owned, Payday stops and rents double; switch it off to play until someone goes bankrupt).
+
+## Admin mode
+
+A password-locked control panel at **`/admin`**: live rooms with their players (end a game, close a room, remove a player), announcements that pop up on every player's screen, and extra Surprise cards added to every new game.
+
+- Turn it on by setting **`ADMIN_PASSWORD`** in the host's environment variables (on Render: the service's Environment page). Without it, admin mode is off.
+- Five wrong passwords lock that address out for 15 minutes. Sessions last 12 hours, in that browser tab only.
+- Cards added in the panel are kept in memory and in `data/admin-cards.txt`. On hosts whose disk is wiped on restart (Render's free plan), they last until the next restart; the panel keeps a copy in your browser to re-upload, and "Copy as code" makes them permanent in `tycoon-cards.js`.
+
 ## Surviving restarts and crashes
 
 Games live in memory, but they don't disappear when the server restarts (a deploy, a crash, or the host waking from sleep):

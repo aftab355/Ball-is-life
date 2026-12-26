@@ -168,7 +168,7 @@ function labelSprite(text, color, isMe) {
   });
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   // smaller on phones so name tags don't crowd the board
-  const k = window.innerWidth < 700 ? 0.78 : 1;
+  const k = Math.min(window.innerWidth, window.innerHeight) < 600 ? 0.78 : 1;
   sp.scale.set(1.2 * k, 0.32 * k, 1);
   sp.renderOrder = 10;
   return sp;

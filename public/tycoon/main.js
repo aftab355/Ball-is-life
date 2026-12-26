@@ -167,6 +167,7 @@ socket.on('connect', async () => {
 });
 socket.on('disconnect', () => { ready = new Promise((r) => { helloDone = r; }); toast('Connection lost. Reconnecting…', true); });
 socket.on('lobbies', (list) => { state.lobbies = list.filter((l) => l.game.id === 'tycoon'); if (!state.room) render(); });
+socket.on('announce', ({ text }) => { ribbon('📢 ANNOUNCEMENT', text, '#5b6af5'); toast(`📢 ${text}`); });
 socket.on('kicked', () => { toast('The host removed you from the game.', true); go('/tycoon'); });
 socket.on('chat', (m) => {
   state.chat.push(m);
@@ -378,6 +379,15 @@ function renderNamePrompt(code) {
 
 function optionsHtml(r, isHost) {
   return (r.game.options || []).map((o) => {
+    if (o.type === 'text') {
+      const val = r.options[o.key] || '';
+      const count = val.split('\n').filter((l) => l.trim()).length;
+      return isHost
+        ? `<label class="field"><span>${esc(o.label)}${count ? ` · ${count} card${count === 1 ? '' : 's'}` : ''}</span>
+            <textarea id="opt-${o.key}" data-option="${o.key}" rows="4" maxlength="${o.maxLength || 2000}" placeholder="${esc(o.placeholder || '')}">${esc(val)}</textarea>
+            <span class="small muted">Effects after the "|": +50 · -50 · each +20 · each -20 · jail · back 3 · go Eaton Centre. Saved on this device for your next game.</span></label>`
+        : (count || val === '(set)' ? `<div class="small"><span class="muted">${esc(o.label)}:</span> <b>${val === '(set)' ? 'added by the host' : `${count} card${count === 1 ? '' : 's'}`}</b></div>` : '');
+    }
     const cur = o.choices.find((c) => String(c.value) === String(r.options[o.key])) || o.choices[0];
     return isHost
       ? `<label class="field"><span>${esc(o.label)}</span><select data-option="${o.key}">${o.choices.map((c) => `<option value="${esc(c.value)}" ${c === cur ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>`
@@ -389,6 +399,13 @@ function renderWaiting() {
   const r = state.room;
   const isHost = r.hostId === state.me;
   const n = r.players.filter((p) => p.connected).length;
+  // keep whatever the host is typing when someone joins and the screen redraws
+  const active = document.activeElement && document.activeElement.tagName === 'TEXTAREA' ? { id: document.activeElement.id, value: document.activeElement.value, start: document.activeElement.selectionStart } : null;
+  requestAnimationFrame(() => {
+    if (!active) return;
+    const el = document.getElementById(active.id);
+    if (el) { el.value = active.value; el.focus(); el.setSelectionRange(active.start, active.start); }
+  });
   $ui.innerHTML = `${topButtons()}
     <div class="landing"><div class="glass landing-card">
       ${logo()}
@@ -776,7 +793,11 @@ document.addEventListener('click', async (e) => {
       store.name = name.slice(0, 20);
       await emit('setName', { name: store.name });
       const r = await call('room:create', { gameType: 'tycoon', name: `${store.name}'s game`, isPublic: document.getElementById('public').checked });
-      if (r.ok) go(`/tycoon/room/${r.code}`);
+      if (r.ok) {
+        const saved = localStorage.getItem('cf_custom_cards');
+        if (saved && saved.trim()) await call('room:settings', { option: { key: 'customCards', value: saved } });
+        go(`/tycoon/room/${r.code}`);
+      }
       break;
     }
     case 'join': {
@@ -878,7 +899,10 @@ document.addEventListener('keyup', (e) => { if (e.code === 'Space') releaseCharg
 
 document.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.dataset.option) call('room:settings', { option: { key: el.dataset.option, value: el.value } });
+  if (el.dataset.option) {
+    if (el.dataset.option === 'customCards') localStorage.setItem('cf_custom_cards', el.value);
+    call('room:settings', { option: { key: el.dataset.option, value: el.value } });
+  }
   if (el.dataset.cmd === 'public') call('room:settings', { isPublic: el.checked });
 });
 

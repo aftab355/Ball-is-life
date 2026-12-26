@@ -229,3 +229,66 @@ test('fail-safe: party games with hidden roles come back too (Imposter)', async 
   assert.ok(g.endsAt > before.endsAt, 'the round timer moved forward by the downtime');
   assert.ok((await back[0].call('room:join', { code })).ok);
 });
+
+test('admin mode: password lock, lockout, live controls, and Surprise cards for every game', async (t) => {
+  const cardsFile = require('path').join(require('os').tmpdir(), `admin-cards-${process.pid}.txt`);
+  const { server, io, rooms } = createApp({ adminPassword: 'open-sesame', cardsFile });
+  t.after(() => { try { require('fs').unlinkSync(cardsFile); } catch { /* already gone */ } });
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); });
+  const mk = async (name) => { const c = client(url); clients.push(c); await c.call('hello', { name }); return c; };
+  const adm = client(url); clients.push(adm);
+  await new Promise((r) => adm.on('connect', r));
+  assert.strictEqual((await adm.call('admin:overview', { token: 'nope' })).ok, false, 'locked without logging in');
+  const bad = await adm.call('admin:login', { password: 'guess' });
+  assert.strictEqual(bad.ok, false);
+  assert.match(bad.error, /Wrong password/);
+  const good = await adm.call('admin:login', { password: 'open-sesame' });
+  assert.ok(good.ok && good.token);
+  const token = good.token;
+
+  // a host with their own cards, and admin cards for everyone
+  const host = await mk('Aftab');
+  const joe = await mk('Joe');
+  const { code } = await host.call('room:create', { gameType: 'tycoon' });
+  await joe.call('room:join', { code });
+  assert.ok((await host.call('room:settings', { option: { key: 'customCards', value: "Umair gave you a lift in his Prius | +50\nYara Yara UNC stole your court | -50" } })).ok);
+  const saved = await adm.call('admin:cards', { token, text: 'You came 2nd in a beauty contest with 2 people | +50' });
+  assert.strictEqual(saved.count, 1);
+  assert.ok((await host.call('room:start')).ok);
+  const deck = rooms.get(code).game.cards.map((c) => c.text);
+  assert.ok(deck.includes('Umair gave you a lift in his Prius'), 'host cards in the deck');
+  assert.ok(deck.includes('You came 2nd in a beauty contest with 2 people'), 'admin cards in the deck');
+  assert.ok(deck.includes('Advance to Payday and collect $200.'), 'standard cards still there');
+
+  // overview, announcement, end game, kick, close
+  const ov = await adm.call('admin:overview', { token });
+  assert.ok(ov.rooms.some((r) => r.code === code && r.players.length === 2));
+  const heard = new Promise((r) => joe.once('announce', r));
+  await adm.call('admin:announce', { token, text: 'Server update in 5 minutes' });
+  assert.strictEqual((await heard).text, 'Server update in 5 minutes');
+  assert.ok((await adm.call('admin:endGame', { token, code })).ok);
+  assert.strictEqual(rooms.get(code).state, 'lobby');
+  assert.ok((await adm.call('admin:kick', { token, code, id: rooms.get(code).players.find((p) => p.name === 'Joe').id })).ok);
+  assert.strictEqual(rooms.get(code).players.length, 1);
+  assert.ok((await adm.call('admin:closeRoom', { token, code })).ok);
+  assert.ok(!rooms.has(code));
+
+  // five wrong passwords lock the address out, even for the right one
+  for (let k = 0; k < 5; k++) await adm.call('admin:login', { password: 'wrong' });
+  const locked = await adm.call('admin:login', { password: 'open-sesame' });
+  assert.strictEqual(locked.ok, false);
+  assert.match(locked.error, /Too many/);
+});
+
+test('admin mode is off when no password is set', async (t) => {
+  const { server, io } = createApp({ adminPassword: '' });
+  await new Promise((r) => server.listen(0, r));
+  const c = client(`http://localhost:${server.address().port}`);
+  t.after(() => { c.close(); io.close(); server.close(); });
+  const r = await c.call('admin:login', { password: '' });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.error, /Admin mode is off/);
+});

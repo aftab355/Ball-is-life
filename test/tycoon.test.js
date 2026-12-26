@@ -439,3 +439,11 @@ test('tycoon: a bankruptcy resets the overtime countdown; timed games never need
   for (let r = 0; r < 2 * 60; r++) { t2.s.turn.stage = 'end'; g.action(t2.s, t2.s.turn.pid, { type: 'endTurn' }, t2.ctx); }
   assert.ok(!t2.s.overtime);
 });
+
+
+test('tycoon: Overtime can be switched off in the lobby', () => {
+  const { ctx, s } = setup(2, { overtime: 'off' });
+  g.SPACES.forEach((sp, i) => { if (['prop', 'transit', 'utility'].includes(sp.type)) s.owner[i] = s.players[i % 2].id; });
+  for (let r = 0; r < 2 * 60; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(!s.overtime);
+});

@@ -113,6 +113,8 @@
     document.getElementById('conn-text').textContent = 'Reconnecting…';
   });
 
+  socket.on('announce', ({ text }) => toast(`📢 ${text}`));
+
   socket.on('lobbies', (list) => {
     state.lobbies = list;
     if (state.view === 'home') renderLobbyList();

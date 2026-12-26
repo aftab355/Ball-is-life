@@ -54,27 +54,48 @@ const AUCTION_MS = 12000;
 const BID_EXTEND_MS = 7000;
 const COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#c77dff', '#ff924c', '#2ec4b6', '#f15bb5'];
 
-const CARDS = [
-  { text: 'You won the Fat Fitter Cup! Collect $150.', fx: { money: 150 } },
-  { text: 'Your phone fell in Lake Ontario. Pay $60.', fx: { money: -60 } },
-  { text: "It's your birthday! Every player gives you $20.", fx: { collectEach: 20 } },
-  { text: 'Kabir bagelled you in front of everyone. Pay every player $25.', fx: { payEach: 25 } },
-  { text: 'Advance to Payday and collect $200.', fx: { moveTo: 0 } },
-  { text: 'Catch the nearest ride: Union, the M4 Express or an airport.', fx: { nearest: 'transit' } },
-  { text: 'Caught doing 140 on the 401! Go straight to Jail.', fx: { jail: true } },
-  { text: 'Get Out of Jail Free. Keep this until you need it.', fx: { jailCard: true } },
-  { text: 'You forgot your racquet. Go back 3 spaces.', fx: { back: 3 } },
-  { text: 'Sunset walk at Harbourfront! Advance there.', fx: { moveTo: 20 } },
-  { text: 'House hunting: advance to The Bridle Path.', fx: { moveTo: 31 } },
-  { text: 'You found $50 in your tennis bag.', fx: { money: 50 } },
-  { text: 'Parking ticket at the Eaton Centre. Pay $40.', fx: { money: -40 } },
-  { text: 'Home repairs: pay $25 per house and $100 per hotel.', fx: { repairs: [25, 100] } },
-  { text: 'Your rally went viral on the FGTA stream! Collect $100.', fx: { money: 100 } },
-  { text: 'Time to restring your racquet. Pay $50.', fx: { money: -50 } },
-];
+// The deck lives in its own easy-to-edit file. Hosts can add their own cards per game in the lobby.
+const CARDS = require('./tycoon-cards');
+
+// Custom cards typed by the host, one per line:  text | effect
+// effects: +50, -50, each +20 (everyone pays you), each -20 (you pay everyone), jail, back 3,
+// go <space name>. With no "| effect", a dollar amount in the text is used ("pay" or "lose" makes it a cost).
+function parseCustomCards(text) {
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const [msg, eff = ''] = line.split('|').map((x) => x.trim());
+    if (!msg) continue;
+    const e = eff.toLowerCase();
+    let fx = {};
+    let m;
+    if ((m = e.match(/^each\s*([+-])\s*\$?(\d+)/))) fx = m[1] === '+' ? { collectEach: Math.min(500, +m[2]) } : { payEach: Math.min(500, +m[2]) };
+    else if ((m = e.match(/^([+-])\s*\$?(\d+)/))) fx = { money: (m[1] === '+' ? 1 : -1) * Math.min(2000, +m[2]) };
+    else if (e === 'jail') fx = { jail: true };
+    else if ((m = e.match(/^back\s*(\d+)/))) fx = { back: Math.max(1, Math.min(12, +m[1])) };
+    else if ((m = e.match(/^go\s+(.+)/))) {
+      const want = m[1].trim();
+      const i = SPACES.findIndex((sp) => sp.name.toLowerCase() === want) >= 0 ? SPACES.findIndex((sp) => sp.name.toLowerCase() === want) : SPACES.findIndex((sp) => sp.name.toLowerCase().includes(want));
+      if (i >= 0) fx = { moveTo: i };
+    } else if (!eff && (m = msg.match(/\$\s?(\d+)|(\d+)\s?\$/))) {
+      const amount = Math.min(2000, Number(m[1] || m[2]));
+      fx = { money: /\b(pay|lose|lost|owe|fine)\b/i.test(msg) ? -amount : amount };
+    }
+    out.push({ text: msg.slice(0, 160), fx, custom: true });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
 const JAIL_CARD = CARDS.findIndex((c) => c.fx.jailCard);
+const jailCardIndex = (s) => { const k = (s.cards || CARDS).findIndex((c) => c.fx.jailCard); return k >= 0 ? k : JAIL_CARD; };
 
 const options = [
+  { key: 'deckMode', label: 'Surprise deck', default: 'mix', choices: [
+    { value: 'mix', label: 'Standard cards + your own' }, { value: 'custom', label: 'Only your own cards' },
+  ] },
+  { key: 'customCards', label: 'Your own Surprise cards', type: 'text', maxLength: 4000,
+    placeholder: 'One per line:  card text | effect\nYara Yara UNC stole your court | -50\nUmair gave you a lift in his Prius | +50\nAziz is late again | each +10\nCaught speeding on the 401 | jail' },
   { key: 'length', label: 'Game length', default: 'knockout', choices: [
     { value: 'knockout', label: 'Knockout: last player standing' },
     { value: 30, label: '30 minutes, then richest wins' },
@@ -92,6 +113,9 @@ const options = [
   ] },
   { key: 'jailRent', label: 'Rent while in Jail', default: 'on', choices: [
     { value: 'on', label: 'Owners in Jail still collect rent' }, { value: 'off', label: 'No rent while in Jail' },
+  ] },
+  { key: 'overtime', label: 'Overtime (knockout games)', default: 'on', choices: [
+    { value: 'on', label: 'On: if nobody goes broke for 25 rounds, Payday stops and rents double' }, { value: 'off', label: 'Off: play until someone goes bankrupt, however long' },
   ] },
   { key: 'auctions', label: 'Auctions', default: 'on', choices: [
     { value: 'on', label: 'On: skipped streets go to auction' }, { value: 'off', label: 'Off: skipped streets stay unsold' },
@@ -206,6 +230,13 @@ function charge(s, from, to, amount, why, toPot) {
 }
 
 // ---------- setup ----------
+function buildCards(opts) {
+  const custom = parseCustomCards(opts.customCards);
+  if (opts.deckMode === 'custom' && custom.length) return custom;
+  // standard deck + cards an admin added for everyone + the host's own cards for this game
+  return CARDS.concat(parseCustomCards(opts.adminCards), custom);
+}
+
 function init(players, settings = {}) {
   const opts = settings.options || {};
   const now = settings.now ?? Date.now();
@@ -216,11 +247,12 @@ function init(players, settings = {}) {
     names: Object.fromEntries(players.map((p) => [p.id, p.name])),
     players: order.map((id, i) => ({ id, money: cash, pos: 0, jail: 0, jailCards: 0, bankrupt: false, color: COLORS[i % COLORS.length] })),
     owner: {}, houses: {}, mortgaged: {},
-    deck: shuffle(CARDS.map((_, i) => i).filter((i) => i !== JAIL_CARD).concat(JAIL_CARD)),
+    cards: buildCards(opts),
+    deck: null,
     discard: [],
     pot: 0,
     usePot: opts.pot !== 'off',
-    rules: { doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited' },
+    rules: { doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited', overtime: opts.overtime !== 'off' },
     moveSeq: 0,
     turn: { pid: order[0], stage: 'roll', doubles: 0, dice: null, again: false },
     rollSeq: 0,
@@ -243,7 +275,7 @@ function init(players, settings = {}) {
     winner: null,
     standings: null,
   };
-  s.deck = shuffle(s.deck);
+  s.deck = shuffle(s.cards.map((_, k) => k));
   log(s, `🏙️ Welcome to the 6ix! Everyone starts with ${money(cash)}. ${nm(s, order[0])} rolls first.`);
   return s;
 }
@@ -311,7 +343,7 @@ function land(s, p, dice) {
 function drawCard(s, p, dice) {
   if (!s.deck.length) { s.deck = shuffle(s.discard); s.discard = []; }
   const idx = s.deck.shift();
-  const c = CARDS[idx];
+  const c = (s.cards || CARDS)[idx];
   const fx = c.fx;
   s.lastCard = { text: c.text, pid: p.id, n: s.logSeq + 1 };
   // The board stops on the Surprise space to show the card before any move it causes.
@@ -479,7 +511,7 @@ function nextTurn(s) {
 function newRound(s) {
   s.round = (s.round || 1) + 1;
   s.calmRounds = (s.calmRounds || 0) + 1;
-  if (s.overtime || s.endsAt) return;
+  if (s.overtime || s.endsAt || (s.rules && s.rules.overtime === false)) return;
   const allOwned = SPACES.every((sp, i) => !buyable(i) || s.owner[i]);
   if ((allOwned && s.calmRounds >= OVERTIME_ROUNDS) || s.calmRounds >= OVERTIME_ROUNDS_ANYWAY) {
     s.overtime = true;
@@ -510,7 +542,7 @@ function goBankrupt(s, pid, how = 'bankrupt') {
     c.money += p.money;
     c.jailCards += p.jailCards;
   } else {
-    for (let k = 0; k < p.jailCards; k++) s.discard.push(JAIL_CARD);
+    for (let k = 0; k < p.jailCards; k++) s.discard.push(jailCardIndex(s));
   }
   p.money = 0;
   p.jailCards = 0;
@@ -673,7 +705,7 @@ function action(s, pid, act, ctx) {
       assert(myTurn && t.stage === 'roll' && me.jail && me.jailCards > 0, "You can't use that now.");
       me.jailCards -= 1;
       me.jail = 0;
-      s.discard.push(JAIL_CARD);
+      s.discard.push(jailCardIndex(s));
       log(s, `🔓 ${nm(s, pid)} used a Get Out of Jail Free card.`);
       break;
     case 'buy': {
@@ -958,6 +990,7 @@ module.exports = {
   minPlayers: 2,
   maxPlayers: 8,
   ownPage: '/tycoon',
+  validate: (n, opts) => (opts && opts.deckMode === 'custom' && parseCustomCards(opts.customCards).length < 5 ? 'Add at least 5 of your own Surprise cards, or use the standard deck too.' : null),
   options,
   init, action, check, tick, advance, view, restore, playerLeft,
   BOARD,
@@ -965,5 +998,5 @@ module.exports = {
   botAct,
   botPause,
   // exported for tests
-  SPACES, GROUPS, CARDS, rentFor, netWorth,
+  SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards,
 };

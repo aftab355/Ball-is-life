@@ -225,6 +225,8 @@ input:focus, select:focus { border-color: var(--gold2); }
 .menu-quick { margin-bottom: 4px; }
 .big-money { font-size: 22px; }
 
+.field textarea { width: 100%; resize: vertical; min-height: 84px; font: 500 13px/1.4 Montserrat, system-ui, sans-serif; background: rgba(255,255,255,.08); color: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+
 /* money pop-up cards */
 #moneypop { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 8; pointer-events: none; }
 .money-pop { display: flex; align-items: center; gap: 14px; min-width: 250px; padding: 12px 22px 12px 16px; border-radius: 22px; background: #fff; color: #1f2440;
@@ -282,10 +284,17 @@ input:focus, select:focus { border-color: var(--gold2); }
   .pcard.me .pname::after { content: ''; }
   .pgrid i { width: 7px; height: 5px; }
   .pgrid { gap: 2px; padding: 3px 4px; margin-top: 3px; }
-  .pbar.n3 .pgrid, .pbar.n4 .pgrid, .pbar.n5 .pgrid { display: none; }
-  .pbar.n3 .avatar, .pbar.n4 .avatar, .pbar.n5 .avatar { width: 28px; height: 28px; font-size: 15px; box-shadow: 0 0 0 2px var(--c, #888); }
-  .pbar.n4 .pcard, .pbar.n5 .pcard { flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 6px 4px; }
-  .pbar.n4 .pinfo, .pbar.n5 .pinfo { width: 100%; }
+  /* 3+ players: the piece becomes a corner badge so the property grid gets the card's full width */
+  .pbar.n3 .pcard, .pbar.n4 .pcard, .pbar.n5 .pcard { padding: 7px 6px 6px; }
+  .pbar.n3 .avatar, .pbar.n4 .avatar, .pbar.n5 .avatar { position: absolute; top: -9px; left: -4px; width: 24px; height: 24px; font-size: 13px; box-shadow: 0 0 0 2px var(--c, #888), 0 2px 0 rgba(0,0,0,.3); z-index: 1; }
+  .pbar.n3 .pinfo, .pbar.n4 .pinfo, .pbar.n5 .pinfo { width: 100%; }
+  .pbar.n3 .pname, .pbar.n4 .pname, .pbar.n5 .pname { padding-left: 14px; }
+  .pbar.n3 .pgrid, .pbar.n4 .pgrid, .pbar.n5 .pgrid { width: 100%; justify-content: space-between; }
+  .pbar.n4 .pgrid i { width: 5px; height: 4px; }
+  .pbar.n4 .pgrid, .pbar.n4 .pgrid .col { gap: 1px; }
+  .pbar.n5 .pgrid i { width: 4px; height: 4px; }
+  .pbar.n5 .pgrid, .pbar.n5 .pgrid .col { gap: 1px; padding: 2px; }
+  .pbar.n4 .pmoney, .pbar.n5 .pmoney { font-size: 13px; }
   .turn-tag { font-size: 9px; padding: 1px 7px; top: -9px; }
   .deed-card { width: 228px; }
   .avatar { width: 34px; height: 34px; font-size: 18px; }
@@ -306,5 +315,57 @@ input:focus, select:focus { border-color: var(--gold2); }
   .landing-card { max-height: 74vh; }
   .logo.big .logo-main { font-size: 30px; }
   .trade-cols { grid-template-columns: 1fr; }
+}
+/* Phones held sideways: short screens get a compact layout so nothing piles up */
+@media (max-height: 520px) and (orientation: landscape) {
+  .btn.icon { width: 34px; height: 34px; font-size: 14px; }
+  .topbar { top: max(6px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); gap: 6px; }
+  .logo.mini { display: none; }
+  .chip { padding: 4px 9px; font-size: 12px; border-width: 1px; }
+  .pbar { bottom: 4px; padding: 10px 8px 0; gap: 8px; }
+  .pcard { min-width: 0; flex: 0 1 230px; padding: 5px 8px 5px 6px; gap: 7px; border-radius: 12px; }
+  .pcard.turn { transform: translateY(-3px); }
+  .avatar { width: 30px; height: 30px; font-size: 16px; }
+  .pname { font-size: 12px; }
+  .pmoney { font-size: 15px; }
+  .pgrid { margin-top: 3px; padding: 2px 4px; gap: 2px; }
+  .pgrid i { width: 7px; height: 4px; }
+  .pgrid .col { gap: 1px; }
+  .turn-tag { font-size: 9px; padding: 1px 7px; top: -9px; }
+  .pcard .trade-btn { transform: scale(.8); top: -6px; }
+  /* the action card sits on the right instead of over the board's middle */
+  .dock { bottom: 74px; }
+  .dock:has(.panel-card) { left: auto; right: max(8px, env(safe-area-inset-right)); top: 50px; bottom: 74px; align-items: center; justify-content: flex-end; padding: 0; }
+  .panel-card { min-width: 0; width: 250px; max-height: 100%; overflow-y: auto; padding: 8px 10px; gap: 6px; }
+  .panel-card > * { flex-shrink: 0; }
+  .auction .dc-set, .auction .dc-rents, .auction .dc-price { display: none; }
+  .deed-card { width: 100%; }
+  .dc-name { font-size: 15px; }
+  .dc-rents b { font-size: 12px; }
+  .dc-foot { display: none; }
+  .bid-amount { font-size: 26px; }
+  .roll-btn { width: 76px; height: 76px; font-size: 16px; }
+  .dice-ico { font-size: 24px; }
+  .roll-hint { font-size: 10px; padding: 2px 9px; }
+  .roll-wrap, .go-wrap { gap: 5px; }
+  .go-btn { font-size: 19px; padding: 8px 22px 10px; }
+  .go-btn small { font-size: 11px; }
+  .btn.big { padding: 9px 18px; font-size: 14px; }
+  .pill { padding: 6px 12px; font-size: 13px; }
+  .result-card { top: 34%; padding: 8px 18px 10px; border-width: 3px; }
+  .rc-dice { font-size: 30px; }
+  .rc-total { font-size: 42px; }
+  .rc-tag { font-size: 11px; }
+  #ribbon { top: 12%; }
+  .ribbon-title { font-size: 22px; }
+  .ribbon-inner { padding: 6px 40px 8px; }
+  .ribbon-sub { font-size: 12px; }
+  #moneypop { top: 36%; }
+  .money-pop { transform-origin: center; scale: .78; }
+  .drawer { top: 48px; bottom: 74px; right: max(8px, env(safe-area-inset-right)); width: min(310px, 45vw); padding: 10px 12px; gap: 6px; }
+  .drawer .pc-title { font-size: 15px; }
+  .modal { max-height: calc(100vh - 20px); overflow-y: auto; }
+  .surprise { top: 40%; width: min(300px, 60vw); }
+  .surprise-inner { padding: 12px; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
