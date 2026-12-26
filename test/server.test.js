@@ -98,3 +98,134 @@ test('host, list, join, play and reconnect over sockets', async (t) => {
   const end = await host.call('room:lobby');
   assert.ok(end.ok);
 });
+
+test('fail-safe: a game survives a server restart from the save kept by a player', async (t) => {
+  const boot = async () => {
+    const app = createApp({ snapshotSecret: 'test-secret' });
+    await new Promise((r) => app.server.listen(0, r));
+    return { ...app, url: `http://localhost:${app.server.address().port}` };
+  };
+  const clients = [];
+  let A = await boot();
+  t.after(() => { clients.forEach((c) => c.close()); A.io.close(); A.server.close(); });
+  const mk = async (url, name, token) => {
+    const c = client(url);
+    clients.push(c);
+    const hello = await c.call('hello', { name, token });
+    c.token = hello.token; c.pid = hello.id;
+    c.saves = [];
+    c.on('snapshot', (s) => c.saves.push(s));
+    return c;
+  };
+  const host = await mk(A.url, 'Aftab');
+  const joe = await mk(A.url, 'Joe');
+  const { code } = await host.call('room:create', { gameType: 'tycoon' });
+  await joe.call('room:join', { code });
+  await host.call('room:start');
+  const room = A.rooms.get(code);
+  const first = room.game.turn.pid;
+  const roller = first === host.pid ? host : joe;
+  assert.ok((await roller.call('game:action', { type: 'roll' })).ok);
+  assert.ok((await roller.call('game:action', { type: 'go' })).ok);
+  await new Promise((r) => setTimeout(r, 1300)); // saves go out at most once a second
+  const before = JSON.parse(JSON.stringify(room.game));
+  const save = roller.saves.at(-1);
+  assert.ok(save && save.code === code && save.data, 'player received a sealed save');
+  assert.ok(!save.data.includes('Aftab') && !save.data.includes('turn'), 'the save is encrypted');
+
+  // The server dies. A fresh one starts with no rooms.
+  clients.forEach((c) => c.close());
+  A.io.close(); A.server.close();
+  A = await boot();
+  const host2 = await mk(A.url, 'Aftab', host.token);
+  const joe2 = await mk(A.url, 'Joe', joe.token);
+  assert.strictEqual(host2.pid, host.pid, 'player ids are stable across restarts');
+  assert.strictEqual((await joe2.call('room:join', { code })).ok, false, 'the room is gone');
+
+  // Tampered and stolen saves are refused.
+  const bad = save.data.slice(0, -4) + (save.data.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+  assert.strictEqual((await joe2.call('room:restore', { data: bad })).ok, false);
+  const stranger = await mk(A.url, 'Stranger');
+  assert.strictEqual((await stranger.call('room:restore', { data: save.data })).ok, false, 'only players of that game');
+
+  const restored = await joe2.call('room:restore', { data: save.data });
+  assert.ok(restored.ok, restored.error);
+  assert.ok((await host2.call('room:join', { code })).ok, 'the others just rejoin');
+  const g2 = A.rooms.get(code).game;
+  assert.deepStrictEqual(g2.players.map((p) => [p.id, p.pos, p.money]), before.players.map((p) => [p.id, p.pos, p.money]));
+  assert.deepStrictEqual(g2.owner, before.owner);
+  assert.strictEqual(g2.turn.pid, before.turn.pid);
+  // and play carries on
+  const cur = g2.turn.pid === host2.pid ? host2 : joe2;
+  const r = g2.turn.stage === 'buy' ? await cur.call('game:action', { type: 'buy' }) : { ok: true };
+  assert.ok(r.ok, r.error);
+});
+
+test('crash-proofing: an error inside one game does not take the server down', async (t) => {
+  const { server, io, rooms } = createApp();
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); });
+  const mk = async (name) => { const c = client(url); clients.push(c); await c.call('hello', { name }); return c; };
+  const a = await mk('A');
+  const b = await mk('B');
+  const { code } = await a.call('room:create', { gameType: 'tycoon' });
+  await b.call('room:join', { code });
+  await a.call('room:start');
+  // Corrupt the game so the per-second clock throws inside it.
+  const orig = console.error;
+  let logged = 0;
+  console.error = () => { logged += 1; };
+  rooms.get(code).game.turn = null;
+  await new Promise((r) => setTimeout(r, 2300));
+  console.error = orig;
+  assert.ok(logged > 0, 'the error was logged');
+  // The server is still alive and serving other rooms.
+  const c = await mk('C');
+  const other = await c.call('room:create', { gameType: 'imposter' });
+  assert.ok(other.ok);
+});
+
+test('fail-safe: party games with hidden roles come back too (Imposter)', async (t) => {
+  const boot = async () => {
+    const app = createApp({ snapshotSecret: 'test-secret-2' });
+    await new Promise((r) => app.server.listen(0, r));
+    return { ...app, url: `http://localhost:${app.server.address().port}` };
+  };
+  const clients = [];
+  let A = await boot();
+  t.after(() => { clients.forEach((c) => c.close()); A.io.close(); A.server.close(); });
+  const mk = async (url, name, token) => {
+    const c = Client(url, { transports: ['websocket'], forceNew: true, auth: token ? { token, name } : undefined });
+    c.call = (ev, payload) => new Promise((res) => c.emit(ev, payload || {}, res));
+    clients.push(c);
+    const hello = await c.call('hello', { name, token });
+    c.token = hello.token; c.pid = hello.id;
+    c.on('snapshot', (s) => { c.save = s; });
+    return c;
+  };
+  const ps = [];
+  for (const n of ['A', 'B', 'C', 'D']) ps.push(await mk(A.url, n));
+  const { code } = await ps[0].call('room:create', { gameType: 'imposter' });
+  for (const c of ps.slice(1)) await c.call('room:join', { code });
+  assert.ok((await ps[0].call('room:start')).ok);
+  await new Promise((r) => setTimeout(r, 1300));
+  const before = JSON.parse(JSON.stringify(A.rooms.get(code).game));
+  const save = ps[2].save;
+  assert.ok(save);
+  clients.forEach((c) => c.close());
+  A.io.close(); A.server.close();
+  await new Promise((r) => setTimeout(r, 400));
+  A = await boot();
+  const back = [];
+  for (const [k, n] of ['A', 'B', 'C', 'D'].entries()) back.push(await mk(A.url, n, ps[k].token));
+  assert.ok((await back[2].call('room:restore', { data: save.data })).ok);
+  const g = A.rooms.get(code).game;
+  assert.deepStrictEqual(Object.keys(g).sort(), Object.keys(before).sort());
+  assert.deepStrictEqual(g.roles, before.roles, 'secret roles survive');
+  assert.strictEqual(g.crewWord, before.crewWord);
+  assert.strictEqual(g.imposterWord, before.imposterWord);
+  assert.ok(g.endsAt > before.endsAt, 'the round timer moved forward by the downtime');
+  assert.ok((await back[0].call('room:join', { code })).ok);
+});

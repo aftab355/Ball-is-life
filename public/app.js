@@ -50,8 +50,13 @@
   }
 
   // ---------------- socket ----------------
-  const socket = io({ transports: ['websocket', 'polling'] });
-  function emit(event, payload) {
+  // The token goes with every (re)connection so the server knows us before any queued action arrives.
+  const socket = io({ transports: ['websocket', 'polling'], auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
+  // After a reconnect, actions wait until the server knows who we are again (instead of failing).
+  let helloDone;
+  let ready = new Promise((r) => { helloDone = r; });
+  async function emit(event, payload) {
+    if (event !== 'hello') await Promise.race([ready, new Promise((r) => setTimeout(r, 10000))]);
     return new Promise((resolve) => {
       socket.timeout(8000).emit(event, payload || {}, (err, res) => {
         if (err) return resolve({ ok: false, error: 'The server did not respond.' });
@@ -62,6 +67,28 @@
   async function call(event, payload) {
     const res = await emit(event, payload);
     if (!res.ok) toast(res.error, true);
+    return res;
+  }
+
+
+  // ---------- saved games (fail-safe) ----------
+  // After every change the server sends a sealed save of the game. If the server restarts, the game
+  // is brought back from it. Players can't read or change it: it's encrypted by the server.
+  const SNAP = 'pl_snap:';
+  const SNAP_AGE = 24 * 60 * 60 * 1000;
+  function savedGame(code) {
+    try { const s = JSON.parse(localStorage.getItem(SNAP + code)); return s && Date.now() - s.at < SNAP_AGE ? s : null; } catch { return null; }
+  }
+  socket.on('snapshot', ({ code, rev, data }) => { try { localStorage.setItem(SNAP + code, JSON.stringify({ rev, data, at: Date.now() })); } catch { /* storage full or blocked */ } });
+  socket.on('server:restarting', () => toast('The server is updating. Your game is saved and will be right back.'));
+  try { Object.keys(localStorage).filter((k) => k.startsWith(SNAP)).forEach((k) => { const s = JSON.parse(localStorage.getItem(k)); if (!s || Date.now() - s.at > SNAP_AGE) localStorage.removeItem(k); }); } catch { /* ignore */ }
+  async function joinOrRestore(code) {
+    let res = await emit('room:join', { code });
+    const saved = !res.ok && savedGame(code);
+    if (saved) {
+      const r = await emit('room:restore', { data: saved.data });
+      if (r.ok) { toast('♻️ The server restarted, but your game was saved. Back to it!'); res = r; }
+    }
     return res;
   }
 
@@ -77,9 +104,11 @@
     store.token = res.token;
     state.me = res.id;
     state.games = res.games;
+    helloDone();
     route();
   });
   socket.on('disconnect', () => {
+    ready = new Promise((r) => { helloDone = r; });
     conn.className = 'conn off';
     document.getElementById('conn-text').textContent = 'Reconnecting…';
   });
@@ -96,6 +125,7 @@
     // Clear Secret Location notes whenever a new game starts.
     if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; }
     state.room = room;
+    if (room.state === 'lobby') localStorage.removeItem(SNAP + room.code);
     if (state.view !== 'room') renderRoomShell();
     updateRoom();
   });
@@ -133,7 +163,7 @@
     if (state.room && state.room.code !== code) { await emit('room:leave'); state.room = null; }
     if (!state.room) state.chat = [];
     emit('lobbies:unsubscribe');
-    const res = await emit('room:join', { code });
+    const res = await joinOrRestore(code);
     if (!res.ok) {
       toast(res.error, true);
       history.replaceState({}, '', '/');

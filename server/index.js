@@ -2,18 +2,25 @@
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const express = require('express');
 const { Server } = require('socket.io');
 const games = require('./games');
 const { GameError, cleanText } = require('./games/util');
 
 const LOBBY_GRACE_MS = 30 * 1000; // drop a disconnected player from a lobby after this
-const EMPTY_ROOM_MS = 5 * 60 * 1000; // delete a room with nobody connected after this
+const EMPTY_ROOM_MS = 5 * 60 * 1000; // delete a lobby with nobody connected after this
+const EMPTY_GAME_MS = 3 * 60 * 60 * 1000; // a game in progress waits much longer (everyone's phone locked during a break)
+const SNAP_MAX_AGE = 24 * 60 * 60 * 1000; // saved games older than this can't be restored
 const MAX_ROOMS = 500;
 // Changes on every deploy, so open tabs can tell they are running old code and reload.
 const BUILD = process.env.RENDER_GIT_COMMIT || String(Date.now());
 
-function createApp() {
+function createApp(opts = {}) {
+  // Saved games are encrypted with this key, so players can't read hidden info (roles, the deck) or edit them.
+  // Set SNAPSHOT_SECRET on the host so saves survive restarts and deploys.
+  const secret = opts.snapshotSecret || process.env.SNAPSHOT_SECRET || process.env.RENDER_SERVICE_ID || crypto.randomBytes(32).toString('hex');
+  const SNAP_KEY = crypto.createHash('sha256').update(`snapshot:${secret}`).digest();
   const app = express();
   const server = http.createServer(app);
   const io = new Server(server, { maxHttpBufferSize: 1e5 });
@@ -36,6 +43,95 @@ function createApp() {
 
   // ---------- helpers ----------
   const newId = () => crypto.randomBytes(8).toString('hex');
+  // A player's public id is derived from their secret token, so it stays the same after a server restart
+  // (and a restored game still knows who is who).
+  const idFor = (token) => crypto.createHash('sha256').update(`player:${token}`).digest('hex').slice(0, 16);
+
+  // Run fn, logging instead of crashing: one broken game must never take the whole server (and every
+  // other room) down with it.
+  function safe(label, fn) {
+    try { return fn(); } catch (err) { console.error(`[${label}]`, err); return undefined; }
+  }
+
+  // ---------- saved games (the fail-safe) ----------
+  function seal(obj) {
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', SNAP_KEY, iv);
+    const body = Buffer.concat([c.update(zlib.deflateRawSync(Buffer.from(JSON.stringify(obj)))), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64');
+  }
+  function unseal(str) {
+    const buf = Buffer.from(String(str || ''), 'base64');
+    if (buf.length < 29) throw new Error('too short');
+    const d = crypto.createDecipheriv('aes-256-gcm', SNAP_KEY, buf.subarray(0, 12));
+    d.setAuthTag(buf.subarray(12, 28));
+    const plain = Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+    return JSON.parse(zlib.inflateRawSync(plain, { maxOutputLength: 4e6 }).toString());
+  }
+  function snapshotOf(room) {
+    return {
+      v: 1, at: Date.now(), rev: room.rev || 0,
+      code: room.code, name: room.name, gameType: room.gameType, minutes: room.minutes, options: room.options,
+      isPublic: room.isPublic, maxPlayers: room.maxPlayers, hostId: room.hostId, createdAt: room.createdAt,
+      players: room.players.map((p) => ({ id: p.id, name: p.name, bot: p.bot || null })),
+      allNames: room.allNames, gameIds: room.gameIds, state: room.state, game: room.game,
+    };
+  }
+  // After every change, each player's browser gets an up-to-date sealed save (at most once a second).
+  function scheduleSnapshot(room) {
+    if (!room.game || (room.state !== 'playing' && room.state !== 'ended')) return;
+    room.rev = (room.rev || 0) + 1;
+    if (room.snapTimer) return;
+    room.snapTimer = setTimeout(() => { room.snapTimer = null; safe(`snapshot ${room.code}`, () => sendSnapshot(room)); }, 1000);
+    room.snapTimer.unref();
+  }
+  function sendSnapshot(room) {
+    if (rooms.get(room.code) !== room || !room.game) return;
+    const data = seal(snapshotOf(room));
+    for (const p of room.players) if (!p.bot && p.connected && p.socketId) io.to(p.socketId).emit('snapshot', { code: room.code, rev: room.rev, data });
+  }
+  function flushSnapshots() {
+    for (const room of rooms.values()) {
+      if (!room.snapTimer) continue;
+      clearTimeout(room.snapTimer);
+      room.snapTimer = null;
+      safe(`snapshot ${room.code}`, () => sendSnapshot(room));
+    }
+  }
+  // Timestamps in a restored game move forward by the downtime, so timers resume where they were.
+  function shiftTimes(obj, gap, depth = 0) {
+    if (!obj || typeof obj !== 'object' || depth > 6) return;
+    for (const k of Object.keys(obj)) {
+      const v = obj[k];
+      if (typeof v === 'number' && v > 1e12 && /(At|By|Since|Until|deadline)$/.test(k)) obj[k] = v + gap;
+      else if (v && typeof v === 'object') shiftTimes(v, gap, depth + 1);
+    }
+  }
+  function applySnapshot(room, snap) {
+    const g = games.byId[snap.gameType];
+    const gap = Math.max(0, Date.now() - snap.at);
+    room.game = snap.game;
+    if (g.restore) g.restore(room.game, Date.now(), gap); else shiftTimes(room.game, gap);
+    room.gameIds = snap.gameIds;
+    room.state = snap.state;
+    room.rev = snap.rev;
+    room.restoredRev = snap.rev;
+    room.botWait = Date.now() + 2000;
+  }
+  function roomFromSnapshot(snap) {
+    const room = {
+      code: snap.code, name: snap.name, gameType: snap.gameType, minutes: snap.minutes, options: snap.options,
+      isPublic: snap.isPublic, maxPlayers: snap.maxPlayers, hostId: snap.hostId, createdAt: snap.createdAt,
+      players: snap.players.map((p) => ({ id: p.id, name: p.name, connected: !!p.bot, socketId: null, ...(p.bot ? { bot: p.bot } : {}) })),
+      allNames: snap.allNames || {}, gameIds: [], state: 'lobby', game: null, restored: true,
+    };
+    applySnapshot(room, snap);
+    for (const p of room.players) {
+      const prev = playerRoom.get(p.id);
+      if (!p.bot && !(prev && rooms.has(prev))) playerRoom.set(p.id, room.code);
+    }
+    return room;
+  }
 
   function newCode() {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -115,6 +211,7 @@ function createApp() {
       io.to(p.socketId).emit('room', { ...base, options: games.publicOptions(g, room.options, p.id === room.hostId), you: p.id, view });
     }
     broadcastLobbies();
+    scheduleSnapshot(room);
   }
 
   function systemMessage(room, text) {
@@ -154,6 +251,12 @@ function createApp() {
       deleteRoom(room);
       return;
     }
+    // Tell the game, so it stops waiting for someone who's gone (e.g. their streets go back to the bank).
+    const g = games.byId[room.gameType];
+    if (room.game && room.state === 'playing' && room.gameIds.includes(id) && g.playerLeft) {
+      safe('playerLeft', () => g.playerLeft(room.game, id, ctxFor(room)));
+      if (room.game.over) room.state = 'ended';
+    }
     systemMessage(room, `${p.name} ${reason || 'left'}.`);
     ensureHost(room);
     afterGameChange(room);
@@ -161,6 +264,7 @@ function createApp() {
 
   function deleteRoom(room) {
     clearTimeout(room.emptyTimer);
+    clearTimeout(room.snapTimer);
     for (const p of room.players) { clearTimeout(p.dropTimer); playerRoom.delete(p.id); }
     rooms.delete(room.code);
     broadcastLobbies();
@@ -169,9 +273,9 @@ function createApp() {
   function scheduleEmptyCheck(room) {
     clearTimeout(room.emptyTimer);
     if (connectedHumans(room).length) return;
-    room.emptyTimer = setTimeout(() => {
+    room.emptyTimer = setTimeout(() => safe('empty room', () => {
       if (rooms.get(room.code) === room && !connectedHumans(room).length) deleteRoom(room);
-    }, EMPTY_ROOM_MS);
+    }), room.state === 'lobby' ? EMPTY_ROOM_MS : EMPTY_GAME_MS);
     room.emptyTimer.unref();
   }
 
@@ -216,8 +320,10 @@ function createApp() {
     for (const room of rooms.values()) {
       if (room.state !== 'playing' || !room.game) continue;
       const g = games.byId[room.gameType];
-      if (g.tick && g.tick(room.game, ctxFor(room))) afterGameChange(room);
-      if (g.botAct) runBots(room, g);
+      safe(`tick ${room.code} ${room.gameType}`, () => {
+        if (g.tick && g.tick(room.game, ctxFor(room))) afterGameChange(room);
+        if (g.botAct) runBots(room, g);
+      });
     }
   }, 1000);
 
@@ -227,7 +333,8 @@ function createApp() {
     if (now < (room.botWait || 0) || room.game.over) return;
     const bots = room.players.filter((p) => p.bot && room.gameIds.includes(p.id));
     for (const b of bots.sort(() => Math.random() - 0.5)) {
-      const act = g.botAct(room.game, b.id, ctxFor(room), b.bot);
+      let act = null;
+      try { act = g.botAct(room.game, b.id, ctxFor(room), b.bot); } catch (err) { console.error(`[bot ${room.code}]`, err); }
       if (!act) continue;
       try {
         g.action(room.game, b.id, act, ctxFor(room));
@@ -245,6 +352,14 @@ function createApp() {
 
   // ---------- sockets ----------
   io.on('connection', (socket) => {
+    // Identify returning players as they connect (token sent with the connection), so actions that
+    // were queued while offline are accepted on reconnect, before 'hello' is even processed.
+    const auth = socket.handshake.auth || {};
+    if (typeof auth.token === 'string' && auth.token.length >= 16 && auth.token.length <= 64) {
+      if (!identities.has(auth.token)) identities.set(auth.token, idFor(auth.token));
+      socket.data.id = identities.get(auth.token);
+      socket.data.name = cleanText(auth.name, 20) || 'Player';
+    }
     // Wrap a handler so errors come back through the ack instead of crashing.
     const on = (event, fn) => socket.on(event, (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
@@ -262,7 +377,7 @@ function createApp() {
       let t = typeof token === 'string' && token.length >= 16 && token.length <= 64 ? token : null;
       if (!t || !identities.has(t)) {
         t = t || crypto.randomBytes(16).toString('hex');
-        identities.set(t, newId());
+        identities.set(t, idFor(t));
       }
       socket.data.id = identities.get(t);
       socket.data.name = cleanText(name, 20) || 'Player';
@@ -429,6 +544,29 @@ function createApp() {
       afterGameChange(room);
     });
 
+    // Bring a game back after a server restart, from the sealed save a player's browser kept.
+    on('room:restore', ({ data }) => {
+      let snap;
+      try { snap = unseal(data); } catch { throw new GameError("That saved game can't be restored."); }
+      if (!snap || snap.v !== 1 || !games.byId[snap.gameType]) throw new GameError("That saved game can't be restored.");
+      if (Date.now() - snap.at > SNAP_MAX_AGE) throw new GameError('That saved game is too old to restore.');
+      if (!snap.players.some((p) => p.id === socket.data.id && !p.bot)) throw new GameError("You weren't in that game.");
+      let room = rooms.get(snap.code);
+      if (room) {
+        if (room.createdAt !== snap.createdAt) throw new GameError('That room code is being used by a new game now.');
+        // Someone else already brought it back. Take this save only if it's newer and nothing has happened since.
+        if (room.restored && room.rev === room.restoredRev && snap.rev > room.restoredRev) applySnapshot(room, snap);
+      } else {
+        if (rooms.size >= MAX_ROOMS) throw new GameError('The server is full right now. Try again later.');
+        room = roomFromSnapshot(snap);
+        rooms.set(room.code, room);
+        console.log(`Restored room ${room.code} (${room.gameType}) from a saved game, rev ${snap.rev}`);
+      }
+      joinRoom(socket, room);
+      systemMessage(room, `♻️ The server restarted. ${socket.data.name}'s device had the latest save, so the game is back. Carry on!`);
+      return { code: room.code, restored: true };
+    });
+
     let lastChat = 0;
     on('chat', ({ text }) => {
       const room = currentRoom(socket);
@@ -440,7 +578,7 @@ function createApp() {
       io.to('room:' + room.code).emit('chat', { from: socket.data.id, name: socket.data.name, text: t, at: now });
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', () => safe('disconnect', () => {
       const id = socket.data.id;
       const code = id && playerRoom.get(id);
       const room = code && rooms.get(code);
@@ -450,15 +588,15 @@ function createApp() {
       p.connected = false;
       p.socketId = null;
       if (room.state === 'lobby') {
-        p.dropTimer = setTimeout(() => {
+        p.dropTimer = setTimeout(() => safe('lobby drop', () => {
           if (rooms.get(code) === room && !p.connected) removePlayer(room, id, 'disconnected');
-        }, LOBBY_GRACE_MS);
+        }), LOBBY_GRACE_MS);
         p.dropTimer.unref();
       }
       ensureHost(room);
       scheduleEmptyCheck(room);
       afterGameChange(room);
-    });
+    }));
   });
 
   // SPA fallback for /room/CODE links.
@@ -467,13 +605,27 @@ function createApp() {
   const tycoonPage = (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'tycoon', 'index.html'));
   app.get(['/tycoon', '/tycoon/room/:code'], tycoonPage);
 
-  return { app, server, io, rooms };
+  // Before a planned restart (a deploy), push out the latest saves and tell everyone it'll be right back.
+  function prepareForShutdown() {
+    flushSnapshots();
+    io.emit('server:restarting');
+  }
+
+  return { app, server, io, rooms, flushSnapshots, prepareForShutdown };
 }
 
 if (require.main === module) {
-  const { server } = createApp();
+  const { server, prepareForShutdown } = createApp();
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, () => console.log(`Party lobby running on http://localhost:${port}`));
+  // Last line of defence: log a bug instead of killing every game in progress.
+  process.on('uncaughtException', (err) => console.error('[uncaught]', err));
+  process.on('unhandledRejection', (err) => console.error('[unhandled rejection]', err));
+  process.on('SIGTERM', () => {
+    console.log('SIGTERM: saving games and shutting down');
+    prepareForShutdown();
+    setTimeout(() => process.exit(0), 1500).unref();
+  });
 }
 
 module.exports = { createApp };

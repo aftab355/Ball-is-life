@@ -53,8 +53,21 @@ test/                  node:test suites
 
 Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minPlayers, maxPlayers, init, action, check, advance, view }`, register it in `server/games/index.js`, and add a renderer with the same `id` in `public/games.js`. `check` receives `ctx.present` (connected players) so phases never wait on someone who has dropped.
 
+## Surviving restarts and crashes
+
+Games live in memory, but they don't disappear when the server restarts (a deploy, a crash, or the host waking from sleep):
+
+- After every change, each player's browser gets a sealed save of the game: compressed and encrypted (AES-256-GCM) with a server key, so players can't read hidden information (Mafia roles, the card deck) or edit it.
+- When a player reconnects and their room is gone, their browser hands the save back and the game resumes where it was, with timers shifted by the downtime. Only players from that game can restore it, and tampered saves are refused.
+- Player ids are derived from each browser's secret token, so everyone is still themselves after a restart.
+- Before a planned shutdown (`SIGTERM`), the server pushes out the latest saves and tells players it will be right back.
+- An error inside one game is logged instead of crashing the process, so it can't take every other room down with it.
+- A game in progress waits 3 hours with nobody connected before it's cleaned up (5 minutes for an empty lobby).
+
+**Set `SNAPSHOT_SECRET`** (any long random string) in the host's environment variables. Without it, the key falls back to Render's `RENDER_SERVICE_ID` (stable, but not secret), or to a random key that changes on every restart, which makes saves unusable after a restart.
+
 ## Limitations
 
-- State is kept in memory: restarting the server ends all games, and it runs as a single process (no horizontal scaling without a shared adapter such as Redis).
+- State is kept in memory (with the browser-held saves above as the safety net). It runs as a single process: no horizontal scaling without a shared adapter such as Redis.
 - There are no accounts. Names aren't unique, and there's no moderation beyond host kick and chat rate-limiting.
 - Talking happens in person or over voice. Mafia has no private Mafia-only chat; the Mafia coordinate by seeing each other's night votes in the app.

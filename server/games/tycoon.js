@@ -104,6 +104,11 @@ const HOUSE_SUPPLY = 32;
 const HOTEL_SUPPLY = 12;
 const GO_WAIT_MS = 20000; // the roller has this long to press GO before the piece moves by itself
 const AWAY_GRACE_MS = 60000; // a disconnected player's turn waits this long before it's skipped
+// Knockout games can stall forever once everything is bought and built: Payday keeps adding cash and
+// nothing takes it out. After this many full rounds with no bankruptcy (and every street owned),
+// Overtime starts: Payday and the pot close and rents double, so the game heads for a finish.
+const OVERTIME_ROUNDS = 25;
+const OVERTIME_ROUNDS_ANYWAY = 50;
 
 // ---------- money & property helpers ----------
 const groupSpaces = (g) => SPACES.map((sp, i) => (sp.group === g ? i : -1)).filter((i) => i >= 0);
@@ -129,6 +134,9 @@ function ownsSet(s, pid, g) { return groupSpaces(g).every((i) => s.owner[i] === 
 const countOwned = (s, pid, type) => SPACES.reduce((n, sp, i) => n + (sp.type === type && s.owner[i] === pid ? 1 : 0), 0);
 
 function rentFor(s, i, dice) {
+  return baseRent(s, i, dice) * (s.overtime ? 2 : 1);
+}
+function baseRent(s, i, dice) {
   const sp = SPACES[i];
   const o = s.owner[i];
   if (sp.type === 'transit') return 25 * 2 ** (countOwned(s, o, 'transit') - 1);
@@ -177,7 +185,7 @@ function cashEv(s, from, to, amount, why, icon) {
 
 function credit(s, to, amount, toPot) {
   if (to) P(s, to).money += amount;
-  else if (toPot && s.usePot) s.pot += amount;
+  else if (toPot && s.usePot && !s.overtime) s.pot += amount;
 }
 
 // Take money from a player. If they can't cover it, it becomes a debt they must settle
@@ -226,6 +234,9 @@ function init(players, settings = {}) {
     log: [],
     logSeq: 0,
     outOrder: [],
+    round: 1,
+    calmRounds: 0,
+    overtime: false,
     endsAt: !opts.length || opts.length === 'knockout' ? null : now + Number(opts.length) * 60000,
     phase: 'play',
     over: false,
@@ -239,6 +250,7 @@ function init(players, settings = {}) {
 
 // ---------- movement & landing ----------
 function passStart(s, p) {
+  if (s.overtime) return;
   p.money += START_PAY;
   cashEv(s, null, p.id, START_PAY, 'passing Payday', '💰');
   log(s, `💰 ${nm(s, p.id)} passed Payday and collected ${money(START_PAY)}.`);
@@ -284,7 +296,7 @@ function land(s, p, dice) {
     charge(s, p.id, null, sp.amount, sp.name, true);
   } else if (sp.type === 'gotojail') {
     sendToJail(s, p);
-  } else if (sp.type === 'start' && s.rules && s.rules.doubleGo) {
+  } else if (sp.type === 'start' && s.rules && s.rules.doubleGo && !s.overtime) {
     p.money += START_PAY;
     cashEv(s, null, p.id, START_PAY, 'landing right on Payday', '💰');
     log(s, `💰 ${nm(s, p.id)} landed right on Payday: double pay, another ${money(START_PAY)}!`);
@@ -454,15 +466,36 @@ function nextTurn(s) {
   const n = s.players.length;
   const idx = s.players.findIndex((p) => p.id === s.turn.pid);
   for (let k = 1; k <= n; k++) {
-    const q = s.players[(idx + k) % n];
+    const j = (idx + k) % n;
+    const q = s.players[j];
     if (!q.bankrupt) {
+      if (j <= idx) newRound(s);
       s.turn = { pid: q.id, stage: 'roll', doubles: 0, dice: null, again: false, pending: null };
       return;
     }
   }
 }
 
-function goBankrupt(s, pid) {
+function newRound(s) {
+  s.round = (s.round || 1) + 1;
+  s.calmRounds = (s.calmRounds || 0) + 1;
+  if (s.overtime || s.endsAt) return;
+  const allOwned = SPACES.every((sp, i) => !buyable(i) || s.owner[i]);
+  if ((allOwned && s.calmRounds >= OVERTIME_ROUNDS) || s.calmRounds >= OVERTIME_ROUNDS_ANYWAY) {
+    s.overtime = true;
+    log(s, '⏱️ OVERTIME! Nobody has gone broke in a long time, so Payday and the pot are closed and every rent is doubled until someone wins.');
+  }
+}
+
+// A player who leaves the game for good (or is removed by the host) retires: their streets go back
+// to the bank and the game stops waiting for them.
+function playerLeft(s, pid) {
+  const p = P(s, pid);
+  if (!p || p.bankrupt || s.over) return;
+  goBankrupt(s, pid, 'left');
+}
+
+function goBankrupt(s, pid, how = 'bankrupt') {
   const p = P(s, pid);
   const debt = s.debts.find((d) => d.pid === pid);
   const to = debt ? debt.to : null;
@@ -483,10 +516,12 @@ function goBankrupt(s, pid) {
   p.jailCards = 0;
   p.bankrupt = true;
   s.outOrder.push(pid);
+  s.calmRounds = 0;
   s.debts = s.debts.filter((d) => d.pid !== pid && d.to !== pid);
   s.trades = s.trades.filter((t) => t.from !== pid && t.to !== pid);
   if (s.auction && s.auction.bidder === pid) { s.auction.bidder = null; s.auction.high = 0; }
-  log(s, `💀 ${nm(s, pid)} went bankrupt${to ? ` and everything goes to ${nm(s, to)}` : ''}!`);
+  if (how === 'left') log(s, `🚪 ${nm(s, pid)} left the game${to ? `; everything goes to ${nm(s, to)}` : ', and their streets went back to the bank'}.`);
+  else log(s, `💀 ${nm(s, pid)} went bankrupt${to ? ` and everything goes to ${nm(s, to)}` : ''}!`);
   const alive = s.players.filter((q) => !q.bankrupt);
   if (alive.length <= 1) return finish(s, 'Last one standing!');
   if (s.turn.pid === pid) { if (s.auction) s.auction = null; nextTurn(s); }
@@ -663,7 +698,7 @@ function action(s, pid, act, ctx) {
       break;
     case 'bid': {
       const a = s.auction;
-      assert(a, 'There is no auction.');
+      assert(a, 'Too late: that auction just ended.');
       assert(!a.out.includes(pid), 'You withdrew from this auction.');
       const amount = Math.floor(Number(act.amount));
       assert(amount > a.high, `Bid more than ${money(a.high)}.`);
@@ -676,7 +711,7 @@ function action(s, pid, act, ctx) {
     }
     case 'withdraw': {
       const a = s.auction;
-      assert(a, 'There is no auction.');
+      assert(a, 'Too late: that auction just ended.');
       assert(a.bidder !== pid, "You're the top bidder, so you can't withdraw.");
       assert(!a.out.includes(pid), 'You already withdrew.');
       a.out.push(pid);
@@ -720,6 +755,14 @@ function action(s, pid, act, ctx) {
       assert(false, 'Unknown action.');
   }
   check(s, ctx);
+}
+
+// After a server restart: timers resume where they left off, with a little breathing room.
+function restore(s, now, gap) {
+  if (s.endsAt) s.endsAt += gap;
+  const t = s.turn;
+  if (t) { if (t.goBy) t.goBy = Math.max(t.goBy + gap, now + 8000); t.awaySince = null; }
+  if (s.auction) s.auction.endsAt = Math.max(s.auction.endsAt + gap, now + 8000);
 }
 
 function check(s, ctx) {
@@ -878,7 +921,6 @@ const BOARD = SPACES.map((sp, i) => ({
 function view(s, pid) {
   return {
     gameId: s.id,
-    board: BOARD,
     players: s.players.map((p) => ({ ...p, worth: netWorth(s, p.id) })),
     owner: s.owner,
     houses: s.houses,
@@ -900,6 +942,8 @@ function view(s, pid) {
     myRaise: P(s, pid) ? raisable(s, pid) : 0,
     jailFine: JAIL_FINE,
     awayGrace: AWAY_GRACE_MS,
+    overtime: !!s.overtime,
+    round: s.round || 1,
     over: s.over,
     winner: s.winner,
     standings: s.standings,
@@ -915,7 +959,7 @@ module.exports = {
   maxPlayers: 8,
   ownPage: '/tycoon',
   options,
-  init, action, check, tick, advance, view,
+  init, action, check, tick, advance, view, restore, playerLeft,
   BOARD,
   supportsBots: true,
   botAct,

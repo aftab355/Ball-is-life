@@ -38,10 +38,16 @@ function toast(msg, isErr) {
 const scene = createScene(document.getElementById('stage'), document.getElementById('floats'), {
   onTileClick: (i) => { if (state.view) { state.selected = i; render(); } },
 });
+// Game updates wait until the board exists (the server sends the board once, here, not with every update).
+let boardReadyResolve;
+const boardReady = new Promise((r) => { boardReadyResolve = r; });
 (async () => {
   try { await Promise.race([Promise.all([document.fonts.load('700 40px Montserrat'), document.fonts.load('800 40px Montserrat')]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system font */ }
-  state.board = await (await fetch('/api/tycoon/board')).json();
+  for (let attempt = 0; !state.board; attempt++) {
+    try { state.board = await (await fetch('/api/tycoon/board')).json(); } catch { await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** attempt))); }
+  }
   scene.build(state.board);
+  boardReadyResolve();
 })();
 scene.setIdle(true);
 scene.setTime(localStorage.getItem('cf_time') || 'day');
@@ -105,6 +111,7 @@ function ribbonsFor(entries) {
     else if (text.startsWith('🚔')) picks.push(['BUSTED!', strip(text), '#3a5bff']);
     else if (text.startsWith('🏗️')) picks.push(['NEW BUILDING!', strip(text), '#06d6a0']);
     else if (text.startsWith('☕')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
+    else if (text.startsWith('⏱️')) picks.push(['OVERTIME!', 'Payday and the pot are closed · rents doubled', '#e5484d']);
     else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
     else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
     else if (text.startsWith('🎲') && text.includes('doubles!') && !text.includes('Jail')) picks.push(['DOUBLES!', 'Roll again after this move', '#ff4fa3']);
@@ -115,10 +122,39 @@ function ribbonsFor(entries) {
 }
 
 // ---------- socket ----------
-const socket = io({ transports: ['websocket', 'polling'] });
-const emit = (ev, payload) => new Promise((res) => socket.timeout(8000).emit(ev, payload || {}, (err, r) => res(err ? { ok: false, error: 'The server did not respond.' } : r)));
+// The token goes with every (re)connection so the server knows us before any queued action arrives.
+const socket = io({ transports: ['websocket', 'polling'], auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
+// After a reconnect, actions wait until the server knows who we are again (instead of failing).
+let helloDone;
+let ready = new Promise((r) => { helloDone = r; });
+const send = (ev, payload) => new Promise((res) => socket.timeout(8000).emit(ev, payload || {}, (err, r) => res(err ? { ok: false, error: 'The server did not respond.' } : r)));
+const emit = async (ev, payload) => {
+  if (ev !== 'hello') await Promise.race([ready, new Promise((r) => setTimeout(r, 10000))]);
+  return send(ev, payload);
+};
 async function call(ev, payload) { const r = await emit(ev, payload); if (!r.ok) toast(r.error, true); return r; }
 const act = (payload) => call('game:action', payload);
+
+// ---------- saved games (fail-safe) ----------
+// After every change the server sends a sealed save of the game. If the server restarts, the game
+// is brought back from it. Players can't read or change it: it's encrypted by the server.
+const SNAP = 'pl_snap:';
+const SNAP_AGE = 24 * 60 * 60 * 1000;
+function savedGame(code) {
+  try { const s = JSON.parse(localStorage.getItem(SNAP + code)); return s && Date.now() - s.at < SNAP_AGE ? s : null; } catch { return null; }
+}
+socket.on('snapshot', ({ code, rev, data }) => { try { localStorage.setItem(SNAP + code, JSON.stringify({ rev, data, at: Date.now() })); } catch { /* storage full or blocked */ } });
+socket.on('server:restarting', () => toast('The server is updating. Your game is saved and will be right back.'));
+try { Object.keys(localStorage).filter((k) => k.startsWith(SNAP)).forEach((k) => { const s = JSON.parse(localStorage.getItem(k)); if (!s || Date.now() - s.at > SNAP_AGE) localStorage.removeItem(k); }); } catch { /* ignore */ }
+async function joinOrRestore(code) {
+  let res = await emit('room:join', { code });
+  const saved = !res.ok && savedGame(code);
+  if (saved) {
+    const r = await emit('room:restore', { data: saved.data });
+    if (r.ok) { toast('♻️ The server restarted, but your game was saved. Back to it!'); res = r; }
+  }
+  return res;
+}
 
 socket.on('connect', async () => {
   const res = await emit('hello', { token: store.token, name: store.name });
@@ -127,9 +163,10 @@ socket.on('connect', async () => {
   state.build = res.build;
   store.token = res.token;
   state.me = res.id;
+  helloDone();
   route();
 });
-socket.on('disconnect', () => toast('Connection lost. Reconnecting…', true));
+socket.on('disconnect', () => { ready = new Promise((r) => { helloDone = r; }); toast('Connection lost. Reconnecting…', true); });
 socket.on('lobbies', (list) => { state.lobbies = list.filter((l) => l.game.id === 'tycoon'); if (!state.room) render(); });
 socket.on('kicked', () => { toast('The host removed you from the game.', true); go('/tycoon'); });
 socket.on('chat', (m) => {
@@ -142,6 +179,7 @@ socket.on('room', (room) => {
   if (room.code !== codeFromPath()) return;
   if (room.gameType !== 'tycoon') { location.href = `/room/${room.code}`; return; }
   state.room = room;
+  if (room.state === 'lobby') localStorage.removeItem(SNAP + room.code);
   if (room.view) queueView(room.view);
   else { if (state.shown) scene.reset(); state.view = null; state.shown = null; scene.setIdle(true); render(); }
 });
@@ -161,16 +199,17 @@ async function route() {
   }
   if (!store.name) return render();
   emit('lobbies:unsubscribe');
-  const res = await emit('room:join', { code });
+  const res = await joinOrRestore(code);
   if (!res.ok) { toast(res.error, true); history.replaceState({}, '', '/tycoon'); route(); }
 }
 
 // ---------- animating game updates ----------
 // Each update is replayed in order: dice tumble, pawn hops along the path, money pops, banners, then the HUD.
 let queue = Promise.resolve();
-function queueView(v) { queue = queue.then(() => applyView(v)).catch((e) => { console.error(e); state.animating = false; render(); }); }
+function queueView(v) { queue = queue.then(() => boardReady).then(() => applyView(v)).catch((e) => { console.error(e); state.animating = false; render(); }); }
 
 async function applyView(v) {
+  if (!v.board) v.board = state.board;
   let prev = state.shown;
   if (prev && prev.gameId !== v.gameId) { scene.reset(); prev = null; state.card = null; state.money = {}; }
   state.view = v;
@@ -379,6 +418,7 @@ function topButtons() {
     ${r ? `<span class="code small-code">${r.code}</span>` : ''}
     ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
     ${v && v.pot ? `<span class="chip">☕ Pot ${$m(v.pot)}</span>` : ''}
+    ${v && v.overtime ? '<span class="chip overtime">⏱️ OVERTIME · rents ×2</span>' : ''}
     <div class="spacer"></div>
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
       <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
@@ -387,7 +427,7 @@ function topButtons() {
     <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">☰</button>
   </div>`;
 }
-function renderTopButtons() { const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
+function renderTopButtons() { if (patch('top', topButtons())) return; const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
 
 // Bottom player panels: piece, name, money, and a strip of the colour sets they own.
 function playersBar(v) {
@@ -505,6 +545,31 @@ function actionDock(v) {
   return `<div class="dock"><div class="pill"><span class="avatar sm" style="--c:${cur.color}">${TOKEN_EMOJI[kindOf(t.pid)]}</span> ${esc(nameOf(t.pid))} ${what}${t.dice ? ` · ${DIE[t.dice[0]]}${DIE[t.dice[1]]}` : ''}</div></div>`;
 }
 
+// Why a build/sell/mortgage button can't be used right now (null = allowed). Mirrors the server's rules.
+function manageRules(v, i) {
+  const sp = v.board[i];
+  const me = P(state.me);
+  const h = v.houses[i] || 0;
+  const set = sp.group ? v.board.map((b, j) => j).filter((j) => v.board[j].group === sp.group) : [i];
+  const hs = set.map((j) => v.houses[j] || 0);
+  const missing = set.filter((j) => v.owner[j] !== state.me);
+  const out = { build: null, sell: null, mortgage: null, unmortgage: null };
+  if (sp.type === 'prop') {
+    if (v.auction) out.build = 'Wait for the auction to finish.';
+    else if (missing.length) out.build = `Own the whole set to build: you still need ${missing.map((j) => v.board[j].name).join(' and ')}.`;
+    else if (set.some((j) => v.mortgaged[j])) out.build = 'Unmortgage every street in the set first.';
+    else if (h > Math.min(...hs)) out.build = `Build evenly: add to ${v.board[set[hs.indexOf(Math.min(...hs))]].name} first.`;
+    else if (v.supply && h < 4 && v.supply.houses <= 0) out.build = 'The bank is out of houses.';
+    else if (v.supply && h === 4 && v.supply.hotels <= 0) out.build = 'The bank is out of hotels.';
+    else if (me.money < sp.house) out.build = `You need ${$m(sp.house)} to build.`;
+    if (h > 0 && h < Math.max(...hs)) out.sell = `Sell evenly: sell from ${v.board[set[hs.indexOf(Math.max(...hs))]].name} first.`;
+    else if (h === 5 && v.supply && v.supply.houses < 4) out.sell = "The bank doesn't have 4 houses to swap for this hotel.";
+  }
+  if (sp.group && hs.some((x) => x > 0)) out.mortgage = 'Sell the buildings in this set before mortgaging.';
+  if (v.mortgaged[i] && me.money < Math.ceil(sp.price * 0.55)) out.unmortgage = `You need ${$m(Math.ceil(sp.price * 0.55))} to unmortgage.`;
+  return out;
+}
+
 function propertyModal(v, i) {
   const sp = v.board[i];
   const owner = v.owner[i];
@@ -518,11 +583,15 @@ function propertyModal(v, i) {
     + `<tr class="note"><td colspan="2">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td>${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
   if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${$m(r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
   if (sp.type === 'utility') table = '<tr><td>One utility owned</td><td>dice × 4</td></tr><tr><td>Both utilities owned</td><td>dice × 10</td></tr>';
+  // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
+  const why = mine ? manageRules(v, i) : {};
+  const b = (label, act, cls, reason) => btn(label, act, cls, reason ? 'disabled' : '');
   const buttons = mine ? [
-    sp.type === 'prop' && h < 5 ? btn(h === 4 ? `🏨 BUILD HOTEL ${$m(sp.house)}` : `🏠 BUILD HOUSE ${$m(sp.house)}`, { type: 'build', space: i }, 'green small') : '',
-    sp.type === 'prop' && h > 0 ? btn(`SELL +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small') : '',
-    !v.mortgaged[i] ? btn(`MORTGAGE +${$m(sp.price / 2)}`, { type: 'mortgage', space: i }, 'small') : btn(`UNMORTGAGE ${$m(Math.ceil(sp.price * 0.55))}`, { type: 'unmortgage', space: i }, 'small'),
+    sp.type === 'prop' && h < 5 ? b(h === 4 ? `🏨 BUILD HOTEL ${$m(sp.house)}` : `🏠 BUILD HOUSE ${$m(sp.house)}`, { type: 'build', space: i }, 'green small', why.build) : '',
+    sp.type === 'prop' && h > 0 ? b(`SELL +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small', why.sell) : '',
+    !v.mortgaged[i] ? b(`MORTGAGE +${$m(sp.price / 2)}`, { type: 'mortgage', space: i }, 'small', why.mortgage) : b(`UNMORTGAGE ${$m(Math.ceil(sp.price * 0.55))}`, { type: 'unmortgage', space: i }, 'small', why.unmortgage),
   ].join('') : '';
+  const reasons = mine ? [sp.type === 'prop' && h < 5 && why.build, h > 0 && why.sell, !v.mortgaged[i] ? why.mortgage : why.unmortgage].filter(Boolean) : [];
   const ownerP = owner && P(owner);
   return `<div class="modal-bg" data-cmd="close"></div><div class="modal deed" style="--c:${sp.color || '#5b6478'}">
     <div class="deed-head">${sp.color ? '<div class="deed-label">TITLE DEED</div>' : `<div class="deed-icon">${sp.icon || ''}</div>`}<div class="deed-name">${esc(sp.name)}</div></div>
@@ -530,6 +599,7 @@ function propertyModal(v, i) {
       ${sp.price ? `<div class="deed-owner">${ownerP ? `<span class="avatar sm" style="--c:${ownerP.color}">${TOKEN_EMOJI[kindOf(owner)]}</span> Owned by <b>${esc(nameOf(owner))}</b>${v.mortgaged[i] ? ' · <span class="mort">MORTGAGED</span>' : ''}${h ? ` · ${h === 5 ? '🏨 hotel' : '🏠'.repeat(h)}` : ''}` : `<span class="forsale">FOR SALE · ${$m(sp.price)}</span>`}</div>` : `<div class="center">${info}</div>`}
       ${table ? `<table class="deed-table">${table}</table>` : ''}
       ${buttons ? `<div class="row center">${buttons}</div>` : ''}
+      ${reasons.length ? `<div class="why">${reasons.map((r) => `<div>ⓘ ${esc(r)}</div>`).join('')}</div>` : ''}
       <button class="btn small" data-cmd="close" style="align-self:center">CLOSE</button>
     </div></div>`;
 }
@@ -589,8 +659,17 @@ function renderDrawerHtml() {
     const side = (x) => [x.money ? $m(x.money) : null, ...x.props.map((i) => esc(v.board[i].name))].filter(Boolean).join(' + ') || 'nothing';
     const inc = v.trades.filter((t) => t.to === state.me);
     const out = v.trades.filter((t) => t.from === state.me);
-    body = `<div class="pc-title">🤝 TRADES</div>${inc.map((t) => `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
-        <div class="row">${btn('✅ ACCEPT', { type: 'acceptTrade', id: t.id }, 'green small')}${btn('DECLINE', { type: 'declineTrade', id: t.id }, 'small')}</div></div>`).join('')}
+    // An offer can go stale (cash spent, a street sold or built on): say so instead of letting Accept fail.
+    const problem = (t) => {
+      const builtSet = (i) => v.board[i].group && v.board.some((b, j) => b.group === v.board[i].group && v.houses[j] > 0);
+      if (P(state.me).money < t.get.money) return `You need ${$m(t.get.money)} in cash for this.`;
+      if (P(t.from).money < t.give.money) return `${nameOf(t.from)} no longer has ${$m(t.give.money)}.`;
+      if (t.give.props.some((i) => v.owner[i] !== t.from) || t.get.props.some((i) => v.owner[i] !== state.me)) return 'Some of these streets changed hands.';
+      if ([...t.give.props, ...t.get.props].some(builtSet)) return 'A set in this deal has buildings now.';
+      return null;
+    };
+    body = `<div class="pc-title">🤝 TRADES</div>${inc.map((t) => { const pr = problem(t); return `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
+        <div class="row">${btn('✅ ACCEPT', { type: 'acceptTrade', id: t.id }, 'green small', pr ? 'disabled' : '')}${btn('DECLINE', { type: 'declineTrade', id: t.id }, 'small')}</div>${pr ? `<div class="small muted">ⓘ ${esc(pr)}</div>` : ''}</div>`; }).join('')}
       ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('WITHDRAW', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
       ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 on a player panel at the bottom to make one.</p>' : ''}`;
   } else if (state.drawer === 'menu') {
@@ -603,35 +682,54 @@ function renderDrawerHtml() {
       <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
       <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
-      ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button><button class="btn small danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>` : ''}`;
+      ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button>
+        ${state.room.players.filter((p) => !p.connected && !p.bot && p.inGame && P(p.id) && !P(p.id).bankrupt).map((p) => `<div class="row"><span class="small">😴 ${esc(p.name)} is away</span><span class="spacer"></span><button class="btn small danger" data-cmd="remove-player" data-value="${p.id}">Remove from game</button></div>`).join('')}
+        <button class="btn small danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>` : ''}`;
   }
   return `<div class="drawer glass"><button class="btn tiny close-x" data-cmd="drawer" data-value="">✕</button>${body}</div>`;
 }
 function renderDrawer() {
-  const d = document.querySelector('.drawer');
   const html = renderDrawerHtml();
-  if (d) d.outerHTML = html || '';
-  else if (html) $ui.insertAdjacentHTML('beforeend', html);
+  if (!patch('drawer', html)) {
+    const d = document.querySelector('.drawer');
+    if (d) d.outerHTML = html || '';
+    else if (html) $ui.insertAdjacentHTML('beforeend', html);
+  }
   const log = document.querySelector('.chat-log');
   if (log) log.scrollTop = log.scrollHeight;
   renderTopButtons();
 }
 
+// The game screen is split into regions, and a region is only replaced when its content changed.
+// Rebuilding everything on every update made taps get lost (press on the old button, release on
+// its replacement) whenever another player was moving.
+const REGIONS = ['top', 'dock', 'pbar', 'drawer', 'modal', 'trade', 'result', 'card', 'over'];
+const regionHtml = {};
+function patch(name, html) {
+  const el = document.getElementById(`r-${name}`);
+  if (!el) return false;
+  if (regionHtml[name] !== html) { regionHtml[name] = html; el.innerHTML = html; }
+  return true;
+}
 function renderGame() {
   const v = state.view;
   const typing = document.activeElement && document.activeElement.id === 'chat-input' ? document.activeElement.value : null;
   const saved = {};
   document.querySelectorAll('#ui input[id]').forEach((el) => { saved[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
   const checks = [...document.querySelectorAll('#ui input[data-tt]:checked')].map((x) => `${x.dataset.tt}-${x.value}`);
-  $ui.innerHTML = `${topButtons()}
-    ${actionDock(v)}
-    ${playersBar(v)}
-    ${renderDrawerHtml()}
-    ${state.selected != null ? propertyModal(v, state.selected) : ''}
-    ${state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : ''}
-    ${state.result && !state.animating ? resultCard(state.result) : ''}
-    ${state.card && (!state.animating || state.cardPause) ? cardModal(state.card) : ''}
-    ${v.over ? overModal(v) : ''}`;
+  if (!document.getElementById('r-top')) {
+    $ui.innerHTML = REGIONS.map((n) => `<div class="region" id="r-${n}"></div>`).join('');
+    REGIONS.forEach((n) => { delete regionHtml[n]; });
+  }
+  patch('top', topButtons());
+  patch('dock', actionDock(v));
+  patch('pbar', playersBar(v));
+  patch('drawer', renderDrawerHtml());
+  patch('modal', state.selected != null ? propertyModal(v, state.selected) : '');
+  patch('trade', state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : '');
+  patch('result', state.result && !state.animating ? resultCard(state.result) : '');
+  patch('card', state.card && (!state.animating || state.cardPause) ? cardModal(state.card) : '');
+  patch('over', v.over ? overModal(v) : '');
   for (const [id, val] of Object.entries(saved)) { const el = document.getElementById(id); if (el) { if (el.type === 'checkbox') el.checked = val; else el.value = val; } }
   checks.forEach((k) => { const [side, val] = k.split('-'); const el = document.querySelector(`#ui input[data-tt="${side}"][value="${val}"]`); if (el) el.checked = true; });
   if (typing != null) { const el = document.getElementById('chat-input'); if (el) { el.value = typing; el.focus(); } }
@@ -702,6 +800,7 @@ document.addEventListener('click', async (e) => {
     case 'cam': scene.setCamMode(val); renderDrawer(); break;
     case 'time': scene.setTime(val); renderDrawer(); break;
     case 'sound': sfx.toggle(); renderTopButtons(); break;
+    case 'remove-player': if (confirm(`Remove ${nameOf(val)} from the game? Their streets go back to the bank.`)) call('room:kick', { id: val }); break;
     case 'add-bot': call('room:addBot', { level: (document.getElementById('bot-level') || {}).value || 'normal' }); break;
     case 'findme': scene.focusPlayer(state.me); break;
     case 'overview': scene.overview(); break;

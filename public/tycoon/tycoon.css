@@ -17,6 +17,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fd0ff; col
 #ui > * { pointer-events: auto; }
 /* Full-screen wrappers stay click-through so the board underneath can be dragged and tapped. */
 #ui > .landing, #ui > .topbar, #ui > .pbar, #ui > .dock { pointer-events: none; }
+/* game-screen regions are layout-transparent wrappers */
+#ui > .region { display: contents; }
+#ui > .region > * { pointer-events: auto; }
+#ui > .region > .topbar, #ui > .region > .pbar, #ui > .region > .dock { pointer-events: none; }
 .topbar > *, .pbar > *, .dock > * { pointer-events: auto; }
 button, input, select { font: inherit; color: inherit; }
 a { color: inherit; }
@@ -212,6 +216,10 @@ input:focus, select:focus { border-color: var(--gold2); }
 .pgrid i.mort { opacity: .35; }
 .pgrid i.house::after, .pgrid i.hotel::after { content: ''; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: #fff; }
 .pgrid i.hotel::after { background: #ff3b3b; width: 5px; height: 4px; margin: -2px -2.5px; border-radius: 1px; }
+
+.why { font-size: 12px; color: #6b7392; text-align: center; display: grid; gap: 2px; }
+
+.chip.overtime { background: #e5484d; color: #fff; }
 
 /* money pop-up cards */
 #moneypop { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 8; pointer-events: none; }

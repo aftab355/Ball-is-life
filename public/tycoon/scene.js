@@ -168,6 +168,22 @@ const GOLD = () => std('#ffc93c', { metalness: 0.8, roughness: 0.25 });
 // Game pieces are cast in polished pewter, like classic metal board-game pieces.
 const PEWTER = new THREE.MeshStandardMaterial({ color: '#d2d5dc', metalness: 1, roughness: 0.22 });
 const PEWTER_DARK = new THREE.MeshStandardMaterial({ color: '#9a9fab', metalness: 1, roughness: 0.32 });
+PEWTER.userData.keep = true;
+PEWTER_DARK.userData.keep = true;
+
+// Free the GPU memory of 3D objects we replace (buildings, name plates, flags), so long games on
+// phones don't slowly fill graphics memory. Cached textures (keepMaps) and shared materials stay.
+function disposeTree(root, keepMaps = false) {
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of mats) {
+      if (m.userData && m.userData.keep) continue;
+      if (!keepMaps) { if (m.map) m.map.dispose(); if (m.emissiveMap) m.emissiveMap.dispose(); }
+      m.dispose();
+    }
+  });
+}
 const WHITE = () => std('#ffffff', { roughness: 0.4 });
 function makeToken(kind, color) {
   const g = buildToken(kind, color);
@@ -678,7 +694,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const grew = (t.bcount || 0) < n;
     t.bkey = key;
     t.bcount = n;
-    t.houses.forEach((h) => t.lot.remove(h));
+    t.houses.forEach((h) => { t.lot.remove(h); disposeTree(h); });
     t.houses = [];
     if (!n) return;
     const pieces = n === 5 ? [makeHotel(color)] : Array.from({ length: n }, (_, k) => makeTownhouse(color, k));
@@ -727,8 +743,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     if (key === t.ownerKey) return;
     const isNew = o && (!t.ownerKey || t.ownerKey.split('|')[0] !== o.id);
     t.ownerKey = key;
-    if (t.strip) { t.group.remove(t.strip); t.strip = null; }
-    if (t.flag) { t.lot.remove(t.flag); t.flag = null; }
+    if (t.strip) { t.group.remove(t.strip); disposeTree(t.strip, true); t.strip = null; }
+    if (t.flag) { t.lot.remove(t.flag); disposeTree(t.flag); t.flag = null; }
     if (!o) {
       if (t.sign) t.sign.visible = true;
       t.topMat.color.set('#ffffff');
@@ -829,7 +845,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       pw.pos = p.pos;
       pawns.set(p.id, pw);
     });
-    for (const [id, pw] of pawns) if (!players.some((p) => p.id === id)) { scene.remove(pw.group); pawns.delete(id); }
+    for (const [id, pw] of pawns) if (!players.some((p) => p.id === id)) { scene.remove(pw.group); disposeTree(pw.group); pawns.delete(id); }
   }
 
   // ---------- camera ----------
@@ -1070,7 +1086,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   });
 
   function reset() {
-    for (const pw of pawns.values()) scene.remove(pw.group);
+    for (const pw of pawns.values()) { scene.remove(pw.group); disposeTree(pw.group); }
     pawns.clear();
     tiles.forEach((t, i) => { setOwner(i, null, false); setBuildings(i, 0, null); t.bkey = null; t.bcount = 0; });
     dice.forEach((d) => { d.visible = false; });

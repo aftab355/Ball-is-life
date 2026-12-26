@@ -388,3 +388,54 @@ test('tycoon: if everyone withdraws without a bid, the street stays with the ban
   assert.strictEqual(s.auction, null);
   assert.strictEqual(s.owner[idx('Flemingdon Park')], undefined);
 });
+
+
+test('tycoon: a player who leaves for good retires and the game stops waiting for them', () => {
+  const { ctx, s, first } = setup(3);
+  const others = s.players.map((p) => p.id).filter((id) => id !== first);
+  s.owner[idx('Thorncliffe Park')] = first;
+  s.owner[idx('Flemingdon Park')] = first;
+  s.houses[idx('Thorncliffe Park')] = 1;
+  s.houses[idx('Flemingdon Park')] = 1;
+  g.playerLeft(s, first, ctx);
+  assert.ok(P(s, first).bankrupt);
+  assert.strictEqual(s.owner[idx('Thorncliffe Park')], undefined, 'streets back to the bank');
+  assert.ok(!s.houses[idx('Thorncliffe Park')]);
+  assert.ok(others.includes(s.turn.pid), 'turn moved on');
+  assert.ok(s.log.some((l) => /left the game/.test(l.text)));
+  g.playerLeft(s, others[0], ctx);
+  assert.ok(s.over, 'last one standing wins');
+  assert.strictEqual(s.winner, others[1]);
+});
+
+
+test('tycoon: a stalled knockout game goes into Overtime (no Payday, no pot, double rent)', () => {
+  const { ctx, s, first } = setup(2);
+  const other = s.players.find((p) => p.id !== first).id;
+  g.SPACES.forEach((sp, i) => { if (['prop', 'transit', 'utility'].includes(sp.type)) s.owner[i] = i % 2 ? first : other; });
+  const i = idx('Thorncliffe Park');
+  const normalRent = g.rentFor(s, i, 7);
+  for (let r = 0; r < 25 * 2; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(s.overtime, 'overtime started');
+  assert.ok(s.log.some((l) => l.text.startsWith('⏱️ OVERTIME')));
+  assert.strictEqual(g.rentFor(s, i, 7), normalRent * 2);
+  const p = P(s, s.turn.pid);
+  const cash = p.money;
+  p.pos = 30;
+  withDice([2, 3], () => roll(s, p.id, ctx)); // passes Payday
+  assert.ok(p.money <= cash, 'no Payday in overtime');
+  assert.strictEqual(g.view(s, first, ctx).overtime, true);
+});
+
+test('tycoon: a bankruptcy resets the overtime countdown; timed games never need it', () => {
+  const { ctx, s } = setup(3);
+  for (let r = 0; r < 3 * 20; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(s.calmRounds >= 20);
+  const victim = s.players.find((p) => p.id !== s.turn.pid);
+  s.debts.push({ pid: victim.id, to: null, amount: 99999, why: 'test' });
+  g.action(s, victim.id, { type: 'bankrupt' }, ctx);
+  assert.strictEqual(s.calmRounds, 0);
+  const t2 = setup(2, { length: '60' });
+  for (let r = 0; r < 2 * 60; r++) { t2.s.turn.stage = 'end'; g.action(t2.s, t2.s.turn.pid, { type: 'endTurn' }, t2.ctx); }
+  assert.ok(!t2.s.overtime);
+});
