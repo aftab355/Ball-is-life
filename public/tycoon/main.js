@@ -39,7 +39,7 @@ const scene = createScene(document.getElementById('stage'), document.getElementB
   onTileClick: (i) => { if (state.view) { state.selected = i; render(); } },
 });
 (async () => {
-  try { await Promise.race([document.fonts.load('700 40px Fredoka'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system font */ }
+  try { await Promise.race([Promise.all([document.fonts.load('700 40px Montserrat'), document.fonts.load('800 40px Montserrat')]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system font */ }
   state.board = await (await fetch('/api/tycoon/board')).json();
   scene.build(state.board);
 })();

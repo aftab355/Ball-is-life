@@ -2,10 +2,11 @@
 // buildings that rise on owned streets, a cinematic follow camera and the animation engine.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const TILE_H = 0.16;
-const FONT = 'Fredoka, system-ui, sans-serif';
+const FONT = 'Montserrat, system-ui, sans-serif';
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const easeOutBack = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
@@ -164,8 +165,26 @@ function labelSprite(text, color, isMe) {
 // ---------- original game pieces ----------
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.2, ...extra });
 const GOLD = () => std('#ffc93c', { metalness: 0.8, roughness: 0.25 });
+// Game pieces are cast in polished pewter, like classic metal board-game pieces.
+const PEWTER = new THREE.MeshStandardMaterial({ color: '#d2d5dc', metalness: 1, roughness: 0.22 });
+const PEWTER_DARK = new THREE.MeshStandardMaterial({ color: '#9a9fab', metalness: 1, roughness: 0.32 });
 const WHITE = () => std('#ffffff', { roughness: 0.4 });
 function makeToken(kind, color) {
+  const g = buildToken(kind, color);
+  g.traverse((m) => {
+    if (!m.isMesh || (m.material && m.material.transparent)) return;
+    const c = m.material.color;
+    m.material = c && c.r + c.g + c.b < 1.2 ? PEWTER_DARK : PEWTER;
+  });
+  // the base: pewter plinth with an enamel band in the player's colour
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.235, 0.035, 32), new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.1, emissive: color, emissiveIntensity: 0.15 }));
+  band.position.y = 0.035;
+  band.castShadow = true;
+  g.add(band);
+  return g;
+}
+
+function buildToken(kind, color) {
   const g = new THREE.Group();
   const main = std(color);
   const add = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
@@ -250,6 +269,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   container.appendChild(renderer.domElement);
+  // Reflected light from a studio environment: metal and glass catch highlights instead of looking flat.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   // If the graphics context is lost (backgrounded tab, memory pressure), let it come back.
   renderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());
   renderer.domElement.addEventListener('webglcontextrestored', () => scene.traverse((o) => {
@@ -258,6 +280,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }));
 
   const scene = new THREE.Scene();
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.55;
   scene.background = skyTexture();
   scene.fog = new THREE.Fog('#cdeeff', 30, 70);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
@@ -270,7 +294,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   controls.maxDistance = 52;
   controls.enablePan = false;
 
-  const hemi = new THREE.HemisphereLight('#cfeaff', '#7a6a4f', 1.3);
+  const hemi = new THREE.HemisphereLight('#cfeaff', '#7a6a4f', 0.85);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight('#fff1d6', 3.0);
   sun.position.set(8, 15, 7);
@@ -282,14 +306,14 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const m4 = new THREE.Matrix4();
 
   // ---------- land, lake and road ----------
-  const seaMat = std('#1fb6d9', { roughness: 0.15, metalness: 0.1 });
+  const seaMat = std('#2a7fa8', { roughness: 0.12, metalness: 0.2 });
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), seaMat);
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.55;
   scene.add(sea);
-  const sand = new THREE.Mesh(new THREE.BoxGeometry(32, 0.3, 32), std('#f3dcaa', { roughness: 0.95, metalness: 0 }));
+  const sand = new THREE.Mesh(new THREE.BoxGeometry(32, 0.3, 32), std('#e4d5b5', { roughness: 0.95, metalness: 0 }));
   sand.position.y = -0.55; sand.receiveShadow = true;
   scene.add(sand);
-  const grass = new THREE.Mesh(new THREE.BoxGeometry(29, 0.3, 26), std('#78c85a', { roughness: 0.95, metalness: 0 }));
+  const grass = new THREE.Mesh(new THREE.BoxGeometry(29, 0.3, 26), std('#5f9a45', { roughness: 0.95, metalness: 0 }));
   grass.position.set(-1.5, -0.45, -1.5); grass.receiveShadow = true;
   scene.add(grass);
   const ring = (inner, outer, y, mat) => {
@@ -335,10 +359,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const trunkGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.7, 7);
   trunkGeo.translate(0, 0.35, 0);
   const trunks = new THREE.InstancedMesh(trunkGeo, std('#7a5230', { roughness: 0.9, metalness: 0 }), palmSpots.length);
-  const crownGeo = new THREE.IcosahedronGeometry(0.42, 1);
-  const leaves = new THREE.InstancedMesh(crownGeo, std('#ffffff', { roughness: 0.85, metalness: 0, flatShading: true }), palmSpots.length * 2);
+  const crownGeo = new THREE.IcosahedronGeometry(0.42, 2);
+  const leaves = new THREE.InstancedMesh(crownGeo, std('#ffffff', { roughness: 0.9, metalness: 0 }), palmSpots.length * 2);
   trunks.castShadow = true; leaves.castShadow = true;
-  const leafColors = ['#2f9e44', '#37b24d', '#2b8a3e', '#40c057', '#2f9e44', '#e8590c', '#d9480f', '#f59f00'];
+  const leafColors = ['#4a7f36', '#568c3e', '#3f7232', '#5f9645', '#4a7f36', '#b8622c', '#a5502a', '#c9922f'];
   let li = 0;
   palmSpots.forEach(([x, z], k) => {
     const inside = Math.abs(x) < 3 && Math.abs(z) < 3;
@@ -696,7 +720,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     }, renderer);
     return plateTex[key];
   }
-  const WHITE = new THREE.Color('#ffffff');
+  const TINT_BASE = new THREE.Color('#ffffff');
   function setOwner(i, o, mortgaged) {
     const t = tiles[i];
     const key = o ? `${o.id}|${o.name}|${o.color}|${mortgaged ? 1 : 0}` : null;
@@ -723,7 +747,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     t.group.add(plate);
     t.strip = plate;
     // the whole tile tinted in the owner's colour
-    t.topMat.color.copy(WHITE).lerp(new THREE.Color(mortgaged ? '#9a9a9a' : o.color), mortgaged ? 0.55 : 0.32);
+    t.topMat.color.copy(TINT_BASE).lerp(new THREE.Color(mortgaged ? '#9a9a9a' : o.color), mortgaged ? 0.55 : 0.32);
     // flag on the lot
     if (t.lot) {
       if (t.sign) t.sign.visible = false;
@@ -1078,9 +1102,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (!SKIES[mode]) mode = 'day';
       scene.background = skyTexture(mode);
       const L = {
-        day: { fog: '#cdeeff', sun: '#fff1d6', si: 3.0, hemi: 1.3, sky: '#cfeaff', glow: 0, sea: '#1fb6d9', exp: 1.05, sunPos: [8, 15, 7] },
-        sunset: { fog: '#ffc49a', sun: '#ffab6b', si: 2.2, hemi: 0.9, sky: '#ffb38a', glow: 0.5, sea: '#2a7fb0', exp: 1.0, sunPos: [14, 5, 4] },
-        night: { fog: '#18234d', sun: '#b5c5ff', si: 1.0, hemi: 0.7, sky: '#6a7fc8', glow: 1.3, sea: '#0f3a63', exp: 1.2, sunPos: [-6, 12, -4] },
+        day: { fog: '#d6ecf7', sun: '#fff1d6', si: 2.7, hemi: 0.85, sky: '#cfeaff', glow: 0, sea: '#2a7fa8', exp: 1.0, sunPos: [8, 15, 7], env: 0.55 },
+        sunset: { fog: '#ffc49a', sun: '#ffab6b', si: 2.1, hemi: 0.6, sky: '#ffb38a', glow: 0.5, sea: '#2a5f8a', exp: 1.0, sunPos: [14, 5, 4], env: 0.4 },
+        night: { fog: '#18234d', sun: '#b5c5ff', si: 1.0, hemi: 0.5, sky: '#6a7fc8', glow: 1.3, sea: '#0f3a63', exp: 1.2, sunPos: [-6, 12, -4], env: 0.2 },
       }[mode];
       scene.fog.color.set(L.fog);
       sun.color.set(L.sun); sun.intensity = L.si; sun.position.set(...L.sunPos);
@@ -1088,6 +1112,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       towerMat.emissiveIntensity = L.glow;
       seaMat.color.set(L.sea);
       renderer.toneMappingExposure = L.exp;
+      scene.environmentIntensity = L.env;
       beam.material.opacity = mode === 'night' ? 0.35 : mode === 'sunset' ? 0.22 : 0.12;
       localStorage.setItem('cf_time', mode);
     },
