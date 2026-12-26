@@ -114,7 +114,6 @@ function ribbonsFor(entries) {
     else if (text.startsWith('⏱️')) picks.push(['OVERTIME!', 'Payday and the pot are closed · rents doubled', '#e5484d']);
     else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
     else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
-    else if (text.startsWith('🎲') && text.includes('doubles!') && !text.includes('Jail')) picks.push(['DOUBLES!', 'Roll again after this move', '#ff4fa3']);
     else if (text.startsWith('🏆')) picks.push(['WINNER!', strip(text), '#ffb703']);
   }
   const SOUND = { 'SOLD!': 'cash', 'GOING, GOING, GONE!': 'gavel', 'AUCTION!': 'gavel', 'BUSTED!': 'jail', 'NEW BUILDING!': 'build', 'JACKPOT!': 'fanfare', 'WINNER!': 'fanfare', 'DEAL!': 'cash', 'DOUBLES!': 'reveal' };
@@ -217,7 +216,7 @@ async function applyView(v) {
   if (!prev) {
     scene.setIdle(false);
     scene.sync(v, state.me, nameOf);
-    if (v.turn && v.turn.dice) scene.showDice(v.turn.dice);
+    if (v.turn && v.turn.dice && v.turn.stage === 'rolled') scene.showDice(v.turn.dice, v.players.find((x) => x.id === v.turn.pid).pos);
     scene.overview();
     v.players.forEach((p) => { state.money[p.id] = p.money; });
     state.shown = v;
@@ -231,7 +230,7 @@ async function applyView(v) {
     sfx.throwDice();
     const power = v.turn.power ?? 0.5;
     setTimeout(() => sfx.diceLand(power), 500 + power * 500);
-    await scene.rollDice(v.turn.dice, power);
+    await scene.rollDice(v.turn.dice, power, v.players.find((x) => x.id === v.turn.pid).pos);
     const [a, b] = v.turn.dice;
     const stillJailed = v.turn.stage === 'end' && v.players.find((x) => x.id === v.turn.pid).jail > 0 && !v.turn.pending;
     state.result = { a, b, total: a + b, doubles: a === b, pid: v.turn.pid, kind: v.turn.pending ? v.turn.pending.kind : stillJailed ? 'jailed' : null, seq: v.rollSeq };
@@ -244,6 +243,7 @@ async function applyView(v) {
     state.animating = 'move';
     state.result = null;
     render();
+    scene.hideDice();
     const pid = v.trace.pid;
     const segs = v.trace.segs;
     let hop = 0;
@@ -412,19 +412,16 @@ function topButtons() {
   const r = state.room;
   const isHost = r && r.hostId === state.me;
   const v = state.view;
+  // Kept to one row: everything else (leave, properties, sound, room code) lives in the ☰ menu.
   return `<div class="topbar">
-    <button class="btn icon" data-cmd="leave" title="Leave">⬅</button>
-    ${v ? logo('mini') : ''}
-    ${r ? `<span class="code small-code">${r.code}</span>` : ''}
-    ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
-    ${v && v.pot ? `<span class="chip">☕ Pot ${$m(v.pot)}</span>` : ''}
-    ${v && v.overtime ? '<span class="chip overtime">⏱️ OVERTIME · rents ×2</span>' : ''}
-    <div class="spacer"></div>
-    ${v ? `<button class="btn icon" data-cmd="drawer" data-value="props" title="Your properties">🏠</button>
-      <button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
-    <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
-    <button class="btn icon" data-cmd="sound" title="Sound">${sfx.muted ? '🔇' : '🔊'}</button>
     <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">☰</button>
+    ${v ? logo('mini') : `<button class="btn icon" data-cmd="leave" title="Leave">⬅</button>`}
+    ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
+    ${v && v.pot ? `<span class="chip">☕ ${$m(v.pot)}</span>` : ''}
+    ${v && v.overtime ? '<span class="chip overtime">⏱️ OVERTIME ×2</span>' : ''}
+    <div class="spacer"></div>
+    ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
+    <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>`;
 }
 function renderTopButtons() { if (patch('top', topButtons())) return; const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
@@ -435,7 +432,7 @@ function playersBar(v) {
   v.board.forEach((sp, i) => { if (sp.group) (groups[sp.group] = groups[sp.group] || []).push(i); });
   const transits = v.board.map((sp, i) => (sp.type === 'transit' ? i : -1)).filter((i) => i >= 0);
   const utils = v.board.map((sp, i) => (sp.type === 'utility' ? i : -1)).filter((i) => i >= 0);
-  return `<div class="pbar">${v.players.map((p) => {
+  return `<div class="pbar n${Math.min(v.players.length, 5)}">${v.players.map((p) => {
     // One column per set, one slot per street, lit in the set's colour when this player owns it.
     const cols = [...GROUP_ORDER.map((g) => ({ ids: groups[g], color: v.board[groups[g][0]].color })), { ids: transits.slice(0, 2), color: '#f4f6ff' }, { ids: transits.slice(2), color: '#f4f6ff', all: transits }, { ids: utils, color: '#7fe3ff' }];
     const grid = cols.map((c) => {
@@ -447,7 +444,7 @@ function playersBar(v) {
       }).join('')}</span>`;
     }).join('');
     const turn = v.turn.pid === p.id && !v.over;
-    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}">
+    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}" data-cmd="drawer" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}">
       ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}
       <div class="avatar">${TOKEN_EMOJI[kindOf(p.id)]}</div>
       <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>
@@ -649,6 +646,16 @@ function renderDrawerHtml() {
       <form class="row" data-form="chat"><input id="chat-input" maxlength="300" placeholder="Say something…" autocomplete="off" style="flex:1"><button class="btn">SEND</button></form>`;
   } else if (state.drawer === 'log' && v) {
     body = `<div class="pc-title">📜 WHAT HAPPENED</div><div class="log">${v.log.slice().reverse().map((l) => `<div>${esc(l.text)}</div>`).join('')}</div>`;
+  } else if (state.drawer && state.drawer.startsWith('player:') && v && P(state.drawer.slice(7))) {
+    const pid = state.drawer.slice(7);
+    const p = P(pid);
+    const theirs = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === pid).sort((a, b) => a - b);
+    body = `<div class="pc-title"><span class="avatar sm" style="--c:${p.color}">${TOKEN_EMOJI[kindOf(pid)]}</span> ${esc(nameOf(pid).toUpperCase())}</div>
+      <div class="row"><b class="big-money">${p.bankrupt ? '💀 OUT' : $m(p.money)}</b><span class="muted small">worth ${$m(p.worth)}</span><span class="spacer"></span>
+        ${!p.bankrupt && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn small" data-cmd="trade" data-value="${pid}">🤝 Trade</button>` : ''}</div>
+      ${theirs.length ? theirs.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
+        return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''}" data-cmd="select" data-value="${i}" style="--c:${sp.color || '#5b6478'}"><span class="sw"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
+        : '<p class="muted">No properties yet.</p>'}`;
   } else if (state.drawer === 'props' && v) {
     const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === state.me).sort((a, b) => a - b);
     body = `<div class="pc-title">🏠 YOUR PROPERTIES</div>${mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
@@ -678,6 +685,10 @@ function renderDrawerHtml() {
     const time = localStorage.getItem('cf_time') || 'day';
     const seg = (cmd, opts, cur) => `<div class="seg">${opts.map(([val, label]) => `<button class="btn small ${cur === val ? 'gold' : ''}" data-cmd="${cmd}" data-value="${val}">${label}</button>`).join('')}</div>`;
     body = `<div class="pc-title">☰ MENU</div>
+      <div class="row menu-quick">${v ? '<button class="btn small" data-cmd="drawer" data-value="props">🏠 My properties</button>' : ''}
+        <button class="btn small" data-cmd="sound">${sfx.muted ? '🔇 Sound off' : '🔊 Sound on'}</button>
+        ${state.room ? `<button class="btn small" data-cmd="copy-invite">🔗 Invite · ${state.room.code}</button>` : ''}
+        <button class="btn small danger" data-cmd="leave">⬅ Leave</button></div>
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
       <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
@@ -776,6 +787,11 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'leave': go('/tycoon'); break;
+    case 'copy-invite': {
+      const link = `${location.origin}/tycoon/room/${state.room.code}`;
+      (navigator.share ? navigator.share({ title: 'The 6ix Tycoon', url: link }) : navigator.clipboard.writeText(link).then(() => toast('Invite link copied!'))).catch(() => {});
+      break;
+    }
     case 'copy': {
       const url = `${location.origin}/tycoon/room/${state.room.code}`;
       try { await navigator.clipboard.writeText(url); toast('Invite link copied!'); } catch { prompt('Copy this link:', url); }
@@ -824,7 +840,7 @@ function canRoll() {
 function startCharge() {
   if (state.charging || !canRoll()) return;
   state.charging = { start: performance.now(), power: 0 };
-  scene.holdDice(true, 0);
+  scene.holdDice(true, 0, P(state.me).pos);
   sfx.startRattle();
   const loop = () => {
     if (!state.charging) return;

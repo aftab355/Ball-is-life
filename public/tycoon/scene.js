@@ -157,7 +157,9 @@ function labelSprite(text, color, isMe) {
     g.fillText(text, 180, 47);
   });
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  sp.scale.set(1.2, 0.32, 1);
+  // smaller on phones so name tags don't crowd the board
+  const k = window.innerWidth < 700 ? 0.78 : 1;
+  sp.scale.set(1.2 * k, 0.32 * k, 1);
   sp.renderOrder = 10;
   return sp;
 }
@@ -856,9 +858,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const vHalf = THREE.MathUtils.degToRad(camera.fov / 2);
     const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
     const portrait = camera.aspect < 0.9;
-    const dist = Math.max(15, 6.4 / Math.tan(hHalf), 7.4 / Math.tan(vHalf));
-    const elev = THREE.MathUtils.degToRad(portrait ? 62 : 46);
-    return { pos: new THREE.Vector3(0, dist * Math.sin(elev), dist * Math.cos(elev)), target: new THREE.Vector3(0, 0, portrait ? 0.6 : 0.2) };
+    // On a tall phone screen, fit the board edge-to-edge and look down more steeply so it fills the space.
+    const dist = portrait ? Math.max(11, 5.25 / Math.tan(hHalf)) : Math.max(15, 6.4 / Math.tan(hHalf), 7.4 / Math.tan(vHalf));
+    const elev = THREE.MathUtils.degToRad(portrait ? 70 : 46);
+    return { pos: new THREE.Vector3(0, dist * Math.sin(elev), dist * Math.cos(elev)), target: new THREE.Vector3(0, 0, portrait ? 1.3 : 0.2) };
   };
   // Street-level, cinematic angle from just outside the tile.
   function tilePose(i) {
@@ -883,11 +886,20 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const overview = () => { goal = camMode === 'top' ? topPose() : overviewPose(); };
   const followOn = () => camMode === 'follow';
   const focusTile = (i, force) => { if (followOn() || force) goal = tilePose(i); };
-  // During a throw the camera dips towards the dice in the plaza.
-  const focusDice = () => {
+  // The dice are thrown where the player is (like the real thing), not in the middle of the board.
+  const sideNormal = (t) => (t.corner ? new THREE.Vector3(t.x, 0, t.z).normalize() : new THREE.Vector3(...[[0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 0]][t.side]));
+  let throwFrom = 0;
+  const focusDice = (i = throwFrom) => {
     if (!followOn()) return;
+    const a = tileInfo(i);
+    const b = tileInfo((i + 1) % 32);
+    const mid = new THREE.Vector3((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    const out = sideNormal(a.corner ? b : a);
     const portrait = camera.aspect < 0.9;
-    goal = { pos: new THREE.Vector3(-0.2, portrait ? 7.5 : 4.4, portrait ? 7.4 : 5.2), target: new THREE.Vector3(-0.2, 0.2, 1.2) };
+    goal = {
+      pos: mid.clone().addScaledVector(out, portrait ? 5.4 : 3.9).setY(portrait ? 6.6 : 3.4),
+      target: mid.clone().addScaledVector(out, 0.15).setY(0.3),
+    };
   };
 
   // ---------- dice ----------
@@ -899,37 +911,62 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     scene.add(m);
     return m;
   });
-  const DICE_REST = [new THREE.Vector3(-0.55, 0.23, 1.25), new THREE.Vector3(0.2, 0.23, 1.45)];
-  const HAND = [new THREE.Vector3(-1.7, 1.6, 3.0), new THREE.Vector3(-1.25, 1.7, 3.15)];
+  const DICE_REST = [new THREE.Vector3(), new THREE.Vector3()];
+  const HAND = [new THREE.Vector3(), new THREE.Vector3()];
+  // Held just in front of the player's piece (camera side); they land on the space ahead.
+  function placeDiceFor(i) {
+    throwFrom = i;
+    const a = tileInfo(i);
+    const outA = sideNormal(a);
+    const tanA = new THREE.Vector3(-outA.z, 0, outA.x);
+    HAND[0].set(a.x, 0, a.z).addScaledVector(outA, 1.5).addScaledVector(tanA, -0.25).setY(1.5);
+    HAND[1].set(a.x, 0, a.z).addScaledVector(outA, 1.55).addScaledVector(tanA, 0.2).setY(1.62);
+    const b = tileInfo((i + 1) % 32);
+    const outB = sideNormal(b);
+    const tanB = new THREE.Vector3(-outB.z, 0, outB.x);
+    const spread = b.corner ? 0.36 : 0.25;
+    DICE_REST[0].set(b.x, 0, b.z).addScaledVector(tanB, -spread).addScaledVector(outB, rand(-0.2, 0.05)).setY(TILE_H + 0.23);
+    DICE_REST[1].set(b.x, 0, b.z).addScaledVector(tanB, spread).addScaledVector(outB, rand(0.05, 0.3)).setY(TILE_H + 0.23);
+  }
+  placeDiceFor(0);
   let holding = false;
   // Hold to roll: the dice rattle in your hand, shaking harder as the power builds.
-  function holdDice(on, power = 0) {
+  function holdDice(on, power = 0, i = throwFrom) {
     holding = on;
     holdPower = power;
-    if (on) { dice.forEach((d, k) => { d.visible = true; d.position.copy(HAND[k]); }); focusDice(); }
+    if (on) { placeDiceFor(i); dice.forEach((d, k) => { d.visible = true; d.scale.setScalar(1); d.position.copy(HAND[k]); }); focusDice(i); }
+  }
+  // Once the piece sets off, the dice shrink away so they don't sit on the street names.
+  function hideDice() {
+    if (!dice[0].visible) return;
+    animate(350, (e) => dice.forEach((d) => d.scale.setScalar(Math.max(0.01, 1 - e)))).then(() => dice.forEach((d) => { d.visible = false; d.scale.setScalar(1); }));
   }
   let holdPower = 0;
   function setHoldPower(p) { holdPower = p; }
-  async function rollDice(values, power = 0.5) {
+  async function rollDice(values, power = 0.5, from = throwFrom) {
+    const wasHolding = holding && from === throwFrom;
     holding = false;
+    if (!wasHolding) placeDiceFor(from);
+    dice.forEach((d) => d.scale.setScalar(1));
     const pw = Math.max(0, Math.min(1, power));
     const spinMul = 0.6 + pw * 1.4;
     const spins = dice.map(() => new THREE.Vector3((3 + Math.random() * 3) * Math.PI * spinMul * (Math.random() < 0.5 ? -1 : 1), (2 + Math.random() * 2) * Math.PI * spinMul, (3 + Math.random() * 3) * Math.PI * spinMul));
     const finals = values.map((v) => { const [x, z] = FACE_UP[v]; return new THREE.Euler(x, rand(-0.6, 0.6), z, 'YXZ'); });
-    const starts = dice.map((d, k) => (d.visible && d.position.y > 0.5 ? d.position.clone() : HAND[k].clone()));
+    const starts = dice.map((d, k) => (wasHolding && d.visible && d.position.y > 0.5 ? d.position.clone() : HAND[k].clone()));
     const peak = 1.2 + pw * 3.2;
     const duration = 1000 + pw * 900;
     const bounces = 2 + pw * 2.5;
-    focusDice();
+    focusDice(from);
     dice.forEach((d) => { d.visible = true; d.rotation.order = 'YXZ'; });
     await animate(duration, (e, raw) => {
       dice.forEach((d, k) => {
         const tt = Math.min(1, raw * 1.04 + k * 0.03);
         const travel = Math.min(1, tt * 1.6);
         d.position.lerpVectors(starts[k], DICE_REST[k], 1 - (1 - travel) ** 2);
-        const arc = travel < 1 ? Math.sin(travel * Math.PI) * peak * (1 - travel * 0.4) + (starts[k].y - 0.23) * (1 - travel) : 0;
-        const bounce = travel >= 1 ? Math.abs(Math.sin(((tt - 0.625) / 0.375) * Math.PI * bounces)) * (1 - tt) * (0.4 + pw * 0.6) : 0;
-        d.position.y = 0.23 + arc + bounce;
+        const rest = DICE_REST[k].y;
+        const arc = travel < 1 ? Math.sin(travel * Math.PI) * peak * 0.6 * (1 - travel * 0.4) + (starts[k].y - rest) * (1 - travel) : 0;
+        const bounce = travel >= 1 ? Math.abs(Math.sin(((tt - 0.625) / 0.375) * Math.PI * bounces)) * (1 - tt) * (0.3 + pw * 0.5) : 0;
+        d.position.y = rest + arc + bounce;
         const left = (1 - tt) ** 2;
         d.rotation.set(finals[k].x + spins[k].x * left, finals[k].y + spins[k].y * left, finals[k].z + spins[k].z * left);
       });
@@ -1144,8 +1181,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       for (const [id, pw] of pawns) pw.active = !v.over && v.turn && v.turn.pid === id;
       layoutPawns(v.players);
     },
-    showDice(values) {
+    hideDice,
+    showDice(values, i) {
       if (!values) return;
+      if (i != null) placeDiceFor(i);
       dice.forEach((d, k) => {
         const [x, z] = FACE_UP[values[k]];
         d.rotation.order = 'YXZ';

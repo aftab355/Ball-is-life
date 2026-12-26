@@ -221,6 +221,10 @@ input:focus, select:focus { border-color: var(--gold2); }
 
 .chip.overtime { background: #e5484d; color: #fff; }
 
+.pcard { cursor: pointer; }
+.menu-quick { margin-bottom: 4px; }
+.big-money { font-size: 22px; }
+
 /* money pop-up cards */
 #moneypop { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 8; pointer-events: none; }
 .money-pop { display: flex; align-items: center; gap: 14px; min-width: 250px; padding: 12px 22px 12px 16px; border-radius: 22px; background: #fff; color: #1f2440;
@@ -265,18 +269,29 @@ input:focus, select:focus { border-color: var(--gold2); }
 .bot-tag { background: #8f6bff; color: #fff; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: .06em; }
 
 @media (max-width: 700px) {
-  .btn.icon { width: 36px; height: 36px; font-size: 15px; }
-  .topbar { gap: 4px; flex-wrap: wrap; }
+  .btn.icon { width: 38px; height: 38px; font-size: 15px; }
+  .topbar { gap: 6px; flex-wrap: nowrap; left: 8px; right: 8px; }
   .logo.mini { display: none; }
-  .pbar { justify-content: flex-start; gap: 8px; }
-  .pcard { min-width: 150px; padding: 7px 9px 7px 7px; gap: 7px; }
-  .pgrid i { width: 8px; height: 6px; }
-  .pgrid { gap: 2px; padding: 3px 4px; }
+  .chip { padding: 5px 9px; font-size: 12px; border-width: 1px; white-space: nowrap; }
+  /* players share the width instead of overflowing; compact when there are 3 or more */
+  .pbar { gap: 6px; padding: 12px 6px 0; justify-content: stretch; }
+  .pcard { flex: 1 1 0; min-width: 0; padding: 6px 8px 6px 6px; gap: 6px; border-radius: 14px; }
+  .pcard .trade-btn { display: none; }
+  .pinfo { min-width: 0; }
+  .pname { font-size: 12px; max-width: 100%; }
+  .pcard.me .pname::after { content: ''; }
+  .pgrid i { width: 7px; height: 5px; }
+  .pgrid { gap: 2px; padding: 3px 4px; margin-top: 3px; }
+  .pbar.n3 .pgrid, .pbar.n4 .pgrid, .pbar.n5 .pgrid { display: none; }
+  .pbar.n3 .avatar, .pbar.n4 .avatar, .pbar.n5 .avatar { width: 28px; height: 28px; font-size: 15px; box-shadow: 0 0 0 2px var(--c, #888); }
+  .pbar.n4 .pcard, .pbar.n5 .pcard { flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 6px 4px; }
+  .pbar.n4 .pinfo, .pbar.n5 .pinfo { width: 100%; }
+  .turn-tag { font-size: 9px; padding: 1px 7px; top: -9px; }
   .deed-card { width: 228px; }
-  .avatar { width: 36px; height: 36px; font-size: 20px; }
-  .pmoney { font-size: 17px; }
+  .avatar { width: 34px; height: 34px; font-size: 18px; }
+  .pmoney { font-size: 15px; }
   .set i { width: 4px; height: 7px; }
-  .dock { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 92px); }
+  .dock { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 86px); }
   .roll-btn { width: 96px; height: 96px; font-size: 21px; }
   .go-btn { font-size: 24px; padding: 12px 30px 14px; }
   .rc-dice { font-size: 42px; }
