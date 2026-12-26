@@ -73,6 +73,7 @@ function parseCustomCards(text) {
     if ((m = e.match(/^each\s*([+-])\s*\$?(\d+)/))) fx = m[1] === '+' ? { collectEach: Math.min(500, +m[2]) } : { payEach: Math.min(500, +m[2]) };
     else if ((m = e.match(/^([+-])\s*\$?(\d+)/))) fx = { money: (m[1] === '+' ? 1 : -1) * Math.min(2000, +m[2]) };
     else if (e === 'jail') fx = { jail: true };
+    else if (e === 'none') fx = {};
     else if ((m = e.match(/^back\s*(\d+)/))) fx = { back: Math.max(1, Math.min(12, +m[1])) };
     else if ((m = e.match(/^go\s+(.+)/))) {
       const want = m[1].trim();

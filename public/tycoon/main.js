@@ -383,9 +383,8 @@ function optionsHtml(r, isHost) {
       const val = r.options[o.key] || '';
       const count = val.split('\n').filter((l) => l.trim()).length;
       return isHost
-        ? `<label class="field"><span>${esc(o.label)}${count ? ` · ${count} card${count === 1 ? '' : 's'}` : ''}</span>
-            <textarea id="opt-${o.key}" data-option="${o.key}" rows="4" maxlength="${o.maxLength || 2000}" placeholder="${esc(o.placeholder || '')}">${esc(val)}</textarea>
-            <span class="small muted">Effects after the "|": +50 · -50 · each +20 · each -20 · jail · back 3 · go Eaton Centre. Saved on this device for your next game.</span></label>`
+        ? `<div class="field"><span>${esc(o.label)}${count ? ` · ${count} card${count === 1 ? '' : 's'}` : ''}</span><div id="card-editor-slot"></div>
+            <span class="small muted">Write what the card says, then pick what happens. Saved on this device for your next game.</span></div>`
         : (count || val === '(set)' ? `<div class="small"><span class="muted">${esc(o.label)}:</span> <b>${val === '(set)' ? 'added by the host' : `${count} card${count === 1 ? '' : 's'}`}</b></div>` : '');
     }
     const cur = o.choices.find((c) => String(c.value) === String(r.options[o.key])) || o.choices[0];
@@ -423,6 +422,25 @@ function renderWaiting() {
         ${n < 2 ? '<div class="small muted center">Waiting for at least one more tycoon. Share the invite link!</div>' : ''}`
         : '<div class="muted center">Waiting for the host to start…</div>'}
     </div></div>${renderDrawerHtml()}`;
+  mountLobbyCards(r);
+}
+
+// The card editor lives outside the redraws, so typing isn't lost when someone joins.
+let lobbyCards = null;
+function mountLobbyCards(r) {
+  const slot = document.getElementById('card-editor-slot');
+  if (!slot || !window.CardEditor) return;
+  if (!state.board) { boardReady.then(() => state.room && mountLobbyCards(state.room)); return; }
+  if (!lobbyCards || lobbyCards.code !== r.code) {
+    const el = document.createElement('div');
+    const editor = window.CardEditor.mount(el, {
+      value: r.options.customCards || '',
+      spaces: state.board.map((s) => s.name),
+      onChange: (text) => { localStorage.setItem('cf_custom_cards', text); call('room:settings', { option: { key: 'customCards', value: text } }); },
+    });
+    lobbyCards = { el, editor, code: r.code };
+  }
+  slot.appendChild(lobbyCards.el);
 }
 
 function topButtons() {

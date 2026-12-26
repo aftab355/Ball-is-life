@@ -41,6 +41,7 @@
 <body>
   <main id="app"></main>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/tycoon/card-editor.js"></script>
   <script>
     'use strict';
     const $ = (s) => document.querySelector(s);
@@ -100,8 +101,8 @@
         <div class="card"><h2>📢 ANNOUNCEMENT</h2>
           <div class="row"><input id="ann" maxlength="200" placeholder="Shows up on every player's screen" style="flex:1"><button class="go" id="send">Send to everyone</button></div><div class="msg" id="annmsg"></div></div>
         <div class="card"><h2>🎁 SURPRISE CARDS FOR EVERY GAME (THE 6IX TYCOON)</h2>
-          <p class="muted small">Added to the standard deck in every new game. One per line: <b>card text | effect</b>. Effects: +50 · -50 · each +20 (everyone pays you) · each -20 (you pay everyone) · jail · back 3 · go Eaton Centre. Without an effect, a $ amount in the text is used.</p>
-          <textarea id="cards" maxlength="6000" placeholder="Yara Yara UNC stole your court | -50&#10;Umair Hassan gave you a lift in his Prius | +50"></textarea>
+          <p class="muted small">Added to the standard deck in every new game. Write what the card says, then pick what happens.</p>
+          <div id="cards"></div>
           <div class="row" style="margin-top:8px"><button class="go" id="savecards">Save cards</button><button id="restore" style="display:none">Re-upload my saved copy</button><button id="export">Copy as code</button><span class="msg" id="cardsmsg"></span></div>
           <p class="muted small">Heads up: the free server forgets these when it restarts or redeploys. This browser keeps a copy (use "Re-upload"). To make them permanent, use "Copy as code" and paste into server/games/tycoon-cards.js on GitHub.</p></div>
         <div class="card"><h2>🎮 LIVE ROOMS</h2><div id="rooms"></div></div>`;
@@ -112,18 +113,22 @@
         $('#annmsg').textContent = r.ok ? 'Sent!' : r.error;
         if (r.ok) $('#ann').value = '';
       };
+      let editor = null;
       $('#savecards').onclick = async () => {
-        const text = $('#cards').value;
+        const text = editor ? editor.value : '';
         const r = await call('admin:cards', { token, text });
         localStorage.setItem(SAVED, text);
         $('#cardsmsg').className = r.ok ? 'msg ok' : 'msg';
         $('#cardsmsg').textContent = r.ok ? `Saved: ${r.count} card${r.count === 1 ? '' : 's'} in every new game.` : r.error;
       };
-      $('#restore').onclick = () => { $('#cards').value = localStorage.getItem(SAVED) || ''; $('#savecards').click(); };
+      $('#restore').onclick = () => { editor.set(localStorage.getItem(SAVED) || ''); $('#savecards').click(); };
       $('#export').onclick = () => {
-        const lines = $('#cards').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-          const [text, eff = ''] = l.split('|').map((x) => x.trim());
-          return `  // ${eff ? `effect: ${eff}` : 'set fx yourself'}\n  { text: ${JSON.stringify(text)}, fx: ${eff.match(/^[+-]\s*\$?\d+$/) ? `{ money: ${Number(eff.replace(/[^\d-]/g, ''))} }` : '{}'} },`;
+        const lines = editor.value.split('\n').filter(Boolean).map((l) => {
+          const c = window.CardEditor.parseLine(l);
+          const n = Number(c.amount) || 0;
+          const fx = { 'bank+': `{ money: ${n} }`, 'bank-': `{ money: -${n} }`, 'each+': `{ collectEach: ${n} }`, 'each-': `{ payEach: ${n} }`, jail: '{ jail: true }', back: `{ back: ${n} }`,
+            go: `{ moveTo: ${Math.max(0, (window.__board || []).findIndex((s) => s.name === c.space))} }`, none: '{}' }[c.type] || '{}';
+          return `  { text: ${JSON.stringify(c.text)}, fx: ${fx} },`;
         });
         navigator.clipboard.writeText(lines.join('\n')).then(() => { $('#cardsmsg').className = 'msg ok'; $('#cardsmsg').textContent = 'Copied! Paste at the end of the list in tycoon-cards.js.'; });
       };
@@ -139,7 +144,10 @@
       });
       refresh().then(() => {
         if (!data) return;
-        $('#cards').value = data.cards || '';
+        fetch('/api/tycoon/board').then((r) => r.json()).then((board) => {
+          window.__board = board;
+          editor = window.CardEditor.mount($('#cards'), { value: data.cards || '', spaces: board.map((s) => s.name) });
+        });
         const saved = localStorage.getItem(SAVED);
         if (saved && saved.trim() && !(data.cards || '').trim()) { $('#restore').style.display = ''; $('#cardsmsg').textContent = 'The server forgot your cards (it restarted). Re-upload your saved copy?'; }
       });
