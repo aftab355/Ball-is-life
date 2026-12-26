@@ -66,6 +66,11 @@ Games live in memory, but they don't disappear when the server restarts (a deplo
 
 **Set `SNAPSHOT_SECRET`** (any long random string) in the host's environment variables. Without it, the key falls back to Render's `RENDER_SERVICE_ID` (stable, but not secret), or to a random key that changes on every restart, which makes saves unusable after a restart.
 
+## Credits
+
+- 3D houses, tree parks and trucks in The 6ix Tycoon: [Kenney](https://kenney.nl) Starter Kit City Builder and Starter Kit Racing (MIT licence, notices in `public/tycoon/models/*/LICENSE.md`).
+- Fonts: Montserrat (SIL Open Font License). 3D engine: three.js (MIT).
+
 ## Limitations
 
 - State is kept in memory (with the browser-held saves above as the safety net). It runs as a single process: no horizontal scaling without a shared adapter such as Redis.

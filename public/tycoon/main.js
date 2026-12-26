@@ -692,6 +692,7 @@ function renderDrawerHtml() {
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
       <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
+      <div class="section-title">GRAPHICS</div>${seg('gfx', [['high', '✨ High'], ['balanced', '⚖️ Balanced'], ['fast', '⚡ Fast']], scene.quality)}
       <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
       ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button>
         ${state.room.players.filter((p) => !p.connected && !p.bot && p.inGame && P(p.id) && !P(p.id).bankrupt).map((p) => `<div class="row"><span class="small">😴 ${esc(p.name)} is away</span><span class="spacer"></span><button class="btn small danger" data-cmd="remove-player" data-value="${p.id}">Remove from game</button></div>`).join('')}
@@ -815,6 +816,7 @@ document.addEventListener('click', async (e) => {
     }
     case 'cam': scene.setCamMode(val); renderDrawer(); break;
     case 'time': scene.setTime(val); renderDrawer(); break;
+    case 'gfx': scene.setQuality(val); renderDrawer(); break;
     case 'sound': sfx.toggle(); renderTopButtons(); break;
     case 'remove-player': if (confirm(`Remove ${nameOf(val)} from the game? Their streets go back to the bank.`)) call('room:kick', { id: val }); break;
     case 'add-bot': call('room:addBot', { level: (document.getElementById('bot-level') || {}).value || 'normal' }); break;

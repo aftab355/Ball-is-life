@@ -3,6 +3,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { HorizontalTiltShiftShader } from 'three/addons/shaders/HorizontalTiltShiftShader.js';
+import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftShader.js';
+import { VignetteShader } from 'three/addons/shaders/VignetteShader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const TILE_H = 0.16;
@@ -177,7 +187,7 @@ PEWTER_DARK.userData.keep = true;
 // phones don't slowly fill graphics memory. Cached textures (keepMaps) and shared materials stay.
 function disposeTree(root, keepMaps = false) {
   root.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose();
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of mats) {
       if (m.userData && m.userData.keep) continue;
@@ -699,7 +709,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     t.houses.forEach((h) => { t.lot.remove(h); disposeTree(h); });
     t.houses = [];
     if (!n) return;
-    const pieces = n === 5 ? [makeHotel(color)] : Array.from({ length: n }, (_, k) => makeTownhouse(color, k));
+    const pieces = n === 5 ? [makeHotel(color)] : Array.from({ length: n }, (_, k) => (houseModels ? makeModelHouse(k, i) : makeTownhouse(color, k)));
     const spots = n === 5 ? [[0, 0]] : [[-0.2, -0.12], [0.2, -0.12], [-0.2, 0.22], [0.2, 0.22]];
     pieces.forEach((h, k) => {
       h.position.set(spots[k][0] * t.info.w, 0.03, spots[k][1]);
@@ -1064,14 +1074,61 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   });
 
   // ---------- loop ----------
+  // ---------- post-processing: the "miniature board game" look ----------
+  // high: smooth edges (MSAA), tilt-shift depth of field, soft bloom, vignette.
+  // balanced (phones): tilt-shift, vignette, FXAA. fast: plain rendering.
+  let quality = localStorage.getItem('cf_gfx') || (light ? 'balanced' : 'high');
+  let composer = null;
+  let tilt = null;
+  let fxaa = null;
+  function buildComposer() {
+    if (composer) { composer.dispose(); composer = null; }
+    tilt = fxaa = null;
+    if (quality === 'fast') return;
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    const target = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: quality === 'high' ? 4 : 0 });
+    composer = new EffectComposer(renderer, target);
+    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setSize(w, h);
+    composer.addPass(new RenderPass(scene, camera));
+    const hT = new ShaderPass(HorizontalTiltShiftShader);
+    const vT = new ShaderPass(VerticalTiltShiftShader);
+    composer.addPass(hT);
+    composer.addPass(vT);
+    tilt = [hT, vT];
+    if (quality === 'high') composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.35, 0.95));
+    const vig = new ShaderPass(VignetteShader);
+    vig.uniforms.offset.value = 0.95;
+    vig.uniforms.darkness.value = 1.05;
+    composer.addPass(vig);
+    composer.addPass(new OutputPass());
+    if (quality !== 'high') { fxaa = new ShaderPass(FXAAShader); composer.addPass(fxaa); }
+    sizePost(w, h);
+  }
+  function sizePost(w, h) {
+    if (!composer) return;
+    composer.setSize(w, h);
+    const pr = renderer.getPixelRatio();
+    if (tilt) {
+      // focus band across the middle of the screen, blurring towards the top and bottom edges
+      tilt[0].uniforms.h.value = 1.5 / (w * pr);
+      tilt[1].uniforms.v.value = 1.5 / (h * pr);
+      tilt[0].uniforms.r.value = 0.5;
+      tilt[1].uniforms.r.value = camera.aspect < 0.9 ? 0.52 : 0.48;
+    }
+    if (fxaa) fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
+  }
   function resize() {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    sizePost(w, h);
   }
   window.addEventListener('resize', resize);
+  buildComposer();
   resize();
   goal = overviewPose();
   let last = performance.now();
@@ -1119,8 +1176,90 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     }
     controls.update();
     updateFloats(now);
-    renderer.render(scene, camera);
+    if (composer) composer.render(dt); else renderer.render(scene, camera);
   });
+
+  // ---------- real 3D models (Kenney city & racing kits, MIT licence: see models/*/LICENSE.md) ----------
+  // Loaded in the background; until they arrive (or if they can't), the built-in shapes stand in.
+  let houseModels = null;
+  const MODEL_FILES = {
+    houseA: 'city/building-small-a', houseB: 'city/building-small-b', houseC: 'city/building-small-c', houseD: 'city/building-small-d',
+    garage: 'city/building-garage', trees: 'city/grass-trees', treesTall: 'city/grass-trees-tall',
+    truckR: 'racing/vehicle-truck-red', truckG: 'racing/vehicle-truck-green', truckY: 'racing/vehicle-truck-yellow', truckP: 'racing/vehicle-truck-purple',
+  };
+  const loaded = {};
+  const gltfLoader = new GLTFLoader();
+  // One mesh per city model: bake its transform and centre it on its footprint, base at y = 0.
+  function bakedMesh(root) {
+    root.updateMatrixWorld(true);
+    let mesh = null;
+    root.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
+    const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+    mesh.material.userData.keep = true;
+    return { geo, mat: mesh.material, size: bb.getSize(new THREE.Vector3()) };
+  }
+  function makeModelHouse(k, i) {
+    const kinds = ['houseA', 'houseD', 'houseA', 'houseD'];
+    const m = houseModels[kinds[(k + i) % kinds.length]];
+    const mesh = new THREE.Mesh(m.geo, m.mat);
+    mesh.scale.setScalar(0.36);
+    mesh.rotation.y = Math.PI; // front door towards the street
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.userData.sharedGeo = true;
+    const g = new THREE.Group();
+    g.add(mesh);
+    return g;
+  }
+  function upgradeCity() {
+    if (!loaded.houseA) return;
+    houseModels = {};
+    for (const k of ['houseA', 'houseB', 'houseC', 'houseD', 'garage', 'trees', 'treesTall']) if (loaded[k]) houseModels[k] = bakedMesh(loaded[k]);
+    // owned streets get the real houses
+    tiles.forEach((t, i) => { if (t.bcount > 0 && t.bcount < 5) { const n = t.bcount; const color = t.bkey.split('|')[1]; t.bkey = null; setBuildings(i, n, color); } });
+    // a neighbourhood between the ring road and the skyline, replacing the ring of round trees
+    const hide = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let k = 0; k < 40; k++) { trunks.setMatrixAt(k, hide); leaves.setMatrixAt(k * 2, hide); leaves.setMatrixAt(k * 2 + 1, hide); }
+    trunks.instanceMatrix.needsUpdate = true; leaves.instanceMatrix.needsUpdate = true;
+    const plan = { houseA: [], houseB: [], houseC: [], houseD: [], garage: [], trees: [], treesTall: [] };
+    const cycle = ['houseA', 'trees', 'houseB', 'houseD', 'treesTall', 'houseC', 'garage', 'houseA', 'trees', 'houseD'];
+    for (let k = 0; k < 40; k++) {
+      const side = Math.floor(k / 10);
+      const t = -7 + (k % 10) * 1.55;
+      const [x, z] = [[t, 7.75], [-7.75, t], [t, -7.75], [7.75, t]][side];
+      const kind = cycle[(k * 7 + side * 3) % cycle.length];
+      if (!houseModels[kind]) continue;
+      plan[kind].push({ x, z, rot: [Math.PI, Math.PI / 2, 0, -Math.PI / 2][side] });
+    }
+    const m4b = new THREE.Matrix4();
+    for (const [kind, spots] of Object.entries(plan)) {
+      if (!spots.length) continue;
+      const m = houseModels[kind];
+      const inst = new THREE.InstancedMesh(m.geo, m.mat, spots.length);
+      inst.castShadow = true; inst.receiveShadow = true;
+      const scale = kind.startsWith('trees') ? 1.35 : 1.15;
+      spots.forEach((sp, k) => {
+        m4b.compose(new THREE.Vector3(sp.x, -0.3, sp.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), sp.rot), new THREE.Vector3(scale, scale, scale));
+        inst.setMatrixAt(k, m4b);
+      });
+      scene.add(inst);
+    }
+    // trucks instead of the toy cars on the ring road
+    const trucks = ['truckR', 'truckY', 'truckG', 'truckP'].filter((k) => loaded[k]);
+    if (trucks.length) cars.forEach((c, k) => {
+      c.children.forEach((ch) => { ch.visible = false; });
+      const truck = loaded[trucks[k % trucks.length]].clone();
+      truck.scale.setScalar(0.19);
+      truck.rotation.y = Math.PI / 2;
+      truck.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material.userData.keep = true; } });
+      c.add(truck);
+    });
+  }
+  Promise.all(Object.entries(MODEL_FILES).map(([name, file]) => new Promise((res) => {
+    gltfLoader.load(`/tycoon/models/${file}.glb`, (g) => { loaded[name] = g.scene; res(); }, undefined, () => res());
+  }))).then(upgradeCity).catch((e) => console.warn('models', e));
 
   function reset() {
     for (const pw of pawns.values()) { scene.remove(pw.group); disposeTree(pw.group); }
@@ -1146,6 +1285,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (on) goal = { pos: new THREE.Vector3(0, 9, 17), target: new THREE.Vector3(0, 0.5, 0) };
     },
     get camMode() { return camMode; },
+    get quality() { return quality; },
+    setQuality(q) { quality = q; localStorage.setItem('cf_gfx', q); buildComposer(); },
     setCamMode(m) { camMode = m; localStorage.setItem('cf_cam', m); goal = m === 'top' ? topPose() : m === 'follow' ? goal : null; if (m !== 'free') overview(); },
     get follow() { return camMode === 'follow'; },
     focusPlayer(pid) { const pw = pawns.get(pid); if (pw) focusTile(pw.pos, true); },
