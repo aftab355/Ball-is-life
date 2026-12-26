@@ -596,7 +596,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
         }
       }
       scene.add(group);
-      tiles.push({ group, top, topMat, info, sp, lot, sign, flag: null, houses: [], strip: null });
+      tiles.push({ group, top, topMat, info, sp, lot, sign, flag: null, houses: [], strip: null, ownerKey: null });
       tileTops.push(top);
     });
   }
@@ -670,42 +670,84 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     });
     if (grew) flash(i, '#7dffb3');
   }
-  function setOwner(i, color, mortgaged) {
+  // Ownership: the tile takes on the owner's colour, a name plate with their piece and name
+  // covers the price, and their flag flies on the lot.
+  const plateTex = {};
+  function plateTexture(o, mortgaged) {
+    const key = `${o.name}|${o.color}|${o.emoji}|${mortgaged ? 1 : 0}`;
+    if (plateTex[key]) return plateTex[key];
+    plateTex[key] = canvasTex(320, 128, (g, W, H) => {
+      g.fillStyle = mortgaged ? '#8a8f9c' : o.color;
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(0, 0, W, 10);
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.arc(58, H / 2, 42, 0, Math.PI * 2); g.fill();
+      g.font = `56px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(o.emoji, 58, H / 2 + 4);
+      g.textAlign = 'left';
+      const name = o.name.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '').toUpperCase();
+      let size = 44;
+      g.font = `700 ${size}px ${FONT}`;
+      while (g.measureText(name).width > W - 122 && size > 22) { size -= 2; g.font = `700 ${size}px ${FONT}`; }
+      g.fillStyle = '#ffffff';
+      g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowOffsetY = 3;
+      g.fillText(name, 112, mortgaged ? H / 2 - 14 : H / 2 + 3);
+      if (mortgaged) { g.shadowOffsetY = 0; g.font = `700 22px ${FONT}`; g.fillText('MORTGAGED', 112, H / 2 + 26); }
+    }, renderer);
+    return plateTex[key];
+  }
+  const WHITE = new THREE.Color('#ffffff');
+  function setOwner(i, o, mortgaged) {
     const t = tiles[i];
-    if (color && !t.strip) {
-      t.strip = new THREE.Mesh(new THREE.BoxGeometry(t.info.w * 0.86, 0.05, 0.14), std(color, { emissive: color, emissiveIntensity: 0.3 }));
-      t.strip.position.set(0, TILE_H / 2 + 0.03, t.info.d / 2 - 0.1);
-      t.group.add(t.strip);
-      t.strip.scale.set(0.01, 1, 1);
-      animate(500, (e) => t.strip.scale.set(Math.max(0.01, e), 1, 1), easeOutBack);
-      if (t.lot) {
-        if (t.sign) t.sign.visible = false;
-        const flag = new THREE.Group();
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.6), std('#ffffff', { metalness: 0.6 }));
-        pole.position.y = 0.3;
-        const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.15), std(color, { side: THREE.DoubleSide }));
-        cloth.geometry.translate(0.12, 0, 0);
-        cloth.position.set(0, 0.52, 0);
-        flag.add(pole, cloth);
-        flag.position.set(t.info.w * 0.36, 0.03, 0.32);
-        flag.traverse((m) => { m.castShadow = true; });
-        flag.userData.cloth = cloth;
-        t.lot.add(flag);
-        t.flag = flag;
-        flag.scale.setScalar(0.01);
-        animate(600, (e) => flag.scale.setScalar(Math.max(0.01, e)), easeOutBack);
-      }
-      flash(i, color);
-    } else if (!color && t.strip) {
-      t.group.remove(t.strip); t.strip = null;
-      if (t.flag) { t.lot.remove(t.flag); t.flag = null; }
+    const key = o ? `${o.id}|${o.name}|${o.color}|${mortgaged ? 1 : 0}` : null;
+    if (key === t.ownerKey) return;
+    const isNew = o && (!t.ownerKey || t.ownerKey.split('|')[0] !== o.id);
+    t.ownerKey = key;
+    if (t.strip) { t.group.remove(t.strip); t.strip = null; }
+    if (t.flag) { t.lot.remove(t.flag); t.flag = null; }
+    if (!o) {
       if (t.sign) t.sign.visible = true;
+      t.topMat.color.set('#ffffff');
+      return;
     }
-    if (t.strip && color) {
-      t.strip.material.color.set(color); t.strip.material.emissive.set(color);
-      if (t.flag) t.flag.userData.cloth.material.color.set(mortgaged ? '#888888' : color);
+    // name plate over the price
+    const pw = t.info.w - 0.12;
+    const pd = Math.min(0.42, t.info.d * 0.27);
+    const plate = new THREE.Group();
+    const slab = new THREE.Mesh(new RoundedBoxGeometry(pw, 0.05, pd, 2, 0.02), std(mortgaged ? '#8a8f9c' : o.color, { roughness: 0.4 }));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(pw - 0.03, pd - 0.03).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: plateTexture(o, mortgaged), roughness: 0.45 }));
+    face.position.y = 0.026;
+    slab.castShadow = true;
+    plate.add(slab, face);
+    plate.position.set(0, TILE_H / 2 + 0.03, t.info.d / 2 - 0.05 - pd / 2);
+    t.group.add(plate);
+    t.strip = plate;
+    // the whole tile tinted in the owner's colour
+    t.topMat.color.copy(WHITE).lerp(new THREE.Color(mortgaged ? '#9a9a9a' : o.color), mortgaged ? 0.55 : 0.32);
+    // flag on the lot
+    if (t.lot) {
+      if (t.sign) t.sign.visible = false;
+      const flag = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.85), std('#ffffff', { metalness: 0.6 }));
+      pole.position.y = 0.425;
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.22), std(mortgaged ? '#888888' : o.color, { side: THREE.DoubleSide }));
+      cloth.geometry.translate(0.18, 0, 0);
+      cloth.position.set(0, 0.72, 0);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), std('#ffd23f', { metalness: 0.5 }));
+      knob.position.y = 0.86;
+      flag.add(pole, cloth, knob);
+      flag.position.set(t.info.w * 0.36, 0.03, 0.32);
+      flag.traverse((m) => { m.castShadow = true; });
+      flag.userData.cloth = cloth;
+      t.lot.add(flag);
+      t.flag = flag;
     }
-    t.topMat.color.set(mortgaged ? '#9a9a9a' : '#ffffff');
+    if (isNew) {
+      plate.scale.setScalar(0.01);
+      animate(550, (e) => plate.scale.setScalar(Math.max(0.01, e)), easeOutBack);
+      if (t.flag) { t.flag.scale.setScalar(0.01); animate(650, (e) => t.flag && t.flag.scale.setScalar(Math.max(0.01, e)), easeOutBack); }
+      flash(i, o.color);
+    }
   }
 
   // ---------- pawns ----------
@@ -1053,8 +1095,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       syncPawns(v.players, meId, nameOf);
       v.board.forEach((sp, i) => {
         if (!['prop', 'transit', 'utility'].includes(sp.type)) return;
-        const o = v.owner[i] && v.players.find((p) => p.id === v.owner[i]);
-        setOwner(i, o ? o.color : null, !!v.mortgaged[i]);
+        const idx = v.players.findIndex((p) => p.id === v.owner[i]);
+        const o = v.owner[i] && idx >= 0 ? v.players[idx] : null;
+        setOwner(i, o ? { id: o.id, color: o.color, name: nameOf(o.id), emoji: TOKEN_EMOJI[TOKEN_KINDS[idx % TOKEN_KINDS.length]] } : null, !!v.mortgaged[i]);
         if (sp.type === 'prop') setBuildings(i, v.houses[i] || 0, o ? o.color : '#888');
       });
       for (const [id, pw] of pawns) pw.active = !v.over && v.turn && v.turn.pid === id;

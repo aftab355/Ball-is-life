@@ -63,6 +63,37 @@ function nextRibbon() {
   setTimeout(nextRibbon, 1900);
 }
 // Turn new log lines into big moments.
+// ---------- money pop-up cards ----------
+// Taxes, rent, Payday and card cash pop up as a big card, so nobody misses money changing hands.
+const $money = document.createElement('div');
+$money.id = 'moneypop';
+document.body.appendChild($money);
+const moneyQueue = [];
+let moneyBusy = false;
+function moneyPop(e) {
+  moneyQueue.push(e);
+  if (moneyQueue.length > 4) moneyQueue.splice(0, moneyQueue.length - 4);
+  if (!moneyBusy) nextMoney();
+}
+function nextMoney() {
+  const e = moneyQueue.shift();
+  if (!e) { moneyBusy = false; $money.innerHTML = ''; return; }
+  moneyBusy = true;
+  const dur = moneyQueue.length ? 1800 : 2600;
+  const mine = e.from === state.me || e.to === state.me;
+  // Red when money leaves the person named first (you, or whoever paid); green when it arrives.
+  const cls = e.from === state.me ? 'loss' : e.to === state.me ? 'gain' : e.from ? 'loss' : 'gain';
+  const why = e.why.replace(/^(a|the) /, '');
+  const label = e.from === state.me ? (e.to ? `You paid ${nameOf(e.to)}` : 'You paid')
+    : e.to === state.me ? (e.from ? `${nameOf(e.from)} paid you` : 'You collected')
+      : e.from ? `${nameOf(e.from)} paid${e.to ? ` ${nameOf(e.to)}` : ''}` : `${nameOf(e.to)} collected`;
+  $money.innerHTML = `<div class="money-pop ${cls} ${mine ? '' : 'other'}" style="--d:${dur}ms">
+    <div class="mp-icon">${e.icon || '💵'}</div><div class="mp-body"><div class="mp-label">${esc(label)}</div>
+    <div class="mp-amount">${cls === 'loss' ? '−' : '+'}${$m(e.amount)}</div>
+    <div class="mp-why">${esc(why.charAt(0).toUpperCase() + why.slice(1))}</div></div></div>`;
+  setTimeout(nextMoney, dur);
+}
+
 function ribbonsFor(entries) {
   const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
   const picks = [];
@@ -175,18 +206,37 @@ async function applyView(v) {
     state.result = null;
     render();
     const pid = v.trace.pid;
+    const segs = v.trace.segs;
     let hop = 0;
-    for (const seg of v.trace.segs) {
+    for (let k = 0; k < segs.length; k++) {
+      const seg = segs[k];
       const n = seg.walk || seg.back;
       if (n) {
-        await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (k, total) => {
+        await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (step, total) => {
           sfx.hop(hop++);
-          if (total - k > 0) scene.float(pid, String(total - k), '#ffe27a', 'count');
+          if (total - step > 0) scene.float(pid, String(total - step), '#ffe27a', 'count');
         });
       } else if (seg.jump != null) { sfx.jail(); await scene.jump(pid, seg.jump); }
+      else if (seg.card) {
+        // Stop on the Surprise space, show the card, and only then make the move it causes.
+        const more = k < segs.length - 1;
+        sfx.land();
+        scene.flash(seg.at);
+        sfx.card();
+        const c = { text: seg.card, pid, n: seg.n };
+        state.card = c;
+        state.cardN = seg.n;
+        state.cardPause = true;
+        render();
+        await scene.sleep(3200);
+        state.cardPause = false;
+        if (state.card === c) state.card = null;
+        render();
+        if (more) await scene.sleep(300);
+      }
     }
     const p = v.players.find((x) => x.id === pid);
-    if (p && v.trace.segs.length) {
+    if (p && segs.length && !segs[segs.length - 1].card) {
       sfx.land();
       scene.flash(p.pos);
       const sp = v.board[p.pos];
@@ -199,16 +249,18 @@ async function applyView(v) {
   for (const p of v.players) {
     const before = prev.players.find((x) => x.id === p.id);
     if (!before) continue;
-    const passed = v.trace && v.trace.seq !== prev.rollSeq && v.trace.pid === p.id
+    const passed = v.trace && v.moveSeq !== prev.moveSeq && v.trace.pid === p.id
       ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * 200 : 0;
     const delta = p.money - before.money - passed;
     if (delta) scene.float(p.id, `${delta > 0 ? '+' : '−'}${$m(Math.abs(delta))}`, delta > 0 ? '#3ecf8e' : '#ff6b6b');
     if (p.id === state.me && delta > 0) sfx.cash();
     if (p.id === state.me && delta < 0) sfx.pay();
   }
+  const lastCash = prev.cash && prev.cash.length ? prev.cash[prev.cash.length - 1].n : 0;
+  (v.cash || []).filter((e) => e.n > lastCash).forEach(moneyPop);
   const lastN = prev.log.length ? prev.log[prev.log.length - 1].n : 0;
   ribbonsFor(v.log.filter((l) => l.n > lastN));
-  if (v.lastCard && (!prev.lastCard || v.lastCard.n !== prev.lastCard.n)) {
+  if (v.lastCard && (!prev.lastCard || v.lastCard.n !== prev.lastCard.n) && v.lastCard.n !== state.cardN) {
     const c = v.lastCard;
     state.card = c;
     setTimeout(() => { if (state.card === c) { state.card = null; render(); } }, 5000);
@@ -228,7 +280,8 @@ async function applyView(v) {
 // Money counters roll up and down like a game score.
 function tickMoney() {
   const v = state.view;
-  if (v) {
+  // Balances wait until the piece has landed, so the card or money pop-up isn't spoiled.
+  if (v && state.animating !== 'move') {
     for (const p of v.players) {
       const cur = state.money[p.id] ?? p.money;
       if (cur === p.money) continue;
@@ -340,25 +393,57 @@ function renderTopButtons() { const tb = document.querySelector('.topbar'); if (
 function playersBar(v) {
   const groups = {};
   v.board.forEach((sp, i) => { if (sp.group) (groups[sp.group] = groups[sp.group] || []).push(i); });
+  const transits = v.board.map((sp, i) => (sp.type === 'transit' ? i : -1)).filter((i) => i >= 0);
+  const utils = v.board.map((sp, i) => (sp.type === 'utility' ? i : -1)).filter((i) => i >= 0);
   return `<div class="pbar">${v.players.map((p) => {
-    const sets = GROUP_ORDER.map((g) => `<span class="set">${groups[g].map((i) => `<i style="${v.owner[i] === p.id ? `background:${v.board[i].color};border-color:${v.board[i].color}` : ''}"></i>`).join('')}</span>`).join('');
-    const extras = v.board.map((sp, i) => (v.owner[i] === p.id && (sp.type === 'transit' || sp.type === 'utility') ? sp.icon : '')).join('');
+    // One column per set, one slot per street, lit in the set's colour when this player owns it.
+    const cols = [...GROUP_ORDER.map((g) => ({ ids: groups[g], color: v.board[groups[g][0]].color })), { ids: transits.slice(0, 2), color: '#f4f6ff' }, { ids: transits.slice(2), color: '#f4f6ff', all: transits }, { ids: utils, color: '#7fe3ff' }];
+    const grid = cols.map((c) => {
+      const full = (c.all || c.ids).every((i) => v.owner[i] === p.id);
+      return `<span class="col ${full ? 'full' : ''}" style="--g:${c.color}">${c.ids.map((i) => {
+        const own = v.owner[i] === p.id;
+        const h = v.houses[i] || 0;
+        return `<i class="${own ? 'own' : ''}${own && v.mortgaged[i] ? ' mort' : ''}${own && h ? (h === 5 ? ' hotel' : ' house') : ''}" data-cmd="select" data-value="${i}" title="${esc(v.board[i].name)}"></i>`;
+      }).join('')}</span>`;
+    }).join('');
     const turn = v.turn.pid === p.id && !v.over;
     return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}">
       ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}
       <div class="avatar">${TOKEN_EMOJI[kindOf(p.id)]}</div>
       <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>
         <div class="pmoney" data-money="${p.id}">${p.bankrupt ? '💀 OUT' : $m(state.money[p.id] ?? p.money)}</div>
-        <div class="sets">${sets}<span class="extras">${extras}</span></div></div>
+        <div class="pgrid">${grid}</div></div>
       ${!p.bankrupt && p.id !== state.me && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn tiny trade-btn" data-cmd="trade" data-value="${p.id}" title="Trade">🤝</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
 
 const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-function deedMini(sp) {
-  return `<div class="deed-mini" style="--c:${sp.color || '#5b6478'}"><div class="dm-head">${sp.color ? 'TITLE DEED' : esc(sp.icon || '')}</div><div class="dm-name">${esc(sp.name)}</div>
-    <div class="dm-rent">${sp.type === 'prop' ? `Rent ${$m(sp.rents[0])} · Hotel ${$m(sp.rents[5])}` : sp.type === 'transit' ? 'Transit · rent $25–$200' : 'Utility · dice × 4 or × 10'}</div></div>`;
+// A full title deed, like the card you'd hold: the set it belongs to, every rent and what you'd own.
+function deedCard(v, i) {
+  const sp = v.board[i];
+  const set = v.board.map((b, j) => j).filter((j) => (sp.group ? v.board[j].group === sp.group : v.board[j].type === sp.type));
+  const mineIn = set.filter((j) => v.owner[j] === state.me).length;
+  const slots = set.map((j) => {
+    const o = v.owner[j] && P(v.owner[j]);
+    return `<i class="${j === i ? 'this' : ''}" style="${o ? `background:${o.color}` : ''}" title="${esc(v.board[j].name)}${o ? ` · ${esc(nameOf(o.id))}` : ''}"></i>`;
+  }).join('');
+  let rows = '';
+  if (sp.type === 'prop') {
+    const lbl = ['Rent', '1 house', '2 houses', '3 houses', '4 houses', 'Hotel'];
+    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div class="${k ? '' : 'base'}"><span>${lbl[k]}</span><b>${$m(r)}</b></div>`).join('')}</div>
+      <div class="dc-foot">Houses ${$m(sp.house)} each · a full set doubles the base rent</div>`;
+  } else if (sp.type === 'transit') {
+    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div><span>${k + 1} stop${k ? 's' : ''}</span><b>${$m(r)}</b></div>`).join('')}</div>`;
+  } else if (sp.type === 'utility') {
+    rows = '<div class="dc-rents two"><div><span>1 utility</span><b>dice × 4</b></div><div><span>Both</span><b>dice × 10</b></div></div>';
+  }
+  const setName = sp.group ? `${sp.group.toUpperCase()} SET` : sp.type === 'transit' ? 'TRANSIT' : 'UTILITIES';
+  return `<div class="deed-card" style="--c:${sp.color || '#5b6478'}">
+    <div class="dc-head"><div class="dc-label">${sp.color ? 'TITLE DEED' : esc(sp.icon || '')}</div><div class="dc-name">${esc(sp.name)}</div></div>
+    <div class="dc-set"><span>${setName}</span><span class="dc-slots">${slots}</span><span class="dc-mine">you own ${mineIn}/${set.length}</span></div>
+    ${rows}
+    <div class="dc-price"><span>Price <b>${$m(sp.price)}</b></span><span>Mortgage <b>${$m(sp.price / 2)}</b></span></div></div>`;
 }
 
 function actionDock(v) {
@@ -379,11 +464,20 @@ function actionDock(v) {
   if (v.auction) {
     const a = v.auction;
     const asp = v.board[a.space];
-    const can = me && !me.bankrupt;
+    const out = a.out || [];
+    const iAmOut = out.includes(state.me);
+    const can = me && !me.bankrupt && !iAmOut;
+    const chips = v.players.filter((p) => !p.bankrupt).map((p) => {
+      const st = p.id === a.bidder ? 'top' : out.includes(p.id) ? 'out' : 'in';
+      return `<span class="ach ${st}" style="--c:${p.color}">${TOKEN_EMOJI[kindOf(p.id)]} ${esc(nameOf(p.id))}${st === 'top' ? ' 👑' : st === 'out' ? ' ✕' : ''}</span>`;
+    }).join('');
     return `<div class="dock"><div class="panel-card glass auction">
-      <div class="pc-title">🔨 AUCTION</div>${deedMini(asp)}
-      <div class="bid"><div class="small muted">${a.bidder ? `Top bid by ${esc(nameOf(a.bidder))}` : 'No bids yet'}</div><div class="bid-amount">${$m(a.high)}</div><div class="timer big-timer" data-countdown="${a.endsAt}">--</div></div>
-      ${can ? `<div class="row center">${[10, 50, 100].map((inc) => btn(`+${inc}`, { type: 'bid', amount: a.high + inc }, 'orange', me.money < a.high + inc ? 'disabled' : '')).join('')}</div>` : ''}</div></div>`;
+      <div class="pc-title">🔨 AUCTION · <span class="timer" data-countdown="${a.endsAt}">--</span></div>${deedCard(v, a.space)}
+      <div class="bid"><div class="small muted">${a.bidder ? `Top bid by ${esc(nameOf(a.bidder))}` : 'No bids yet'}</div><div class="bid-amount">${$m(a.high)}</div></div>
+      <div class="ach-row">${chips}</div>
+      ${can ? `<div class="row center">${[10, 50, 100].map((inc) => btn(`+${inc}`, { type: 'bid', amount: a.high + inc }, 'orange', me.money < a.high + inc ? 'disabled' : '')).join('')}${a.bidder !== state.me ? btn('WITHDRAW', { type: 'withdraw' }, 'danger') : ''}</div>` : ''}
+      ${iAmOut ? '<div class="small muted center">You withdrew. Waiting for the others…</div>' : ''}
+      ${a.bidder === state.me ? '<div class="small center">You\'re the top bidder: it\'s yours once everyone else withdraws.</div>' : ''}</div></div>`;
   }
   if (t.pid === state.me) {
     if (t.stage === 'roll') {
@@ -401,7 +495,7 @@ function actionDock(v) {
         <div class="roll-hint">Moves by itself in <span data-countdown="${t.goBy}">--</span></div></div></div>`;
     }
     if (t.stage === 'buy') {
-      return `<div class="dock"><div class="panel-card glass buy">${deedMini(sp)}
+      return `<div class="dock"><div class="panel-card glass buy">${deedCard(v, cur.pos)}
         <div class="row center">${btn(`BUY ${$m(sp.price)}`, { type: 'buy' }, 'green big', me.money < sp.price ? 'disabled' : '')}${btn('AUCTION', { type: 'decline' }, 'orange')}</div></div></div>`;
     }
     if (t.stage === 'end') return `<div class="dock">${btn('END TURN ➜', { type: 'endTurn' }, 'blue big')}</div>`;
@@ -536,7 +630,7 @@ function renderGame() {
     ${state.selected != null ? propertyModal(v, state.selected) : ''}
     ${state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : ''}
     ${state.result && !state.animating ? resultCard(state.result) : ''}
-    ${state.card && !state.animating ? cardModal(state.card) : ''}
+    ${state.card && (!state.animating || state.cardPause) ? cardModal(state.card) : ''}
     ${v.over ? overModal(v) : ''}`;
   for (const [id, val] of Object.entries(saved)) { const el = document.getElementById(id); if (el) { if (el.type === 'checkbox') el.checked = val; else el.value = val; } }
   checks.forEach((k) => { const [side, val] = k.split('-'); const el = document.querySelector(`#ui input[data-tt="${side}"][value="${val}"]`); if (el) el.checked = true; });

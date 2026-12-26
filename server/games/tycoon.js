@@ -167,6 +167,14 @@ function log(s, text) {
   if (s.log.length > 60) s.log.shift();
 }
 
+// Money events (taxes, rent, Payday, card cash) that the board pops up as cards for everyone.
+function cashEv(s, from, to, amount, why, icon) {
+  if (!amount) return;
+  s.cashSeq = (s.cashSeq || 0) + 1;
+  s.cash.push({ n: s.cashSeq, from: from || null, to: to || null, amount, why, icon });
+  if (s.cash.length > 20) s.cash.shift();
+}
+
 function credit(s, to, amount, toPot) {
   if (to) P(s, to).money += amount;
   else if (toPot && s.usePot) s.pot += amount;
@@ -181,6 +189,7 @@ function charge(s, from, to, amount, why, toPot) {
   if (p.money >= amount) {
     p.money -= amount;
     credit(s, to, amount, toPot);
+    cashEv(s, from, to, amount, why, why.startsWith('rent') ? '🏠' : /Surprise|birthday|bet|repairs/.test(why) ? '🎁' : /jail/.test(why) ? '🚔' : '🧾');
     log(s, `💸 ${nm(s, from)} paid ${money(amount)} ${to ? `to ${nm(s, to)} ` : ''}for ${why}.`);
   } else {
     s.debts.push({ pid: from, to, amount, why, toPot: !!toPot });
@@ -211,6 +220,8 @@ function init(players, settings = {}) {
     debts: [],
     trades: [],
     tradeSeq: 1,
+    cash: [],
+    cashSeq: 0,
     lastCard: null,
     log: [],
     logSeq: 0,
@@ -229,6 +240,7 @@ function init(players, settings = {}) {
 // ---------- movement & landing ----------
 function passStart(s, p) {
   p.money += START_PAY;
+  cashEv(s, null, p.id, START_PAY, 'passing Payday', '💰');
   log(s, `💰 ${nm(s, p.id)} passed Payday and collected ${money(START_PAY)}.`);
 }
 
@@ -274,10 +286,12 @@ function land(s, p, dice) {
     sendToJail(s, p);
   } else if (sp.type === 'start' && s.rules && s.rules.doubleGo) {
     p.money += START_PAY;
+    cashEv(s, null, p.id, START_PAY, 'landing right on Payday', '💰');
     log(s, `💰 ${nm(s, p.id)} landed right on Payday: double pay, another ${money(START_PAY)}!`);
   } else if (sp.type === 'free' && s.usePot && s.pot > 0) {
     log(s, `☕ ${nm(s, p.id)} grabbed a double-double at Tims Run and scooped the ${money(s.pot)} pot!`);
     p.money += s.pot;
+    cashEv(s, null, p.id, s.pot, 'the Tims Run pot', '☕');
     s.pot = 0;
   }
 }
@@ -288,10 +302,12 @@ function drawCard(s, p, dice) {
   const c = CARDS[idx];
   const fx = c.fx;
   s.lastCard = { text: c.text, pid: p.id, n: s.logSeq + 1 };
+  // The board stops on the Surprise space to show the card before any move it causes.
+  trace(s, { pid: p.id, card: c.text, at: p.pos, n: s.lastCard.n });
   log(s, `🎁 ${nm(s, p.id)} drew: “${c.text}”`);
   if (!fx.jailCard) s.discard.push(idx);
   const others = s.players.filter((q) => q.id !== p.id && !q.bankrupt);
-  if (fx.money > 0) p.money += fx.money;
+  if (fx.money > 0) { p.money += fx.money; cashEv(s, null, p.id, fx.money, 'a Surprise card', '🎁'); }
   else if (fx.money < 0) charge(s, p.id, null, -fx.money, 'a Surprise card', true);
   else if (fx.collectEach) others.forEach((q) => charge(s, q.id, p.id, fx.collectEach, `${nm(s, p.id)}'s birthday`));
   else if (fx.payEach) others.forEach((q) => charge(s, p.id, q.id, fx.payEach, 'a lost bet'));
@@ -393,9 +409,17 @@ function doMove(s) {
 // ---------- auctions ----------
 function startAuction(s, now) {
   const i = P(s, s.turn.pid).pos;
-  s.auction = { space: i, high: 0, bidder: null, endsAt: now + AUCTION_MS };
+  s.auction = { space: i, high: 0, bidder: null, endsAt: now + AUCTION_MS, out: [] };
   s.turn.stage = 'auction';
   log(s, `🔨 ${SPACES[i].name} is up for auction! Anyone can bid.`);
+}
+
+// The auction ends early once nobody but the top bidder is still in (everyone else withdrew,
+// went bankrupt or left), or once everyone has withdrawn without a bid.
+function auctionSettled(s, ctx) {
+  const a = s.auction;
+  const stillIn = s.players.filter((p) => !p.bankrupt && p.id !== a.bidder && !a.out.includes(p.id) && ctx.present.has(p.id));
+  return stillIn.length === 0;
 }
 
 function closeAuction(s) {
@@ -606,6 +630,7 @@ function action(s, pid, act, ctx) {
       assert(me.money >= JAIL_FINE, `You need ${money(JAIL_FINE)}.`);
       me.money -= JAIL_FINE;
       credit(s, null, JAIL_FINE, true);
+      cashEv(s, pid, null, JAIL_FINE, 'the jail fine', '🚔');
       me.jail = 0;
       log(s, `🔓 ${nm(s, pid)} paid ${money(JAIL_FINE)} to get out of Jail.`);
       break;
@@ -639,6 +664,7 @@ function action(s, pid, act, ctx) {
     case 'bid': {
       const a = s.auction;
       assert(a, 'There is no auction.');
+      assert(!a.out.includes(pid), 'You withdrew from this auction.');
       const amount = Math.floor(Number(act.amount));
       assert(amount > a.high, `Bid more than ${money(a.high)}.`);
       assert(amount <= me.money, "You don't have that much cash.");
@@ -646,6 +672,15 @@ function action(s, pid, act, ctx) {
       a.bidder = pid;
       a.endsAt = Math.max(a.endsAt, ctx.now + BID_EXTEND_MS);
       log(s, `🙋 ${nm(s, pid)} bid ${money(amount)}.`);
+      break;
+    }
+    case 'withdraw': {
+      const a = s.auction;
+      assert(a, 'There is no auction.');
+      assert(a.bidder !== pid, "You're the top bidder, so you can't withdraw.");
+      assert(!a.out.includes(pid), 'You already withdrew.');
+      a.out.push(pid);
+      log(s, `🚪 ${nm(s, pid)} withdrew from the auction.`);
       break;
     }
     case 'endTurn':
@@ -663,6 +698,7 @@ function action(s, pid, act, ctx) {
       assert(me.money >= d.amount, `You need ${money(d.amount)}. Sell buildings, mortgage or trade to raise it.`);
       me.money -= d.amount;
       credit(s, d.to, d.amount, d.toPot);
+      cashEv(s, pid, d.to, d.amount, d.why, '💸');
       s.debts = s.debts.filter((x) => x !== d);
       log(s, `✅ ${nm(s, pid)} paid off ${money(d.amount)} for ${d.why}.`);
       break;
@@ -689,7 +725,7 @@ function action(s, pid, act, ctx) {
 function check(s, ctx) {
   if (s.over) return;
   if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
-  if (s.auction && ctx.now >= s.auction.endsAt) closeAuction(s);
+  if (s.auction && (ctx.now >= s.auction.endsAt || auctionSettled(s, ctx))) closeAuction(s);
   const t = s.turn;
   if (t.stage === 'rolled' && !s.debts.length && ctx.now >= t.goBy) doMove(s);
   // Everyone waits their turn. Only if the current player has really gone (disconnected
@@ -755,6 +791,8 @@ function botAct(s, pid, ctx, level = 'normal') {
     const built = mineList.filter((i) => s.houses[i] > 0).sort((a, b) => (s.houses[b] - s.houses[a]) || (SPACES[a].price - SPACES[b].price));
     for (const i of built) {
       const set = groupSpaces(SPACES[i].group);
+      // A hotel can only be broken down if the bank has 4 houses to give back.
+      if (s.houses[i] === 5 && s.rules && s.rules.limited && supply(s).houses < 4) continue;
       if (s.houses[i] >= Math.max(...set.map((j) => s.houses[j] || 0))) return { type: 'sell', space: i };
     }
     const canMortgage = mineList.filter((i) => !s.mortgaged[i] && (!SPACES[i].group || groupSpaces(SPACES[i].group).every((j) => !s.houses[j])))
@@ -774,9 +812,10 @@ function botAct(s, pid, ctx, level = 'normal') {
 
   if (s.auction) {
     const a = s.auction;
-    if (a.bidder === pid) return null;
+    if (a.bidder === pid || a.out.includes(pid)) return null;
     const max = Math.min(propValue(s, pid, a.space) * cfg.greed, me.money - cfg.reserve * 0.5);
     const inc = a.high < 100 ? 10 : Math.random() < 0.5 ? 10 : 50;
+    if (a.high + 10 > max) return { type: 'withdraw' }; // too rich for them: drop out so nobody waits
     if (a.high + inc <= max && Math.random() < 0.7) return { type: 'bid', amount: a.high + inc };
     return null;
   }
@@ -822,8 +861,9 @@ function botAct(s, pid, ctx, level = 'normal') {
 // How long the room should pause after an AI move so everyone can watch it play out.
 function botPause(s, act) {
   if (act.type === 'roll') return 3200;
-  if (act.type === 'go') return 1800 + ((s.turn && s.trace && s.trace.segs) ? s.trace.segs.reduce((n, g) => n + (g.walk || g.back || 3), 0) * 420 : 3000);
+  if (act.type === 'go') return 1800 + ((s.turn && s.trace && s.trace.segs) ? s.trace.segs.reduce((n, g) => n + (g.card ? 9 : g.walk || g.back || 3), 0) * 420 : 3000);
   if (act.type === 'bid') return 900 + Math.random() * 1500;
+  if (act.type === 'withdraw') return 700 + Math.random() * 900;
   if (act.type === 'endTurn') return 900;
   return 1300;
 }
@@ -854,6 +894,7 @@ function view(s, pid) {
     trades: s.trades.filter((t) => t.from === pid || t.to === pid),
     pot: s.usePot ? s.pot : null,
     lastCard: s.lastCard,
+    cash: s.cash,
     log: s.log.slice(-30),
     endsAt: s.endsAt,
     myRaise: P(s, pid) ? raisable(s, pid) : 0,
@@ -880,5 +921,5 @@ module.exports = {
   botAct,
   botPause,
   // exported for tests
-  SPACES, GROUPS, rentFor, netWorth,
+  SPACES, GROUPS, CARDS, rentFor, netWorth,
 };

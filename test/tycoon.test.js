@@ -241,7 +241,7 @@ test('tycoon: each roll records the exact path for the 3D board to replay', () =
   withDice([1, 1], () => roll(s, first, ctx)); // 2 -> Surprise -> back 3 -> 31
   const v = g.view(s, first, ctx);
   assert.strictEqual(v.trace.pid, first);
-  assert.deepStrictEqual(v.trace.segs.map((x) => Object.keys(x).find((k) => ['walk', 'back', 'jump'].includes(k))), ['walk', 'back']);
+  assert.deepStrictEqual(v.trace.segs.map((x) => Object.keys(x).find((k) => ['walk', 'back', 'jump', 'card'].includes(k))), ['walk', 'card', 'back']);
   assert.strictEqual(v.trace.segs[0].walk, 2);
   assert.strictEqual(P(s, first).pos, 31);
 });
@@ -335,4 +335,56 @@ test('tycoon: AI players can play a whole game by themselves', () => {
     }
     assert.ok(acted > 50, `${level} bots made moves`);
   }
+});
+
+
+test('tycoon: a Surprise card that moves you stops on the card space first, and money changes are announced', () => {
+  const { ctx, s, first } = setup(2);
+  const advanceToPayday = g.CARDS.findIndex((c) => c.fx.moveTo === 0);
+  s.deck = [advanceToPayday];
+  withDice([1, 1], () => roll(s, first, ctx)); // 0 -> 2 (Surprise!) -> Payday
+  const segs = s.trace.segs.map((x) => (x.walk ? 'walk' : x.card ? 'card' : x.back ? 'back' : 'jump'));
+  assert.deepStrictEqual(segs, ['walk', 'card', 'walk'], 'walk to the card, show it, then the card move');
+  assert.strictEqual(s.trace.segs[1].at, 2);
+  assert.strictEqual(P(s, first).pos, 0);
+  const v = g.view(s, first, ctx);
+  assert.ok(v.cash.some((e) => e.to === first && e.amount === 200 && /Payday/.test(e.why)), 'Payday pop-up');
+  // a tax payment is announced too
+  s.turn = { pid: first, stage: 'roll', doubles: 0, dice: null, again: false };
+  P(s, first).pos = 0;
+  withDice([1, 3], () => roll(s, first, ctx)); // 4 -> Land Transfer Tax
+  const tax = g.view(s, first, ctx).cash.at(-1);
+  assert.strictEqual(tax.from, first);
+  assert.strictEqual(tax.to, null);
+  assert.strictEqual(tax.amount, 100);
+  assert.strictEqual(tax.icon, '🧾');
+});
+
+
+test('tycoon: withdrawing from an auction ends it as soon as only the top bidder is left', () => {
+  const { ctx, s, first } = setup(3);
+  const others = s.players.map((p) => p.id).filter((id) => id !== first);
+  withDice([1, 2], () => roll(s, first, ctx)); // Flemingdon Park
+  g.action(s, first, { type: 'decline' }, ctx);
+  assert.ok(s.auction);
+  g.action(s, others[0], { type: 'bid', amount: 40 }, ctx);
+  assert.throws(() => g.action(s, others[0], { type: 'withdraw' }, ctx), /top bidder/);
+  g.action(s, first, { type: 'withdraw' }, ctx);
+  assert.throws(() => g.action(s, first, { type: 'bid', amount: 50 }, ctx), /withdrew/);
+  assert.ok(s.auction, 'one bidder is still in');
+  g.action(s, others[1], { type: 'withdraw' }, ctx);
+  assert.strictEqual(s.auction, null, 'closed right away, no timer');
+  assert.strictEqual(s.owner[idx('Flemingdon Park')], others[0]);
+});
+
+test('tycoon: if everyone withdraws without a bid, the street stays with the bank', () => {
+  const { ctx, s, first } = setup(2);
+  const other = s.players.find((p) => p.id !== first).id;
+  withDice([1, 2], () => roll(s, first, ctx));
+  g.action(s, first, { type: 'decline' }, ctx);
+  g.action(s, first, { type: 'withdraw' }, ctx);
+  assert.ok(s.auction);
+  g.action(s, other, { type: 'withdraw' }, ctx);
+  assert.strictEqual(s.auction, null);
+  assert.strictEqual(s.owner[idx('Flemingdon Park')], undefined);
 });
