@@ -32,10 +32,23 @@
   }
 
   // Opponents sit on an arc over the table, in playing order from the left.
+  // Spaced evenly along the arc itself, not by angle, so big tables don't bunch up at the ends.
+  const ARC = (() => {
+    const pts = [[-1, 0, 0]];
+    for (let k = 1; k <= 200; k++) {
+      const a = Math.PI * (1 - k / 200); const x = Math.cos(a); const y = Math.sin(a);
+      const [px, py, d] = pts[k - 1];
+      pts.push([x, y, d + Math.hypot((x - px) * 2.3, y - py)]);
+    }
+    return pts;
+  })();
   function seatPos(i, n) {
-    const a = Math.PI * (n === 1 ? 0.5 : 1 - i / (n - 1));
-    return `--x:${(50 + 41 * Math.cos(a)).toFixed(1)}%;--y:${(46 - 32 * Math.sin(a)).toFixed(1)}%`;
+    const want = ARC[200][2] * (n === 1 ? 0.5 : i / (n - 1));
+    const [x, y] = ARC.find((p) => p[2] >= want - 1e-9);
+    return `--x:${(50 + 43 * x).toFixed(1)}%;--y:${(60 - 44 * y).toFixed(1)}%`;
   }
+  // Phones, either way up: seats in a strip along the top instead of around the table.
+  const compact = window.matchMedia('(max-width: 700px), (max-height: 560px)');
 
   function handHtml(v, wildId) {
     const n = v.hand.length;
@@ -50,10 +63,12 @@
         const ok = v.playable.includes(c.id);
         const off = i - (row.length - 1) / 2;
         const needsColor = !c.c && c.k !== 'roul';
-        const attrs = !ok ? '' : needsColor ? `data-cmd="lc-wild" data-value="${c.id}"` : `data-act data-payload="${esc(JSON.stringify({ type: 'play', card: c.id }))}"`;
+        const why = v.pending ? `Only a +${v.pending.min} or higher can go on this.` : v.drawn ? 'Play the card you just drew.'
+          : c.k === 'wd4' ? 'Wild +4 is only for when you have no card of the current colour.' : 'That card doesn\'t match the colour, number or symbol.';
+        const attrs = !ok ? (v.myTurn && v.phase === 'play' ? `aria-disabled="true" data-lc-why="${esc(why)}"` : 'disabled') : needsColor ? `data-cmd="lc-wild" data-value="${c.id}"` : `data-act data-payload="${esc(JSON.stringify({ type: 'play', card: c.id, move: v.move }))}"`;
         return card(c, {
-          button: true, disabled: !ok, attrs,
-          style: `--rot:${(off * spread).toFixed(2)}deg;--drop:${(off * off * (rows > 1 ? 0.15 : 0.6)).toFixed(1)}px`,
+          button: true, attrs,
+          style: `--rot:${(off * spread).toFixed(2)}deg;--drop:${(off * off * (rows > 1 ? 0.15 : row.length > 9 ? 0.25 : 0.6)).toFixed(1)}px`,
           cls: `${ok ? 'ok' : ''} ${v.myTurn && v.phase === 'play' && !ok ? 'dim' : ''} ${c.id === v.drawn ? 'drawn' : ''} ${wildId === c.id ? 'picking' : ''}`,
         });
       }).join('')}</div>`;
@@ -96,20 +111,26 @@
       head = `${nm(v.turn)} ${doing}…`;
     } else if (v.phase === 'swap') {
       head = 'Choose who to swap hands with';
-      modal = `<div class="lc-modal"><h2>Swap your whole hand with…</h2><div class="choices">${others.filter((x) => !x.out).map((x) => actBtn(`${ctx.avatar(x.id, 26)} ${nm(x.id)} · ${x.count}`, { type: 'swap', target: x.id })).join('')}</div></div>`;
+      modal = `<div class="lc-modal"><h2>Swap your whole hand with…</h2><div class="choices">${others.filter((x) => !x.out).map((x) => actBtn(`${ctx.avatar(x.id, 26)} ${nm(x.id)} · ${x.count}`, { type: 'swap', target: x.id, move: v.move })).join('')}</div></div>`;
     } else if (v.phase === 'roulette') {
       head = 'Colour Roulette';
-      modal = `<div class="lc-modal"><h2>Colour Roulette</h2><p>Name a colour. You draw until you hit it.</p>${wheel({ type: 'color' })}</div>`;
+      modal = `<div class="lc-modal"><h2>Colour Roulette</h2><p>Name a colour. You draw until you hit it.</p>${wheel({ type: 'color', move: v.move })}</div>`;
     } else if (wild) {
       head = 'Pick a colour';
-      modal = `<div class="lc-modal"><h2>Pick a colour</h2>${wheel({ type: 'play', card: wild.id })}<button class="btn small" data-cmd="lc-wild" data-value="">Cancel</button></div>`;
-    } else if (v.pending) head = v.playable.length ? `Stack +${v.pending.min} or higher, or take ${v.pending.n}` : `You can't stack. Take ${v.pending.n}`;
+      modal = `<div class="lc-modal"><h2>Pick a colour</h2>${wheel({ type: 'play', card: wild.id, move: v.move })}<button class="btn small" data-cmd="lc-wild" data-value="">Cancel</button></div>`;
+    } else if (v.pending) head = v.playable.length ? `Stack +${v.pending.min} or higher` : `You can't stack. Take ${v.pending.n}`;
     else if (v.drawn) head = v.canPass ? 'Play the card you drew, or keep it' : 'Play the card you drew';
     else head = v.playable.length ? 'Your turn' : 'Nothing to play. Draw!';
 
+    // The deck only ever draws. Taking a stacked penalty you could answer is a separate, explicit button.
+    const canStack = v.pending && v.playable.length > 0;
     const deckLabel = v.pending ? `Take ${v.pending.n}` : 'Draw';
-    const deck = v.canDraw
-      ? `<button type="button" class="lc-deck live ${v.playable.length ? '' : 'must'}" id="lc-deck" data-act data-payload="${esc('{"type":"draw"}')}" aria-label="${deckLabel}">${BACK}${BACK}${BACK}<span class="lc-deck-label">${deckLabel}</span></button>`
+    const drawAct = esc(JSON.stringify({ type: 'draw', move: v.move }));
+    const deckWhy = !v.myTurn || v.phase !== 'play' ? '' : canStack ? `Stack a card, or press “Take ${v.pending.n}”.` : v.drawn ? 'You already drew. Play that card.' : !v.canDraw ? 'You have a card you can play.' : '';
+    const deck = deckWhy
+      ? `<button type="button" class="lc-deck" id="lc-deck" data-lc-why="${esc(deckWhy)}" aria-label="Deck">${BACK}${BACK}${BACK}</button>`
+      : v.canDraw
+      ? `<button type="button" class="lc-deck live ${v.playable.length ? '' : 'must'}" id="lc-deck" data-act data-payload="${drawAct}" aria-label="${deckLabel}">${BACK}${BACK}${BACK}<span class="lc-deck-label">${deckLabel}</span></button>`
       : `<div class="lc-deck" id="lc-deck">${BACK}${BACK}${BACK}</div>`;
 
     return `<div class="lc-stage ${v.myTurn ? 'mine' : ''}">
@@ -117,18 +138,20 @@
         <span class="lc-spacer"></span>${v.endsAt && !v.over ? `<span class="timer" data-countdown="${v.endsAt}">--:--</span>` : ''}
         <button type="button" class="lc-icon" data-lc-cmd="rules" aria-label="Rules" title="Rules">?</button>
         <button type="button" class="lc-icon" data-lc-cmd="mute" aria-label="Sound on or off" title="Sound on or off">${muted() ? '🔇' : '🔊'}</button></div>
-      <div class="lc-seats">${others.map(seat).join('')}</div>
+      <div class="lc-table">
+      <div class="lc-seats ${others.length > 5 ? 'many' : ''}">${others.map(seat).join('')}</div>
       <div class="lc-center">
         <svg class="lc-ring ${v.dir === 1 ? '' : 'ccw'}" viewBox="0 0 200 200" aria-hidden="true"><g>${[0, 120, 240].map((a) => `<g transform="rotate(${a} 100 100)"><path d="M100 10 A90 90 0 0 1 169 42" /><path class="tip" d="M182 56 L160 48 L176 32 Z"/></g>`).join('')}</g></svg>
         ${deck}
         <div class="lc-discard" id="lc-discard">${v.under.map((c) => card(c, { style: `--rot:${tilt(c.id)}deg` })).join('')}${card(v.top, { cls: 'top', style: `--rot:${tilt(v.top.id)}deg` })}</div>
         ${v.pending ? `<div class="lc-pending" style="--heat:${Math.min(1, v.pending.n / 20)}">+${v.pending.n}</div>` : ''}
         <div class="lc-color ${v.color ? 'lc-' + v.color : ''}">${v.color ? `${COLORS[v.color][1]} ${COLORS[v.color][0]}` : 'Which colour?'}</div>
-      </div>
+      </div></div>
       <div class="lc-feed" aria-live="polite">${v.log.slice(-3).map((l) => `<div>${esc(l)}</div>`).join('')}</div>
       <div class="lc-me ${v.myTurn ? 'turn' : ''}" data-seat="${ctx.me}">
         <div class="lc-prompt"><span class="lc-head">${head}</span>
-          ${v.canPass ? actBtn('Keep it', { type: 'pass' }, { cls: 'lc-pass' }) : ''}
+          ${canStack ? actBtn(`Take ${v.pending.n}`, { type: 'draw', move: v.move }, { cls: 'lc-take' }) : ''}
+          ${v.canPass ? actBtn('Keep it', { type: 'pass', move: v.move }, { cls: 'lc-pass' }) : ''}
           ${v.canCall ? actBtn('LAST CARD!', { type: 'call' }, { cls: 'lc-call' }) : ''}
           ${v.amOut || v.over ? '' : `<span class="lc-mycount ${v.mercy && me.count >= 18 ? 'hot' : ''}">${me.count}${v.mercy ? ` / ${v.mercy}` : ''} cards</span>`}</div>
         <div class="lc-hand">${handHtml(v, wild && wild.id)}</div>
@@ -171,7 +194,28 @@
     win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f, 0.3, { at: i * 0.11 })),
   };
 
+  // While a finger or mouse button is down on the table, new states wait (briefly) for the click to land.
+  let pressing = 0;
+  let held = null;
+  function release() {
+    pressing = 0;
+    if (held) { const f = held; held = null; f(); }
+  }
+  function hold(fn) {
+    if (!pressing) return false;
+    held = fn; // only the newest state matters
+    return true;
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.lc-stage')) return;
+    clearTimeout(pressing);
+    pressing = setTimeout(release, 700);
+  }, true);
+  for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (pressing) { clearTimeout(pressing); pressing = setTimeout(release, 30); } }, true);
+
   document.addEventListener('click', (e) => {
+    const whyEl = e.target.closest('[data-lc-why]');
+    if (whyEl) { api.toast(whyEl.dataset.lcWhy); return; }
     const b = e.target.closest('[data-lc-cmd]');
     if (!b) return;
     if (b.dataset.lcCmd === 'mute') {
@@ -216,10 +260,15 @@
     const on = !!(gl && !gl.failed && stage && latest);
     document.body.classList.toggle('lc-3d', on);
     if (!on) return;
-    try { gl.sync(stage, latest, describe); } catch (err) { gl.failed = true; document.body.classList.remove('lc-3d'); console.warn(err); }
+    try { gl.sync(stage, latest, describe, compact.matches); } catch (err) { gl.failed = true; document.body.classList.remove('lc-3d'); console.warn(err); }
   }
   const in3d = () => !!(gl && !gl.failed && document.body.classList.contains('lc-3d'));
   window.addEventListener('resize', () => sync3d());
+  // Turning the phone changes the layout: lay the hand out again and bring the table back into view.
+  window.matchMedia('(orientation: portrait)').addEventListener('change', () => {
+    const stage = document.querySelector('.lc-stage');
+    if (stage && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) setTimeout(() => { api.rerender(); document.querySelector('.lc-stage').scrollIntoView({ block: 'start' }); sync3d(); }, 150);
+  });
 
   // Add an element to the effects layer, animate it, then remove it.
   function fling(el, frames, opts) {
@@ -357,6 +406,10 @@
       if (fresh && deck) v.seats.filter((x) => x.id !== me).forEach((x, i) => { const to = seatRect(x.id); if (to) for (let c = 0; c < 4; c++) backCard(deck, to, i * 60 + c * 110); });
     }
 
+    // Someone else's update shouldn't replay the pop-up's entrance.
+    const veil = document.querySelector('.lc-veil');
+    const veilKey = veil ? `${v.phase}${v.over}` : '';
+    if (veil && prev && prev.veilKey === veilKey) veil.classList.add('still');
     // Never cover the colour picker, the swap list or the result.
     const busy = !!document.querySelector('.lc-veil');
     if (busy && layer) { layer.querySelectorAll('.lc-splash').forEach((el) => el.remove()); splashFree = 0; }
@@ -396,8 +449,9 @@
       }
     }
     if (v.myTurn && (fresh || !prev.myTurn)) SOUND.turn();
-    prev = { gid: v.gid, fxN: v.fx.length ? v.fx[v.fx.length - 1].n : 0, myTurn: v.myTurn };
+    prev = { gid: v.gid, fxN: v.fx.length ? v.fx[v.fx.length - 1].n : 0, myTurn: v.myTurn, veilKey };
   }
 
-  window.LastCard = { before, after };
+  const api = { before, after, hold, toast: () => {}, rerender: () => {} };
+  window.LastCard = api;
 })();

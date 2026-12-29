@@ -38,6 +38,9 @@
     setTimeout(() => el.remove(), 3500);
   }
 
+  window.LastCard.toast = toast;
+  window.LastCard.rerender = () => updateRoom();
+
   const COLORS = ['#7c6cff', '#ff6cab', '#3ecf8e', '#ffb347', '#4cc3ff', '#e86cff', '#ff7b54', '#9bd34c'];
   function colorFor(id) {
     let h = 0;
@@ -122,7 +125,9 @@
     if (state.view === 'home') renderLobbyList();
   });
 
-  socket.on('room', (room) => {
+  socket.on('room', function onRoom(room) {
+    // Don't swap the cards out from under a finger that is already pressing one.
+    if (window.LastCard.hold(() => onRoom(room))) return;
     const path = roomCodeFromPath();
     if (path !== room.code) return;
     if (room.game.ownPage) { location.replace(`${room.game.ownPage}/room/${room.code}`); return; }

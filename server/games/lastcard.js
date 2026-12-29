@@ -25,25 +25,22 @@ const DECKS = {
 const isWild = (card) => WILDS.includes(card.k);
 const label = (card) => (isWild(card) ? LABELS[card.k] : `${COLOR_NAMES[card.c]} ${LABELS[card.k] || card.k}`);
 
-function buildDeck(mode, copies = 1) {
+function buildDeck(mode) {
   const spec = DECKS[mode];
   const cards = [];
   const add = (c, k, n) => { for (let i = 0; i < n; i++) cards.push({ id: cards.length + 1, c, k }); };
-  for (let d = 0; d < copies; d++) {
-    for (const c of COLORS) {
-      add(c, '0', spec.zeros);
-      for (let n = 1; n <= 9; n++) add(c, String(n), 2);
-      for (const [k, n] of Object.entries(spec.color)) add(c, k, n);
-    }
-    for (const [k, n] of Object.entries(spec.wild)) add(null, k, n);
+  for (const c of COLORS) {
+    add(c, '0', spec.zeros);
+    for (let n = 1; n <= 9; n++) add(c, String(n), 2);
+    for (const [k, n] of Object.entries(spec.color)) add(c, k, n);
   }
+  for (const [k, n] of Object.entries(spec.wild)) add(null, k, n);
   return cards;
 }
 
 function init(players, { now, options = {} }) {
   const mode = options.mode === 'nomercy' ? 'nomercy' : 'normal';
-  // Big No Mercy tables use two decks, so up to 24 cards each can't empty the pile.
-  const draw = shuffle(buildDeck(mode, mode === 'nomercy' && players.length > 6 ? 2 : 1));
+  const draw = shuffle(buildDeck(mode));
   const seats = shuffle(players.map((p) => p.id));
   const hands = {};
   for (const id of seats) hands[id] = draw.splice(0, HAND);
@@ -63,6 +60,7 @@ function init(players, { now, options = {} }) {
     called: {}, // ids who said "Last card!"
     catchable: [], // ids who went down to one card without saying it
     log: [],
+    move: 0, // goes up with every turn action, so a tap meant for an older table can be refused
     gid: now, // tells browsers a new game was dealt
     fx: [], // recent events for the animations: { n, t, ... }, public information only
     fxN: 0,
@@ -299,6 +297,8 @@ function roulette(s, pid, color, ctx) {
 function takeTurn(s, pid, act, ctx) {
   assert(!s.out[pid], "You're out of this game.");
   assert(s.turn === pid, "It's not your turn.");
+  // The player was looking at an older table (say a +4 landed as they reached for the deck): don't guess.
+  assert(act.move === undefined || act.move === (s.move || 0), 'The table just changed. Have another look.');
   const single = (id) => (s.hands[id].length === 1 ? s.hands[id][0].id : null);
   const before = Object.fromEntries(s.seats.map((id) => [id, single(id)]));
   if (s.phase === 'swap') {
@@ -315,6 +315,7 @@ function takeTurn(s, pid, act, ctx) {
     goTo(s, nextSeat(s, pid), ctx);
   } else assert(false, 'Unknown action.');
 
+  s.move = (s.move || 0) + 1;
   if (s.over) return;
   for (const id of s.seats) if (s.hands[id].length !== 1) delete s.called[id];
   s.catchable = s.seats.filter((id) => single(id) && single(id) !== before[id] && !s.called[id]);
@@ -388,6 +389,7 @@ function tick(s, ctx) {
 
 function playerLeft(s, pid, ctx) {
   if (s.over || !s.seats.includes(pid)) return;
+  s.move = (s.move || 0) + 1;
   const wasTurn = s.turn === pid;
   const after = nextSeat(s, pid);
   say(s, `🚪 ${ctx.name(pid)} left the game.`);
@@ -423,6 +425,7 @@ function view(s, pid) {
     dir: s.dir,
     turn: s.turn,
     myTurn,
+    move: s.move || 0,
     pending: s.pending,
     canDraw: myTurn && s.phase === 'play' && !s.drawn && (s.mode === 'normal' || !!s.pending || !canPlay.length),
     canPass: myTurn && s.mode === 'normal' && !!s.drawn,
@@ -448,9 +451,11 @@ module.exports = {
   minPlayers: 2,
   maxPlayers: 10,
   options: [
-    { key: 'mode', label: '📜 Rules', choices: [{ value: 'normal', label: 'Normal' }, { value: 'nomercy', label: '💀 No Mercy' }], default: 'normal' },
+    { key: 'mode', label: '📜 Rules', choices: [{ value: 'normal', label: 'Normal' }, { value: 'nomercy', label: '💀 No Mercy (2–6 players)' }], default: 'normal' },
     { key: 'turnSecs', label: '⏱️ Time per turn', choices: [{ value: 20, label: '20 seconds' }, { value: 40, label: '40 seconds' }, { value: 90, label: '90 seconds' }, { value: 0, label: 'No limit' }], default: 40 },
   ],
+  // The official No Mercy deck is for up to six.
+  validate: (n, options) => (options.mode === 'nomercy' && n > 6 ? 'No Mercy is for 2 to 6 players. Switch to Normal rules for a bigger table.' : null),
   init, action, check, advance, view, tick, playerLeft,
   // exported for tests
   buildDeck,

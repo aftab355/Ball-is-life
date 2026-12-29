@@ -55,7 +55,7 @@ class Player {
 
 let app;
 let restarting = false;
-const deckSize = (mode, n) => (mode === 'normal' ? 108 : n > 6 ? 336 : 168);
+const deckSize = (mode) => (mode === 'normal' ? 108 : 168);
 
 function checkRoom(t) {
   const room = app.rooms.get(t.code);
@@ -153,8 +153,8 @@ async function playTable(t) {
 
   const tables = [];
   for (let i = 0; i < ROOMS; i++) {
-    const size = 2 + (i % 9);
     const mode = i % 2 ? 'normal' : 'nomercy';
+    const size = 2 + (i % (mode === 'normal' ? 9 : 5));
     const host = new Player(`Host${i}`);
     await host.hello();
     const made = await host.call('room:create', { name: `Table ${i}`, gameType: 'lastcard', isPublic: true, maxPlayers: size });

@@ -17,10 +17,12 @@ const up = (s, str) => { const c = card(str); s.discard.push(c); s.color = c.c; 
 const play = (s, pid, c, color) => g.action(s, pid, { type: 'play', card: c.id, color }, ctx());
 const total = (s) => s.draw.length + s.discard.length + s.setAside.length + Object.values(s.hands).flat().length;
 
-test('decks: 108 normal, 168 no mercy, two decks for big no mercy tables', () => {
+test('decks: 108 normal, 168 no mercy for up to six players', () => {
   assert.strictEqual(g.buildDeck('normal').length, 108);
   assert.strictEqual(g.buildDeck('nomercy').length, 168);
-  assert.strictEqual(total(mk(8, 'nomercy')), 336);
+  assert.strictEqual(total(mk(6, 'nomercy')), 168);
+  assert.match(g.validate(7, { mode: 'nomercy' }), /2 to 6/);
+  assert.ok(!g.validate(6, { mode: 'nomercy' }) && !g.validate(10, { mode: 'normal' }));
   const s = mk(4, 'normal');
   assert.match(s.discard[0].k, /^\d$/);
   assert.ok(s.seats.every((id) => s.hands[id].length === 7));
@@ -84,6 +86,17 @@ test('no mercy: stacking needs equal or higher, any colour, and the loser takes 
   hand(s, 'p2', 'b:1');
   g.action(s, 'p2', { type: 'draw' }, ctx());
   assert.strictEqual(s.hands.p2.length, 11); assert.strictEqual(s.turn, 'p0'); assert.strictEqual(s.pending, null);
+});
+
+test('a tap meant for an older table is refused, so nobody takes a +4 by accident', () => {
+  const s = mk(3, 'nomercy'); up(s, 'r:5');
+  hand(s, 'p1', 'w:wd6', 'g:1');
+  const { move } = g.view(s, 'p1', ctx());
+  play(s, 'p0', hand(s, 'p0', 'r:d4', 'g:1', 'g:2')[0]);
+  assert.throws(() => g.action(s, 'p1', { type: 'draw', move }, ctx()), /just changed/);
+  assert.strictEqual(s.hands.p1.length, 2);
+  g.action(s, 'p1', { type: 'draw', move: g.view(s, 'p1', ctx()).move }, ctx());
+  assert.strictEqual(s.hands.p1.length, 6);
 });
 
 test('no mercy: draw until playable, then that card must be played', () => {
@@ -177,7 +190,7 @@ test('clock, offline players and leavers never stall the game', () => {
 test('random full games finish, never lose a card, and survive a JSON save', () => {
   for (let i = 0; i < 400; i++) {
     const mode = i % 2 ? 'nomercy' : 'normal';
-    let s = mk(2 + (i % 9), mode);
+    let s = mk(2 + (i % (mode === 'normal' ? 9 : 5)), mode);
     const size = total(s);
     let steps = 0;
     while (!s.over) {

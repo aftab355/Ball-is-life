@@ -278,7 +278,7 @@ export async function create() {
     canvas,
     failed: false,
     /** Put the canvas into the freshly rendered stage and match the scene to it. */
-    sync(stage, v, describe) {
+    sync(stage, v, describe, compact) {
       stage.prepend(canvas);
       box = stage.getBoundingClientRect();
       const w = Math.round(stage.clientWidth); const h = Math.round(stage.clientHeight);
@@ -294,10 +294,12 @@ export async function create() {
       }
       const narrow = w < 700;
       const c = deckEl.getBoundingClientRect(); const cy = c.top - box.top + c.height / 2;
-      const mid = ground(w / 2, cy);
-      const rx = narrow ? Math.max(ground(w * 1.02, cy).x, 2) : ground(w * 0.88, cy).x;
-      const near = ground(w / 2, narrow ? cy + 175 : h * 0.70).z; const far = ground(w / 2, narrow ? cy - 175 : h * 0.12).z;
-      table.position.set(0, 0, narrow ? mid.z : (near + far) / 2);
+      const rx = Math.max(ground(w * (narrow ? 1.02 : compact ? 0.8 : 0.9), cy).x, 2);
+      // The table fills the space the layout gives it, between the seats and the hand.
+      const zone = stage.querySelector(compact ? '.lc-center' : '.lc-table').getBoundingClientRect();
+      const y0 = zone.top - box.top; const y1 = zone.bottom - box.top;
+      const near = ground(w / 2, y1 + (compact ? 6 : -4)).z; const far = ground(w / 2, compact ? y0 - 4 : y0 + (y1 - y0) * 0.17).z;
+      table.position.set(0, 0, (near + far) / 2);
       table.scale.set(rx, 1, (near - far) / 2);
       deckSpot = place(c); pileSpot = place(pileEl.getBoundingClientRect());
 
