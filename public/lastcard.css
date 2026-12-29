@@ -19,7 +19,7 @@ body.lc-mode .room-layout { grid-template-columns: minmax(0, 1fr) 270px; }
 .lc-w { --lc: #23243a; --lc2: #0b0b14; --lc-ink: #fff; }
 
 /* ---- stage ---- */
-.lc-stage { --w: 92px; --h: 134px; position: relative; height: max(660px, calc(100vh - 170px)); border-radius: 22px; overflow: hidden; isolation: isolate; font-family: 'LC Montserrat', system-ui, sans-serif;
+.lc-stage { scroll-margin-top: 66px; --w: 92px; --h: 134px; position: relative; height: max(660px, calc(100vh - 170px)); border-radius: 22px; overflow: hidden; isolation: isolate; font-family: 'LC Montserrat', system-ui, sans-serif;
   background: radial-gradient(ellipse 60% 48% at 50% 42%, color-mix(in srgb, var(--lc-glow) 85%, #fff), color-mix(in srgb, var(--lc-glow) 42%, #090a18) 62%, #090a18 100%);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), inset 0 0 120px rgba(0,0,0,.55); }
 .lc-stage::before { content: ''; position: absolute; z-index: -1; left: 12%; right: 12%; top: 13%; height: 56%; border-radius: 50%; border: 2px solid rgba(255,255,255,.13); background: radial-gradient(ellipse, rgba(255,255,255,.1), rgba(0,0,0,.18) 75%); box-shadow: 0 30px 60px rgba(0,0,0,.35); }
@@ -167,7 +167,7 @@ body.lc-3d .lc-stage::after { content: ''; position: absolute; inset: 0; z-index
 
 @media (max-width: 700px) {
   body.lc-mode main { padding: 8px; }
-  .lc-stage { --w: 64px; --h: 94px; height: auto; min-height: calc(100svh - 200px); display: flex; flex-direction: column; border-radius: 16px; }
+  .lc-stage { --w: 64px; --h: 94px; height: auto; min-height: calc(100svh - 76px); display: flex; flex-direction: column; border-radius: 16px; }
   .lc-stage::before { display: none; }
   .lc-seats { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 6px; padding: 58px 6px 0; }
   .lc-seat { position: relative; left: auto; top: auto; transform: none; width: 78px; align-content: start; }

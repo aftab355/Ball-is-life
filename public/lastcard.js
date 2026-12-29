@@ -342,6 +342,8 @@
     if (!v) { prev = null; latest = null; document.body.classList.remove('lc-3d'); if (gl) gl.clear(); if (layer) layer.replaceChildren(); delete document.body.dataset.lcColor; return; }
     document.body.dataset.lcColor = v.color || '';
     const fresh = !prev || prev.gid !== v.gid;
+    // A new deal: bring the table into view (the lobby may have been scrolled down). Before anything is measured.
+    if (fresh) document.querySelector('.lc-stage').scrollIntoView({ block: 'start' });
     const events = fresh ? [] : v.fx.filter((e) => e.n > prev.fxN);
     const deck = rectOf('#lc-deck');
     latest = v;
