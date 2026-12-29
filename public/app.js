@@ -25,6 +25,7 @@
     sceneKey: null, // last Mafia phase shown in the overlay
     autoSubmitted: new Set(), // keys of answers already sent automatically when time ran out
     sliderTouched: null, // Mind Reader slider the player has moved
+    pickingWild: null, // Last Card: wild waiting for a colour
     freshSeen: {}, // last value seen per key, to play an animation only when something changes
   };
 
@@ -83,8 +84,9 @@
   socket.on('server:restarting', () => toast('The server is updating. Your game is saved and will be right back.'));
   try { Object.keys(localStorage).filter((k) => k.startsWith(SNAP)).forEach((k) => { const s = JSON.parse(localStorage.getItem(k)); if (!s || Date.now() - s.at > SNAP_AGE) localStorage.removeItem(k); }); } catch { /* ignore */ }
   async function joinOrRestore(code) {
-    let res = await emit('room:join', { code });
-    const saved = !res.ok && savedGame(code);
+    const save = savedGame(code);
+    let res = await emit('room:join', { code, rev: save ? save.rev : undefined });
+    const saved = (!res.ok || res.newerSave) && save;
     if (saved) {
       const r = await emit('room:restore', { data: saved.data });
       if (r.ok) { toast('♻️ The server restarted, but your game was saved. Back to it!'); res = r; }
@@ -126,6 +128,7 @@
     if (room.game.ownPage) { location.replace(`${room.game.ownPage}/room/${room.code}`); return; }
     // Clear Secret Location notes whenever a new game starts.
     if (room.state === 'playing' && (!state.room || state.room.state !== 'playing')) { state.crossed = new Set(); state.guessMode = false; state.roleRevealed = false; state.sceneKey = null; }
+    if (!room.view || !room.view.myTurn) state.pickingWild = null;
     state.room = room;
     if (room.state === 'lobby') localStorage.removeItem(SNAP + room.code);
     if (state.view !== 'room') renderRoomShell();
@@ -177,6 +180,7 @@
   function renderHome() {
     state.view = 'home';
     updateScene(null);
+    window.LastCard.after(null);
     state.room = null;
     const g = state.games.find((x) => x.id === state.selectedGame) || state.games[0];
     $app.innerHTML = `
@@ -346,9 +350,11 @@
       </li>`).join('');
 
     const panel = document.getElementById('game-panel');
+    window.LastCard.before(r);
     preserveInputs(panel, () => { panel.innerHTML = r.state === 'lobby' ? lobbyPanel(r, isHost) : gamePanel(r, isHost); });
     if (r.view && r.view.narration) state.narrationSeen = r.view.narration.id;
     updateScene(r);
+    window.LastCard.after(r, state.me, nameOf);
     tickCountdowns();
   }
 
@@ -415,6 +421,7 @@
         me: state.me, isHost, name: nameOf, avatar, names: r.names,
         crossed: state.crossed,
         guessMode: state.guessMode,
+        pickingWild: state.pickingWild,
         roleRevealed: state.roleRevealed,
         narrationFresh: !!(r.view.narration && r.view.narration.id !== state.narrationSeen),
       });
@@ -530,6 +537,10 @@
       }
       case 'reveal-role':
         state.roleRevealed = !state.roleRevealed;
+        updateRoom();
+        break;
+      case 'lc-wild':
+        state.pickingWild = Number(val) || null;
         updateRoom();
         break;
       case 'guess-mode':

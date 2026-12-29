@@ -482,7 +482,7 @@
   }
 
   window.GameUI = {
-    esc,
+    esc, actBtn,
     renderers: { mafia, imposter, questionswap, rememberwhen, location, mostlikely, twotruths, mindreader },
   };
 })();
