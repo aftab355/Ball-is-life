@@ -146,8 +146,9 @@ socket.on('snapshot', ({ code, rev, data }) => { try { localStorage.setItem(SNAP
 socket.on('server:restarting', () => toast('The server is updating. Your game is saved and will be right back.'));
 try { Object.keys(localStorage).filter((k) => k.startsWith(SNAP)).forEach((k) => { const s = JSON.parse(localStorage.getItem(k)); if (!s || Date.now() - s.at > SNAP_AGE) localStorage.removeItem(k); }); } catch { /* ignore */ }
 async function joinOrRestore(code) {
-  let res = await emit('room:join', { code });
-  const saved = !res.ok && savedGame(code);
+  const save = savedGame(code);
+  let res = await emit('room:join', { code, rev: save ? save.rev : undefined });
+  const saved = (!res.ok || res.newerSave) && save;
   if (saved) {
     const r = await emit('room:restore', { data: saved.data });
     if (r.ok) { toast('♻️ The server restarted, but your game was saved. Back to it!'); res = r; }
