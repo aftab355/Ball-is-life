@@ -183,11 +183,43 @@
     }
   });
 
+  // Cards in hand tip towards the pointer, and their sheen follows it.
+  document.addEventListener('pointermove', (e) => {
+    const el = e.pointerType === 'mouse' && e.target.closest && e.target.closest('.lc-hand .lc-card');
+    if (!el) return;
+    const b = el.getBoundingClientRect();
+    const x = (e.clientX - b.left) / b.width - 0.5; const y = (e.clientY - b.top) / b.height - 0.5;
+    el.style.setProperty('--ry', `${(x * 34).toFixed(1)}deg`);
+    el.style.setProperty('--rx', `${(-y * 26).toFixed(1)}deg`);
+    el.style.setProperty('--sheen', `${(50 + x * 90).toFixed(0)}%`);
+  });
+
   // ---------------- animation ----------------
   const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let prev = null; // { gid, fxN, myTurn } of the last render
   let rects = new Map(); // where each hand card was before this render
   let layer = null; // lives outside the room, so re-renders don't cut animations short
+
+  // The 3D table (lastcard3d.js) loads the first time a game is shown. Until then, or if WebGL is missing,
+  // the flat table underneath is what you see, so the game always works.
+  let gl = null;
+  let glLoading = false;
+  let latest = null; // last view shown, for when the 3D table arrives or the window changes size
+  function load3d() {
+    if (gl || glLoading) return;
+    glLoading = true;
+    import('/lastcard3d.js').then((m) => m.create()).then((x) => { gl = x; sync3d(); }).catch((err) => console.warn('3D table unavailable, using the flat one.', err));
+  }
+  const describe = (c) => ({ card: c, label: (FACES[c.k] || [c.k])[0], name: FACES[c.k] ? FACES[c.k][1] : '' });
+  function sync3d() {
+    const stage = document.querySelector('.lc-stage');
+    const on = !!(gl && !gl.failed && stage && latest);
+    document.body.classList.toggle('lc-3d', on);
+    if (!on) return;
+    try { gl.sync(stage, latest, describe); } catch (err) { gl.failed = true; document.body.classList.remove('lc-3d'); console.warn(err); }
+  }
+  const in3d = () => !!(gl && !gl.failed && document.body.classList.contains('lc-3d'));
+  window.addEventListener('resize', () => sync3d());
 
   // Add an element to the effects layer, animate it, then remove it.
   function fling(el, frames, opts) {
@@ -200,6 +232,7 @@
   const seatRect = (id) => rectOf(`.lc-stage [data-seat="${id}"]`);
 
   function backCard(from, to, delay, dur = 420) {
+    if (in3d()) { gl.fly(from, to, { delay, dur: dur * 1.2 }); return; }
     const el = document.createElement('div');
     el.className = 'lc-fly';
     el.innerHTML = BACK;
@@ -293,6 +326,7 @@
     const mine = e.p === me && rects.get(String(v.top.id));
     const from = mine || seatRect(e.p);
     if (!el || !from) return;
+    if (in3d()) { gl.fly(from, null, { info: describe(v.top), toPile: true }); return; }
     const to = mid(el.getBoundingClientRect()); const a = mid(from);
     const dx = a.x - to.x; const dy = a.y - to.y;
     el.animate([
@@ -305,11 +339,14 @@
   function after(r, me, nameOf) {
     const v = r && r.gameType === 'lastcard' && r.state !== 'lobby' ? r.view : null;
     document.body.classList.toggle('lc-mode', !!v);
-    if (!v) { prev = null; if (layer) layer.replaceChildren(); delete document.body.dataset.lcColor; return; }
+    if (!v) { prev = null; latest = null; document.body.classList.remove('lc-3d'); if (gl) gl.clear(); if (layer) layer.replaceChildren(); delete document.body.dataset.lcColor; return; }
     document.body.dataset.lcColor = v.color || '';
     const fresh = !prev || prev.gid !== v.gid;
     const events = fresh ? [] : v.fx.filter((e) => e.n > prev.fxN);
     const deck = rectOf('#lc-deck');
+    latest = v;
+    load3d();
+    sync3d();
 
     if (!calm()) {
       moveHand(events, fresh, me, deck);

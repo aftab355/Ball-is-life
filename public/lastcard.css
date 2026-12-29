@@ -82,7 +82,7 @@ body.lc-mode .room-layout { grid-template-columns: minmax(0, 1fr) 270px; }
 .lc-color { position: absolute; left: 50%; bottom: -58px; transform: translateX(-50%); background: var(--lc, #14142a); color: var(--lc-ink, #fff); border: 2px solid #fff; font-weight: 800; border-radius: 999px; padding: 3px 16px; white-space: nowrap; }
 .lc-pending { position: absolute; left: 50%; top: -66px; transform: translateX(-50%); font-weight: 800; font-size: calc(36px + var(--heat) * 24px); line-height: 1; color: #fff; -webkit-text-stroke: 8px #d3002b; paint-order: stroke fill; animation: lcRage .28s linear infinite; }
 
-.lc-feed { position: absolute; left: 16px; bottom: 230px; width: 230px; font-size: 12px; font-weight: 500; display: grid; gap: 4px; pointer-events: none; }
+.lc-feed { position: absolute; left: 16px; bottom: 110px; width: 210px; font-size: 12px; font-weight: 500; display: grid; gap: 4px; pointer-events: none; }
 .lc-feed div { background: rgba(0,0,0,.38); border-radius: 8px; padding: 4px 9px; justify-self: start; }
 .lc-feed div:not(:last-child) { opacity: .7; }
 
@@ -105,6 +105,25 @@ body.lc-mode .room-layout { grid-template-columns: minmax(0, 1fr) 270px; }
 .lc-row .lc-card.ok:hover, .lc-row .lc-card.ok:focus-visible, .lc-row .lc-card.picking { transform: translateY(-36px) scale(1.12); z-index: 5; outline: none; }
 .lc-row .lc-card.dim { filter: brightness(.5) saturate(.8); }
 .lc-row .lc-card.drawn { z-index: 4; box-shadow: 0 0 0 4px #ffcb1f, 0 0 30px 6px #ffcb1f; }
+
+/* cards in hand: lit from above, with a visible edge, and the table's light on their lower half */
+.lc-hand .lc-card { --edge: 0 1px 0 #d9dae6, 0 2px 0 #c3c4d4, 0 3px 0 #a9aabd, 0 4px 0 #8f90a5; box-shadow: var(--edge), 0 9px 8px rgba(0,0,0,.4), 0 20px 26px rgba(0,0,0,.45); }
+.lc-hand .lc-card::after { content: ''; position: absolute; inset: -4px; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at var(--sheen, 30%) 0%, rgba(255,255,255,.3), transparent 44%), linear-gradient(180deg, transparent 45%, color-mix(in srgb, var(--lc-glow) 20%, transparent)), linear-gradient(180deg, transparent 60%, rgba(0,0,0,.26)); }
+.lc-hand .lc-card.lc-w::after { inset: -7px; }
+.lc-hand .lc-card.ok { box-shadow: var(--edge), 0 0 0 3px #fff, 0 0 24px 5px rgba(255,255,255,.5), 0 24px 28px rgba(0,0,0,.5); }
+.lc-hand .lc-card.drawn { box-shadow: var(--edge), 0 0 0 4px #ffcb1f, 0 0 30px 8px #ffcb1f; }
+.lc-hand .lc-card.ok:hover { transform: perspective(500px) translateY(-36px) scale(1.12) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); }
+
+/* ---- 3D table: the canvas replaces the flat table, deck, pile and card backs, which keep their place in the layout ---- */
+.lc-canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; z-index: -1; display: none; }
+body.lc-3d .lc-canvas { display: block; }
+body.lc-3d .lc-stage { background: #07080f; }
+body.lc-3d .lc-stage::before, body.lc-3d .lc-deck .lc-card, body.lc-3d .lc-discard .lc-card, body.lc-3d .lc-mini i { visibility: hidden; }
+body.lc-3d .lc-ring { opacity: .3; }
+body.lc-3d .lc-mini { height: 44px; margin-top: 22px; }
+.lc-seat-name { position: relative; z-index: 1; }
+body.lc-3d .lc-stage::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 75% 75% at 50% 45%, transparent 55%, rgba(0,0,0,.6)); }
 
 /* ---- pop-ups ---- */
 .lc-veil { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(5,6,16,.66); animation: lcFade .2s ease both; }
@@ -148,20 +167,22 @@ body.lc-mode .room-layout { grid-template-columns: minmax(0, 1fr) 270px; }
 
 @media (max-width: 700px) {
   body.lc-mode main { padding: 8px; }
-  .lc-stage { --w: 64px; --h: 94px; height: auto; min-height: calc(100svh - 80px); display: flex; flex-direction: column; border-radius: 16px; }
+  .lc-stage { --w: 64px; --h: 94px; height: auto; min-height: calc(100svh - 200px); display: flex; flex-direction: column; border-radius: 16px; }
   .lc-stage::before { display: none; }
   .lc-seats { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 6px; padding: 58px 6px 0; }
   .lc-seat { position: relative; left: auto; top: auto; transform: none; width: 78px; align-content: start; }
   .lc-mini { display: none; }
   .lc-seat-name { max-width: 78px; }
-  .lc-center { position: relative; left: auto; top: auto; transform: none; justify-content: center; margin: auto 0; padding: 88px 0 74px; }
+  .lc-center { position: relative; left: auto; top: auto; transform: none; justify-content: center; margin: auto 0; padding: 66px 0 60px; }
   .lc-ring { width: 230px; height: 230px; margin: -108px -115px; }
-  .lc-color { bottom: 18px; }
-  .lc-pending { top: 14px; }
+  .lc-color { bottom: 6px; }
+  .lc-pending { top: 6px; }
   .lc-feed { position: static; width: auto; padding: 0 12px 8px; }
   .lc-feed div { justify-self: center; }
+  .lc-feed div:not(:last-child) { display: none; }
   .lc-me { position: static; }
-  .lc-prompt { gap: 8px; }
-  .lc-head { font-size: 15px; }
+  .lc-prompt { gap: 8px; margin-bottom: 16px; }
+  .lc-me.turn .lc-head { padding: 5px 12px; }
+  .lc-head { font-size: 14px; }
   .lc-veil { position: fixed; }
 }

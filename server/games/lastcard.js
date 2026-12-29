@@ -190,7 +190,7 @@ function playCard(s, pid, cardId, color, ctx) {
     const extra = s.hands[pid].filter((c) => c.c === card.c);
     s.hands[pid] = s.hands[pid].filter((c) => c.c !== card.c);
     s.discard.push(...extra); // these go under the Discard All card
-    note = ` and dumped ${extra.length} more ${COLOR_NAMES[card.c]}`;
+    if (extra.length) note = ` and dumped ${extra.length} more ${COLOR_NAMES[card.c]}`;
   }
   s.discard.push(card);
   s.drawn = null;
