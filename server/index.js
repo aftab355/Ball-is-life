@@ -684,6 +684,8 @@ function createApp(opts = {}) {
       if (problem) throw new GameError(problem);
       room.game = g.init(playing.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes, options: { ...room.options, adminCards }, gm });
       room.gameIds = ps.map((p) => p.id);
+      // everyone gets a piece of their own: anyone who didn't pick (or picked one that's locked) gets the first free one
+      room.players.forEach((p) => { if (!p.piece || room.players.some((q) => q !== p && q.piece === p.piece)) { p.piece = null; p.piece = freePiece(room); } });
       room.state = 'playing';
       room.moved = true;
       systemMessage(room, `${g.emoji} ${g.name} has started!`);

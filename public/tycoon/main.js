@@ -172,6 +172,8 @@ const PICKS = [
   [(t) => t.startsWith('⏱️'), 'OVERTIME!', '#e5484d', null, null],
   [(t) => t.startsWith('💀'), 'BANKRUPT!', '#6b7280', null, null],
   [(t) => t.startsWith('🤝'), 'DEAL!', '#8f6bff', /^a trade$/, 'cash'],
+  [(t) => t.startsWith('🙅'), 'TRADE DECLINED', '#6b7280', null, 'pay'],
+  [(t) => /withdrew a trade offer/.test(t), 'OFFER WITHDRAWN', '#6b7280', null, null],
   [(t) => t.startsWith('🏆'), 'WINNER!', '#ffb703', null, 'fanfare'],
 ];
 function momentsFor(entries, cash) {

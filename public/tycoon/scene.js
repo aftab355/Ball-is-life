@@ -390,7 +390,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // when post-processing is off (Fast).
   const renderer = new THREE.WebGLRenderer({ antialias: (localStorage.getItem('cf_gfx') || '') === 'fast', powerPreference: 'high-performance' });
   if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; } };
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
+  // phones: 1.25x is indistinguishable from 1.5x on 3x-density screens and 30% fewer pixels to shade
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.25 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   // Shadows are redrawn only when something moves (see the render loop), not 60 times a second.
