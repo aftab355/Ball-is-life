@@ -158,7 +158,11 @@ async function joinOrRestore(code) {
 socket.on('connect', async () => {
   const res = await emit('hello', { token: store.token, name: store.name });
   if (!res.ok) return toast(res.error, true);
-  if (state.build && res.build !== state.build) return location.reload();
+  // A new version was deployed. Never reload in the middle of a game: pick it up once you're out of it.
+  if (state.build && res.build !== state.build) {
+    if (state.room && state.room.state === 'playing') { state.updateWaiting = true; toast('An update is ready. It applies after this game.'); }
+    else return location.reload();
+  }
   state.build = res.build;
   store.token = res.token;
   state.me = res.id;
@@ -167,6 +171,40 @@ socket.on('connect', async () => {
 });
 socket.on('disconnect', () => { ready = new Promise((r) => { helloDone = r; }); toast('Connection lost. Reconnecting…', true); });
 socket.on('lobbies', (list) => { state.lobbies = list.filter((l) => l.game.id === 'tycoon'); if (!state.room) render(); });
+// ---------- taking a seat back from another device ----------
+async function offerSeat(code) {
+  const r = await emit('room:seats', { code });
+  if (!r.ok || !r.seats.length) return false;
+  const box = document.createElement('div');
+  box.className = 'seat-pick';
+  box.innerHTML = `<div class="modal-bg"></div><div class="modal glass"><div class="pc-title">🎟️ GAME IN PROGRESS</div>
+    <p class="small">On a different phone or browser? Pick your player and the host will be asked to let you back in.</p>
+    <div class="stack">${r.seats.map((s) => `<button class="btn green" data-seat="${s.id}">I'm ${esc(s.name)}</button>`).join('')}</div>
+    <button class="btn small" data-seat="">Cancel</button></div>`;
+  document.body.appendChild(box);
+  return new Promise((resolve) => {
+    box.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-seat]');
+      if (!b) return;
+      if (!b.dataset.seat) { box.remove(); resolve(false); return; }
+      const q = await emit('room:requestSeat', { code, seatId: b.dataset.seat });
+      if (!q.ok) { toast(q.error, true); return; }
+      if (q.waiting) box.querySelector('.modal').innerHTML = '<div class="pc-title">⏳ ASKED THE HOST</div><p class="small">Waiting for the host to approve…</p>';
+      resolve(true);
+    });
+  });
+}
+socket.on('seatResult', (r) => {
+  document.querySelectorAll('.seat-pick').forEach((x) => x.remove());
+  if (!r.ok) { toast(r.error, true); history.replaceState({}, '', '/tycoon'); route(); return; }
+  state.me = r.id;
+  toast('🎟️ You\'re back in!');
+});
+socket.on('seatRequest', ({ reqId, from, seat }) => {
+  const yes = confirm(`${from} says they're ${seat} on another device and wants that seat back. Let them in?`);
+  emit('room:answerSeat', { reqId, yes });
+});
+
 socket.on('announce', ({ text }) => { ribbon('📢 ANNOUNCEMENT', text, '#5b6af5'); toast(`📢 ${text}`); });
 socket.on('kicked', () => { toast('The host removed you from the game.', true); go('/tycoon'); });
 socket.on('chat', (m) => {
@@ -180,6 +218,7 @@ socket.on('room', (room) => {
   if (room.gameType !== 'tycoon') { location.href = `/room/${room.code}`; return; }
   state.room = room;
   if (room.state === 'lobby') localStorage.removeItem(SNAP + room.code);
+  if (room.state !== 'playing' && state.updateWaiting) { location.reload(); return; }
   if (room.view) queueView(room.view);
   else { if (state.shown) scene.reset(); state.view = null; state.shown = null; scene.setIdle(true); render(); }
 });
@@ -191,8 +230,15 @@ window.addEventListener('popstate', route);
 async function route() {
   if (!state.me) return;
   const code = codeFromPath();
+  if (!code && state.updateWaiting && !state.room) { location.reload(); return; }
   if (!code) {
-    if (state.room) { emit('room:leave'); state.room = null; state.view = null; state.shown = null; state.chat = []; scene.reset(); }
+    if (state.room) {
+      // back to the menu mid-game just steps away; only the Leave button gives the seat up
+      const inGame = state.room.state === 'playing' && state.view && !state.leaving;
+      emit(inGame ? 'room:stepAway' : 'room:leave');
+      state.leaving = false;
+      state.room = null; state.view = null; state.shown = null; state.chat = []; scene.reset();
+    }
     scene.setIdle(true);
     emit('lobbies:subscribe');
     return render();
@@ -200,6 +246,7 @@ async function route() {
   if (!store.name) return render();
   emit('lobbies:unsubscribe');
   const res = await joinOrRestore(code);
+  if (!res.ok && /in progress/.test(res.error || '') && await offerSeat(code)) return;
   if (!res.ok) { toast(res.error, true); history.replaceState({}, '', '/tycoon'); route(); }
 }
 
@@ -826,7 +873,14 @@ document.addEventListener('click', async (e) => {
       go(`/tycoon/room/${val}`);
       break;
     }
-    case 'leave': go('/tycoon'); break;
+    case 'leave': {
+      const v = state.view;
+      const playing = state.room && state.room.state === 'playing' && v && P(state.me) && !P(state.me).bankrupt;
+      if (playing && !confirm('Leave this game for good? Your streets go back to the bank and you can\'t rejoin. (To take a break, just close the page: your seat waits.)')) break;
+      state.leaving = true;
+      go('/tycoon');
+      break;
+    }
     case 'copy-invite': {
       const link = `${location.origin}/tycoon/room/${state.room.code}`;
       (navigator.share ? navigator.share({ title: 'The 6ix Tycoon', url: link }) : navigator.clipboard.writeText(link).then(() => toast('Invite link copied!'))).catch(() => {});

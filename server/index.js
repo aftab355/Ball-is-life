@@ -122,6 +122,7 @@ function createApp(opts = {}) {
       isPublic: room.isPublic, maxPlayers: room.maxPlayers, hostId: room.hostId, createdAt: room.createdAt,
       players: room.players.map((p) => ({ id: p.id, name: p.name, bot: p.bot || null })),
       allNames: room.allNames, gameIds: room.gameIds, state: room.state, game: room.game,
+      claims: room.claims || {},
     };
   }
   // After every change, each player's browser gets an up-to-date sealed save (at most once a second).
@@ -171,7 +172,9 @@ function createApp(opts = {}) {
       isPublic: snap.isPublic, maxPlayers: snap.maxPlayers, hostId: snap.hostId, createdAt: snap.createdAt,
       players: snap.players.map((p) => ({ id: p.id, name: p.name, connected: !!p.bot, socketId: null, ...(p.bot ? { bot: p.bot } : {}) })),
       allNames: snap.allNames || {}, gameIds: [], state: 'lobby', game: null, restored: true,
+      claims: snap.claims || {},
     };
+    for (const [tok, id] of Object.entries(room.claims)) identities.set(tok, id);
     applySnapshot(room, snap);
     for (const p of room.players) {
       const prev = playerRoom.get(p.id);
@@ -351,6 +354,23 @@ function createApp(opts = {}) {
     afterGameChange(room);
   }
 
+  const seatRequests = new Map();
+  function grantSeat(reqId) {
+    const r = seatRequests.get(reqId);
+    seatRequests.delete(reqId);
+    const room = r && rooms.get(r.code);
+    const seat = room && player(room, r.seatId);
+    const sock = r && io.sockets.sockets.get(r.socketId);
+    if (!seat || !sock) return;
+    identities.set(r.token, seat.id);
+    room.claims = room.claims || {};
+    room.claims[r.token] = seat.id;
+    sock.data.id = seat.id;
+    systemMessage(room, `${r.name} took back ${seat.name}'s seat.`);
+    joinRoom(sock, room);
+    sock.emit('seatResult', { ok: true, id: seat.id, code: room.code });
+  }
+
   function currentRoom(socket) {
     const code = playerRoom.get(socket.data.id);
     const room = code && rooms.get(code);
@@ -405,6 +425,7 @@ function createApp(opts = {}) {
     if (typeof auth.token === 'string' && auth.token.length >= 16 && auth.token.length <= 64) {
       if (!identities.has(auth.token)) identities.set(auth.token, idFor(auth.token));
       socket.data.id = identities.get(auth.token);
+      socket.data.token = auth.token;
       socket.data.name = cleanText(auth.name, 20) || 'Player';
     }
     // Wrap a handler so errors come back through the ack instead of crashing.
@@ -427,6 +448,7 @@ function createApp(opts = {}) {
         identities.set(t, idFor(t));
       }
       socket.data.id = identities.get(t);
+      socket.data.token = t;
       socket.data.name = cleanText(name, 20) || 'Player';
       return { token: t, id: socket.data.id, games: games.catalog, build: BUILD };
     });
@@ -478,6 +500,51 @@ function createApp(opts = {}) {
       if (!room) throw new GameError('No lobby with that code.');
       joinRoom(socket, room);
       return { code: room.code };
+    });
+
+    // Going back to the menu mid-game only steps away: your seat waits (only "Leave" gives it up).
+    on('room:stepAway', () => {
+      const code = playerRoom.get(socket.data.id);
+      const room = code && rooms.get(code);
+      const p = room && player(room, socket.data.id);
+      if (!p || p.socketId !== socket.id) return;
+      p.connected = false;
+      p.socketId = null;
+      socket.leave('room:' + room.code);
+      ensureHost(room);
+      scheduleEmptyCheck(room);
+      afterGameChange(room);
+    });
+
+    // On another phone or browser? Ask the host to hand you your seat back.
+    on('room:seats', ({ code }) => {
+      const room = rooms.get(String(code || '').toUpperCase());
+      if (!room || room.state === 'lobby') throw new GameError('No game in progress there.');
+      const out = room.game && room.game.players ? new Set(room.game.players.filter((x) => x.bankrupt).map((x) => x.id)) : new Set();
+      return { seats: room.players.filter((p) => !p.bot && !p.connected && room.gameIds.includes(p.id) && !out.has(p.id)).map((p) => ({ id: p.id, name: p.name })) };
+    });
+    on('room:requestSeat', ({ code, seatId }) => {
+      const room = rooms.get(String(code || '').toUpperCase());
+      const seat = room && player(room, seatId);
+      if (!seat || seat.bot || seat.connected) throw new GameError('That seat is taken or gone.');
+      if (!socket.data.token) throw new GameError('Reload the page and try again.');
+      const reqId = newId();
+      seatRequests.set(reqId, { code: room.code, seatId, socketId: socket.id, token: socket.data.token, name: socket.data.name, at: Date.now() });
+      const host = player(room, room.hostId);
+      if (host && host.connected && host.socketId && !host.bot) {
+        io.to(host.socketId).emit('seatRequest', { reqId, from: socket.data.name, seat: seat.name });
+        return { waiting: true };
+      }
+      grantSeat(reqId); // nobody to ask: let them back in
+      return { granted: true };
+    });
+    on('room:answerSeat', ({ reqId, yes }) => {
+      const r = seatRequests.get(reqId);
+      if (!r) throw new GameError('That request expired.');
+      const room = rooms.get(r.code);
+      if (!room || room.hostId !== socket.data.id) throw new GameError('Only the host can answer.');
+      if (yes) grantSeat(reqId);
+      else { seatRequests.delete(reqId); io.to(r.socketId).emit('seatResult', { ok: false, error: 'The host said no.' }); }
     });
 
     on('room:leave', () => {

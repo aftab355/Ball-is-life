@@ -292,3 +292,45 @@ test('admin mode is off when no password is set', async (t) => {
   assert.strictEqual(r.ok, false);
   assert.match(r.error, /Admin mode is off/);
 });
+
+test('rejoining: stepping away keeps your seat; another device can take it back with the host\'s OK', async (t) => {
+  const { server, io, rooms } = createApp();
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); });
+  const mk = async (name, token) => {
+    const c = Client(url, { transports: ['websocket'], forceNew: true, auth: token ? { token, name } : undefined });
+    c.call = (ev, payload) => new Promise((res) => c.emit(ev, payload || {}, res));
+    clients.push(c);
+    const h = await c.call('hello', { name, token });
+    c.token = h.token; c.pid = h.id;
+    return c;
+  };
+  const host = await mk('Aftab');
+  const joe = await mk('Joe');
+  const { code } = await host.call('room:create', { gameType: 'tycoon' });
+  await joe.call('room:join', { code });
+  await host.call('room:start');
+  // back button mid-game: still a player, can come straight back
+  await joe.call('room:stepAway');
+  const g = rooms.get(code).game;
+  assert.ok(!g.players.find((p) => p.id === joe.pid).bankrupt, 'stepping away does not retire you');
+  assert.ok((await joe.call('room:join', { code })).ok, 'and you can rejoin');
+  // Joe's phone dies; he comes back in another browser (new identity)
+  joe.close();
+  await new Promise((r) => setTimeout(r, 200));
+  const joe2 = await mk('Joe');
+  assert.match((await joe2.call('room:join', { code })).error, /in progress/);
+  const seats = await joe2.call('room:seats', { code });
+  assert.deepStrictEqual(seats.seats.map((s) => s.name), ['Joe']);
+  const asked = new Promise((r) => host.once('seatRequest', r));
+  const result = new Promise((r) => joe2.once('seatResult', r));
+  assert.ok((await joe2.call('room:requestSeat', { code, seatId: seats.seats[0].id })).waiting);
+  const req = await asked;
+  await host.call('room:answerSeat', { reqId: req.reqId, yes: true });
+  const res = await result;
+  assert.ok(res.ok);
+  assert.strictEqual(res.id, joe.pid, 'the new device is now Joe');
+  assert.ok(rooms.get(code).players.find((p) => p.id === joe.pid).connected);
+});
