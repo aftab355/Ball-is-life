@@ -215,10 +215,10 @@ function createApp(opts = {}) {
   const connectedPlayers = (room) => room.players.filter((p) => p.connected);
   // AI players are always "connected" but never keep a room alive or become host.
   const connectedHumans = (room) => room.players.filter((p) => p.connected && !p.bot);
-  // the four characters first; the other pieces only when more than 4 people play
-  const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen'];
+  // the characters first; the other pieces only when more than 4 people play
+  const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen', 'hermes'];
   const PIECES = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream'];
-  const freePiece = (room) => PIECES.slice(0, room.players.length >= 4 ? PIECES.length : 4).find((k) => !room.players.some((p) => p.piece === k)) || null;
+  const freePiece = (room) => PIECES.slice(0, room.players.length >= 4 ? PIECES.length : CHARACTERS.length).find((k) => !room.players.some((p) => p.piece === k)) || null;
   const BOT_NAMES = ['Captain Coco', 'Señor Mango', 'Lady Lagoon', 'Baron Breeze', 'Tiki Tom', 'Duchess Dune', 'Sir Seashell', 'Madame Marina'];
 
   function ctxFor(room) {

@@ -4,6 +4,8 @@
   for real-time use; shape otherwise unchanged.
 - `rogue.glb`: hooded rogue figurine supplied by the game's owner as free to use. Reduced from 680k to
   9k triangles.
+- `hermes.glb`: "Hermes war armor" statue supplied by the game's owner as free; reduced from 1M to 9k
+  triangles. Shown in a lilac-silver finish.
 
 This is a non-commercial game. If a creator asks for a model to be removed or credited differently, do so.
 - `car.glb` (Roadster) and `queen.glb` (Staunton chess queen): supplied by the game's owner as free models;

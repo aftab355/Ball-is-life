@@ -14,7 +14,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { HorizontalTiltShiftShader } from 'three/addons/shaders/HorizontalTiltShiftShader.js';
-import { VerticalTiltShiftShader } from 'three/addons/shaders/VerticalTiltShiftShader.js';
+import { LightProbeGenerator } from 'three/addons/lights/LightProbeGenerator.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const TILE_H = 0.16;
@@ -26,10 +26,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // The four characters come first; the rest unlock when more than 4 people play.
-export const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen'];
+export const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen', 'hermes'];
 export const TOKEN_KINDS = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream'];
-export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿', dwarf: '🔨', rogue: '🗡️', car: '🏎️', queen: '♛' };
-export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab', dwarf: 'Dwarf Warrior', rogue: 'Hooded Rogue', car: 'Roadster', queen: 'Queen' };
+export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿', dwarf: '🔨', rogue: '🗡️', car: '🏎️', queen: '♛', hermes: '🏛️' };
+export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab', dwarf: 'Dwarf Warrior', rogue: 'Hooded Rogue', car: 'Roadster', queen: 'Queen', hermes: 'Hermes' };
 
 // Position, size and facing of each of the 32 spaces. Text faces whoever sits on that side.
 export function tileInfo(i) {
@@ -211,7 +211,9 @@ function disposeTree(root, keepMaps = false) {
 const WHITE = () => std('#ffffff', { roughness: 0.4 });
 // Sculpted figurine pieces (see models/pieces/CREDITS.md), cut down to ~9k triangles each. They load in the
 // background: until a figure arrives its piece is a plain plinth, then the sculpture appears on it.
-const FIGURES = { dwarf: { h: 0.72 }, rogue: { h: 0.74 }, car: { h: 0.4 }, queen: { h: 0.78 } };
+// Hermes (war armour statue) is cast in a pale lilac silver instead of the usual pewter
+const LILAC_SILVER = new THREE.MeshStandardMaterial({ color: '#d4c8ec', metalness: 0.9, roughness: 0.26 });
+const FIGURES = { dwarf: { h: 0.72 }, rogue: { h: 0.74 }, car: { h: 0.4 }, queen: { h: 0.78 }, hermes: { h: 0.78, mat: LILAC_SILVER } };
 const figureWait = [];
 Object.keys(FIGURES).forEach((k) => {
   new GLTFLoader().load(`/tycoon/models/pieces/${k}.glb`, (gl) => {
@@ -229,7 +231,7 @@ function fillFigure(g, kind) {
   const f = FIGURES[kind];
   if (!f.geo || g.userData.filled) return;
   g.userData.filled = true;
-  const m = new THREE.Mesh(f.geo, PEWTER);
+  const m = new THREE.Mesh(f.geo, f.mat || PEWTER);
   m.scale.setScalar(f.scale);
   m.position.y = 0.053; // stands on the player-colour band, not through it
   m.castShadow = true;
@@ -389,7 +391,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // Post-processing draws into its own multisampled target, so the screen buffer only needs antialiasing
   // when post-processing is off (Fast).
   const renderer = new THREE.WebGLRenderer({ antialias: (localStorage.getItem('cf_gfx') || '') === 'fast', powerPreference: 'high-performance' });
-  if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; } };
+  if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; }, get camera() { return camera; }, get composer() { return composer; } };
   // phones: 1.25x is indistinguishable from 1.5x on 3x-density screens and 30% fewer pixels to shade
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.25 : 2));
   renderer.shadowMap.enabled = true;
@@ -417,8 +419,53 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const poolMats = [];
   let nightness = 0; // 0 = day, ~0.5 = sunset, 1 = night
   const glowMat = (color, base = 1) => { const m = new THREE.MeshStandardMaterial({ color: '#111111', emissive: color, emissiveIntensity: base, roughness: 0.4 }); m.userData.base = base; glowMats.push(m); return m; };
-  scene.environment = envTex;
-  scene.environmentIntensity = 0.55;
+  // Reflections: only shiny things (metal, glass, water, wet road, polished pieces) sample the environment
+  // map, one of the costliest steps of every pixel. Matte surfaces get the same soft ambient colour from
+  // a light probe (nine numbers), which looks the same on rough materials at a fraction of the cost.
+  const probe = new THREE.LightProbe();
+  scene.add(probe);
+  const envNow = { tex: envTex, intensity: 0.55 };
+  const shinyMats = new Set();
+  const isShiny = (m) => m.metalness > 0.25 || m.roughness < 0.55 || !!m.roughnessMap || m.transmission > 0 || m.clearcoat > 0;
+  // shiny things already get their ambient light from the environment map: leave the probe out of them
+  const probeLine = 'irradiance += getLightProbeIrradiance( lightProbe, geometryNormal );';
+  const noProbeChunk = THREE.ShaderChunk.lights_fragment_begin.replace(probeLine, '');
+  function noProbe(sh) { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', noProbeChunk); }
+  function classifyEnv(o) {
+    if (o.userData.envChk || !o.material) return;
+    o.userData.envChk = true;
+    // Huge surfaces (lake, sand, grass, the board's slab) are drawn after everything standing on them, so
+    // the parts hidden under the board, buildings and trees are skipped by the depth test instead of being
+    // fully lit and then painted over.
+    if (o.isMesh && !o.isInstancedMesh && o.renderOrder === 0 && !(Array.isArray(o.material) ? o.material : [o.material]).some((m) => m.transparent)) {
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      const rad = o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis();
+      if (rad > 6) o.renderOrder = rad > 50 ? 2 : 1;
+    }
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m.isMeshStandardMaterial || m.userData.envChk) continue;
+      m.userData.envChk = true;
+      if (m.envMap || !isShiny(m)) continue;
+      m.envMap = envNow.tex; m.envMapIntensity = envNow.intensity; m.onBeforeCompile = noProbe; m.needsUpdate = true;
+      shinyMats.add(m);
+    }
+  }
+  function applyEnv() {
+    probe.intensity = envNow.intensity;
+    for (const m of shinyMats) { m.envMap = envNow.tex; m.envMapIntensity = envNow.intensity; }
+  }
+  // the ambient colour from a cube capture (async read-back, so it never stalls a frame)
+  let probeBusy = false;
+  function probeFrom(cubeTarget) {
+    if (probeBusy) return; probeBusy = true;
+    LightProbeGenerator.fromCubeRenderTarget(renderer, cubeTarget).then((p) => { probe.sh.copy(p.sh); }).catch(() => {}).finally(() => { probeBusy = false; });
+  }
+  {
+    const rt = new THREE.WebGLCubeRenderTarget(32, { type: THREE.HalfFloatType });
+    const room = new RoomEnvironment();
+    new THREE.CubeCamera(0.1, 100, rt).update(renderer, room);
+    LightProbeGenerator.fromCubeRenderTarget(renderer, rt).then((p) => { if (!probe.sh.coefficients[0].lengthSq()) probe.sh.copy(p.sh); rt.dispose(); }).catch(() => {});
+  }
   scene.background = skyTexture();
   scene.fog = new THREE.Fog('#cdeeff', 30, 70);
   // near plane at 0.3 (the camera never gets closer than ~2): far better depth precision, so thin layers don't flicker
@@ -449,7 +496,13 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   sky.scale.setScalar(250);
   sky.material.uniforms.mieCoefficient.value = 0.005;
   sky.material.uniforms.mieDirectionalG.value = 0.85;
-  scene.add(sky);
+  // The atmosphere shader is costly per pixel and only changes with the time of day: draw it once into
+  // a cube and show that as the background, instead of working it out again for every pixel every frame.
+  const skyScene = new THREE.Scene();
+  skyScene.add(sky);
+  const skyRT = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
+  const skyCam = new THREE.CubeCamera(0.5, 400, skyRT);
+  skyCam.position.set(0, 2.4, 0);
   const starGeo = new THREE.BufferGeometry();
   const starPos = [];
   for (let k = 0; k < (light ? 500 : 1400); k++) {
@@ -1777,6 +1830,46 @@ export function createScene(container, overlay, { onTileClick } = {}) {
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }`,
   };
+  const GradeOutFrag = `precision highp float;
+    uniform sampler2D tDiffuse; uniform float time, grain, ca, vig, sat, contrast, v, r; uniform vec3 shadowTint, highTint;
+    #include <tonemapping_pars_fragment>
+    #include <colorspace_pars_fragment>
+    varying vec2 vUv;
+    vec3 outp(vec3 c) {
+      #ifdef ACES_FILMIC_TONE_MAPPING
+        c = ACESFilmicToneMapping(c);
+      #endif
+      #ifdef SRGB_TRANSFER
+        c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
+      #endif
+      return c;
+    }
+    // the vertical half of the tilt-shift blur (same 9 taps and weights as three's VerticalTiltShiftShader)
+    vec3 blurAt(vec2 uv) {
+      float vv = v * abs(r - uv.y);
+      if (vv < v * 0.06) return texture2D(tDiffuse, uv).rgb;
+      vec3 s = texture2D(tDiffuse, uv).rgb * 0.1633;
+      s += (texture2D(tDiffuse, uv - vec2(0.0, vv)).rgb + texture2D(tDiffuse, uv + vec2(0.0, vv)).rgb) * 0.1531;
+      s += (texture2D(tDiffuse, uv - vec2(0.0, 2.0 * vv)).rgb + texture2D(tDiffuse, uv + vec2(0.0, 2.0 * vv)).rgb) * 0.12245;
+      s += (texture2D(tDiffuse, uv - vec2(0.0, 3.0 * vv)).rgb + texture2D(tDiffuse, uv + vec2(0.0, 3.0 * vv)).rgb) * 0.0918;
+      s += (texture2D(tDiffuse, uv - vec2(0.0, 4.0 * vv)).rgb + texture2D(tDiffuse, uv + vec2(0.0, 4.0 * vv)).rgb) * 0.051;
+      return s;
+    }
+    void main() {
+      vec2 d = vUv - 0.5; vec3 col = outp(blurAt(vUv));
+      if (ca > 0.0) {
+        // colour fringing towards the corners; where it would be under half a pixel it is skipped
+        vec2 off = d * dot(d, d) * ca;
+        if (length(off) > v * 0.5) { col.r = outp(blurAt(vUv + off)).r; col.b = outp(blurAt(vUv - off)).b; }
+      }
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, sat);
+      col = (col - 0.5) * contrast + 0.5;
+      col += shadowTint * (1.0 - smoothstep(0.0, 0.5, l)) + highTint * smoothstep(0.45, 1.0, l);
+      col *= 1.0 - vig * dot(d, d) * 1.7;
+      if (grain > 0.0) { float n = fract(sin(dot(vUv * (time + 1.7), vec2(12.9898, 78.233))) * 43758.5453); col += (n - 0.5) * grain; }
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }`;
   let bloom = null;
   let grade = null;
   let ssao = null;
@@ -1819,18 +1912,20 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       };
       composer.addPass(ssao);
     }
-    const hT = new ShaderPass(HorizontalTiltShiftShader);
-    const vT = new ShaderPass(VerticalTiltShiftShader);
-    composer.addPass(hT);
-    composer.addPass(vT);
-    tilt = [hT, vT];
-    // phones get a half-resolution, gentler glow; PCs the full one
+    // glow first, then the tilt-shift blur; the blur's second half, tone mapping, sRGB output and the
+    // colour grade are one full-screen pass (they used to be three)
     bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.45, 0.85);
     composer.addPass(bloom);
-    composer.addPass(new OutputPass());
-    grade = new ShaderPass(GradeShader);
-    if (high) { grade.uniforms.grain.value = 0.035; grade.uniforms.ca.value = 0.012; }
+    const hT = new ShaderPass(HorizontalTiltShiftShader);
+    composer.addPass(hT);
+    grade = new OutputPass();
+    for (const [k, u] of Object.entries(GradeShader.uniforms)) if (k !== 'tDiffuse') grade.uniforms[k] = { value: u.value && u.value.clone ? u.value.clone() : u.value };
+    grade.uniforms.v = { value: 1 / 720 };
+    grade.uniforms.r = { value: 0.5 };
+    grade.material.fragmentShader = GradeOutFrag;
     composer.addPass(grade);
+    tilt = [hT, grade];
+    if (high) { grade.uniforms.grain.value = 0.035; grade.uniforms.ca.value = 0.012; }
     if (high) composer.addPass(new SMAAPass(w * composer._pixelRatio, h * composer._pixelRatio));
     else { fxaa = new ShaderPass(FXAAShader); composer.addPass(fxaa); }
     applyLook();
@@ -1858,7 +1953,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     cubeCam.update(renderer, scene);
     hidden.forEach((o) => { o.visible = true; });
     const next = pmrem.fromCubemap(cubeRT.texture);
-    scene.environment = next.texture;
+    envNow.tex = next.texture; applyEnv();
+    probeFrom(cubeRT);
     if (envRT) envRT.dispose();
     envRT = next;
   }
@@ -1978,8 +2074,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const b of blinkers) { b.red.material.emissiveIntensity = flash ? 6 : 0.2; b.blue.material.emissiveIntensity = flash ? 0.2 : 6; }
     if (target && target.ring.visible && !target.tablets.every((m) => m.userData.gone)) { target.ring.rotation.y = time * 0.8; target.ring.material.opacity = 0.6 + Math.sin(time * 5) * 0.25; }
     for (const t of trucks) t.lights.forEach((l) => { l.visible = nightness > 0.2; });
-    // shadows: every frame while pieces, dice or effects animate; otherwise 4x a second for the traffic
     if (now - flatScanAt > 1500) { flatScanAt = now; scanFlat(); }
+    scene.traverse(classifyEnv);
     // Follow camera sanity: when nothing is moving and you're not steering, it must be looking at the
     // board and able to see whoever is playing. If not, glide back to their piece.
     if (now - sanityAt > 500) {
@@ -2000,7 +2096,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     calmSkip = calm ? !calmSkip : false;
     if (calmSkip) return;
     shadowClock += dt;
-    if (anims.length || holding || shadowClock > 0.25) { renderer.shadowMap.needsUpdate = true; shadowClock = 0; }
+    // while things move, shadows follow at ~30 a second (a one-frame lag nobody can see); 4x a second otherwise
+    if (shadowClock > (anims.length || holding ? 0.03 : 0.25)) { renderer.shadowMap.needsUpdate = true; shadowClock = 0; }
     if (composer) composer.render(dt); else renderer.render(scene, camera);
   });
 
@@ -2148,7 +2245,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       nightness = L.night;
       // the sky: atmosphere by day/sunset, stars at night
       sky.visible = mode !== 'night';
-      scene.background = mode === 'night' ? skyTexture('night') : null;
+      scene.background = mode === 'night' ? skyTexture('night') : skyRT.texture;
       stars.material.opacity = mode === 'night' ? 0.9 : 0;
       const phi = THREE.MathUtils.degToRad(90 - L.elev);
       const theta = THREE.MathUtils.degToRad(L.az);
@@ -2156,6 +2253,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       sky.material.uniforms.sunPosition.value.copy(sunDir);
       sky.material.uniforms.turbidity.value = L.turb;
       sky.material.uniforms.rayleigh.value = L.ray;
+      if (mode !== 'night') skyCam.update(renderer, skyScene);
       // the sun (or moon) light and its shadows; a low sun is lifted a little so shadows stay readable
       const lightDir = sunDir.clone(); if (lightDir.y < 0.3) { lightDir.y = 0.3; lightDir.normalize(); }
       sun.position.copy(lightDir.multiplyScalar(22));
@@ -2165,12 +2263,14 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       towerMat.emissiveIntensity = L.glow;
       seaMat.color.set(L.sea);
       renderer.toneMappingExposure = L.exp;
-      scene.environmentIntensity = L.env;
+      envNow.intensity = L.env; applyEnv();
       beam.material.opacity = mode === 'night' ? 0.35 : mode === 'sunset' ? 0.22 : 0.12;
       // everything that glows: lamps, headlights, hotel windows, pools of light on the road
       for (const m of glowMats) m.emissiveIntensity = m.userData.base * (0.3 + nightness * 5);
       for (const m of poolMats) m.opacity = nightness > 0.6 ? 0.32 : 0;
       beamMat.opacity = nightness > 0.6 ? 0.1 : 0;
+      // fully faded things are not drawn at all (they used to be drawn invisibly, every frame)
+      for (const m of [...poolMats, beamMat, stars.material]) m.visible = m.opacity > 0.001;
       scene.traverse((o) => { if (o.material && o.material.userData && o.material.userData.windows) o.material.emissiveIntensity = nightness * 1.1; });
       look = { bloom: L.bloom, grade: L.grade };
       applyLook();
