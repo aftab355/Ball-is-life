@@ -10,6 +10,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { HorizontalTiltShiftShader } from 'three/addons/shaders/HorizontalTiltShiftShader.js';
@@ -24,9 +25,11 @@ const easeOutBack = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export const TOKEN_KINDS = ['balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream', 'bust'];
-export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿' };
-export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab' };
+// The four characters come first; the rest unlock when more than 4 people play.
+export const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen'];
+export const TOKEN_KINDS = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream'];
+export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿', dwarf: '🔨', rogue: '🗡️', car: '🏎️', queen: '♛' };
+export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab', dwarf: 'Dwarf Warrior', rogue: 'Hooded Rogue', car: 'Roadster', queen: 'Queen' };
 
 // Position, size and facing of each of the 32 spaces. Text faces whoever sits on that side.
 export function tileInfo(i) {
@@ -206,9 +209,41 @@ function disposeTree(root, keepMaps = false) {
   });
 }
 const WHITE = () => std('#ffffff', { roughness: 0.4 });
+// Sculpted figurine pieces (see models/pieces/CREDITS.md), cut down to ~9k triangles each. They load in the
+// background: until a figure arrives its piece is a plain plinth, then the sculpture appears on it.
+const FIGURES = { dwarf: { h: 0.72 }, rogue: { h: 0.74 }, car: { h: 0.4 }, queen: { h: 0.78 } };
+const figureWait = [];
+Object.keys(FIGURES).forEach((k) => {
+  new GLTFLoader().load(`/tycoon/models/pieces/${k}.glb`, (gl) => {
+    let geo = null;
+    gl.scene.traverse((o) => { if (o.isMesh && !geo) geo = o.geometry; });
+    // fit by height, but never wider than a piece's footprint (the roadster is long and low)
+    geo.computeBoundingBox();
+    const sz = geo.boundingBox.getSize(new THREE.Vector3());
+    FIGURES[k].scale = Math.min(FIGURES[k].h / sz.y, 0.52 / Math.max(sz.x, sz.z));
+    FIGURES[k].geo = geo;
+    figureWait.filter((w) => w.kind === k).forEach((w) => fillFigure(w.g, k));
+  });
+});
+function fillFigure(g, kind) {
+  const f = FIGURES[kind];
+  if (!f.geo || g.userData.filled) return;
+  g.userData.filled = true;
+  const m = new THREE.Mesh(f.geo, PEWTER);
+  m.scale.setScalar(f.scale);
+  m.position.y = 0.053; // stands on the player-colour band, not through it
+  m.castShadow = true;
+  m.userData.sharedGeo = true;
+  g.add(m);
+}
+function figureToken(kind) {
+  const g = new THREE.Group();
+  if (FIGURES[kind].geo) fillFigure(g, kind); else figureWait.push({ g, kind });
+  return g;
+}
 function makeToken(kind, color) {
-  const g = kind === 'bust' ? chromeBust() : buildToken(kind, color);
-  if (kind !== 'bust') g.traverse((m) => {
+  const g = kind === 'bust' ? chromeBust() : FIGURES[kind] ? figureToken(kind) : buildToken(kind, color);
+  if (kind !== 'bust' && !FIGURES[kind]) g.traverse((m) => {
     if (!m.isMesh || (m.material && m.material.transparent)) return;
     const c = m.material.color;
     m.material = c && c.r + c.g + c.b < 1.2 ? PEWTER_DARK : PEWTER;
@@ -351,10 +386,16 @@ function buildToken(kind, color) {
 export function createScene(container, overlay, { onTileClick } = {}) {
   // Phones and small tablets get a lighter render so the city stays smooth.
   const light = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700 || (navigator.hardwareConcurrency || 8) <= 4;
-  const renderer = new THREE.WebGLRenderer({ antialias: !light, powerPreference: 'high-performance' });
+  // Post-processing draws into its own multisampled target, so the screen buffer only needs antialiasing
+  // when post-processing is off (Fast).
+  const renderer = new THREE.WebGLRenderer({ antialias: (localStorage.getItem('cf_gfx') || '') === 'fast', powerPreference: 'high-performance' });
+  if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; } };
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Shadows are redrawn only when something moves (see the render loop), not 60 times a second.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -1035,16 +1076,26 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     return { pos: new THREE.Vector3(0, dist * Math.sin(elev), dist * Math.cos(elev)), target: new THREE.Vector3(0, 0, portrait ? 1.3 : 0.2) };
   };
   // Street-level, cinematic angle from just outside the tile.
+  // the direction pieces travel along a space's side of the board (corners look along the next side)
+  function forwardAt(i) {
+    const t = tileInfo(i % 8 === 0 ? (i + 1) % 32 : i);
+    const [ox, oz] = OUT[t.side];
+    return new THREE.Vector3(-oz, 0, ox);
+  }
   function tilePose(i) {
     const t = tileInfo(i);
     const out = new THREE.Vector3(t.x, 0, t.z).normalize();
     const portrait = camera.aspect < 0.9;
-    const back = portrait ? 5.0 : 3.6;
-    const lead = portrait ? 0.25 : 0.5;
-    const along = new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(portrait ? 0 : 0.9);
+    // Behind and outside the piece, looking down the row ahead (the spaces you're about to land on),
+    // not square-on from the side.
+    const back = portrait ? 4.6 : 3.3;
+    const lead = portrait ? 0.25 : 0.4;
+    const fwd = forwardAt(i);
+    const behind = portrait ? 1.3 : 2.0;
+    const ahead = portrait ? 1.2 : 1.6;
     return {
-      pos: new THREE.Vector3(t.x + out.x * back + along.x, portrait ? 6.4 : 3.0, t.z + out.z * back + along.z),
-      target: new THREE.Vector3(t.x + out.x * lead, 0.3, t.z + out.z * lead),
+      pos: new THREE.Vector3(t.x + out.x * back - fwd.x * behind, portrait ? 6.2 : 3.1, t.z + out.z * back - fwd.z * behind),
+      target: new THREE.Vector3(t.x + out.x * lead + fwd.x * ahead, 0.3, t.z + out.z * lead + fwd.z * ahead),
     };
   }
   const topPose = () => {
@@ -1053,7 +1104,47 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const dist = Math.max(6.0 / Math.tan(hHalf), 6.0 / Math.tan(vHalf));
     return { pos: new THREE.Vector3(0, dist, 0.01), target: new THREE.Vector3(0, 0, 0) };
   };
-  controls.addEventListener('start', () => { goal = null; idleSpin = false; });
+  controls.addEventListener('start', () => { goal = null; idleSpin = false; camVel.reset(); });
+  // ---------- camera motion: critically damped springs, orbiting around what it looks at ----------
+  // Each move eases in and out; a new destination mid-move bends the path (velocity carries over) instead
+  // of jolting; and the camera travels around its subject (angle, height, distance) rather than cutting
+  // through the scene in a straight line.
+  const camVel = { t: new THREE.Vector3(), r: 0, th: 0, ph: 0, reset() { this.t.set(0, 0, 0); this.r = 0; this.th = 0; this.ph = 0; } };
+  const sphA = new THREE.Spherical();
+  const sphB = new THREE.Spherical();
+  const offA = new THREE.Vector3();
+  function damp(cur, to, vel, key, smooth, dt) {
+    const omega = 2 / smooth;
+    const x = omega * dt;
+    const k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = cur - to;
+    const temp = (vel[key] + omega * change) * dt;
+    vel[key] = (vel[key] - omega * temp) * k;
+    return to + (change + temp) * k;
+  }
+  function moveCamera(dt) {
+    const smooth = 1.25 / (goal.speed || 2.6); // ~0.48 s to settle for ordinary moves
+    // the point looked at
+    const tv = controls.target;
+    const tmp = { x: camVel.t.x, y: camVel.t.y, z: camVel.t.z };
+    tv.x = damp(tv.x, goal.target.x, tmp, 'x', smooth, dt);
+    tv.y = damp(tv.y, goal.target.y, tmp, 'y', smooth, dt);
+    tv.z = damp(tv.z, goal.target.z, tmp, 'z', smooth, dt);
+    camVel.t.set(tmp.x, tmp.y, tmp.z);
+    // the camera around it, in spherical coordinates (shortest way round)
+    sphA.setFromVector3(offA.copy(camera.position).sub(tv));
+    sphB.setFromVector3(offA.copy(goal.pos).sub(goal.target));
+    let dTh = sphB.theta - sphA.theta;
+    while (dTh > Math.PI) dTh -= Math.PI * 2;
+    while (dTh < -Math.PI) dTh += Math.PI * 2;
+    const th = damp(sphA.theta, sphA.theta + dTh, camVel, 'th', smooth, dt);
+    const ph = damp(sphA.phi, sphB.phi, camVel, 'ph', smooth, dt);
+    const r = damp(sphA.radius, sphB.radius, camVel, 'r', smooth, dt);
+    sphA.set(r, Math.min(Math.PI * 0.49, Math.max(0.05, ph)), th);
+    camera.position.copy(tv).add(offA.setFromSpherical(sphA));
+    const settled = camera.position.distanceTo(goal.pos) < 0.01 && tv.distanceTo(goal.target) < 0.01 && Math.abs(camVel.r) + Math.abs(camVel.th) + Math.abs(camVel.ph) + camVel.t.length() < 0.01;
+    if (settled) { goal = null; camVel.reset(); }
+  }
   const overview = () => { goal = camMode === 'top' ? topPose() : overviewPose(); };
   const followOn = () => camMode === 'follow';
   const focusTile = (i, force) => { if (followOn() || force) goal = tilePose(i); };
@@ -1079,9 +1170,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const mid = new THREE.Vector3((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
     const out = sideNormal(a.corner ? b : a);
     const portrait = camera.aspect < 0.9;
+    const fwd = forwardAt(i);
     goal = {
-      pos: mid.clone().addScaledVector(out, portrait ? 5.4 : 3.9).setY(portrait ? 6.6 : 3.4),
-      target: mid.clone().addScaledVector(out, 0.15).setY(0.3),
+      pos: mid.clone().addScaledVector(out, portrait ? 5.0 : 3.6).addScaledVector(fwd, portrait ? -1.2 : -1.9).setY(portrait ? 6.4 : 3.3),
+      target: mid.clone().addScaledVector(out, 0.15).addScaledVector(fwd, portrait ? 0.9 : 1.2).setY(0.3),
     };
   };
 
@@ -1447,7 +1539,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const mast = part(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), std('#2a2f3a'), 0, 0.3, 0);
     const rotor = new THREE.Group(); rotor.position.set(0, 0.37, 0); g.add(rotor);
     for (const r of [0, Math.PI / 2]) { const b = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.012, 0.06), std('#1a1d24', { metalness: 0.5 })); b.rotation.y = r; rotor.add(b); }
-    spinners.push({ obj: rotor, axis: 'y', speed: 38 }, { obj: tail, axis: 'z', speed: 50 });
+    if (!heliModel) spinners.push({ obj: rotor, axis: 'y', speed: 38 }, { obj: tail, axis: 'z', speed: 50 });
     const red = part(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshStandardMaterial({ color: '#300', emissive: '#ff1a1a', emissiveIntensity: 5 }), -0.95, 0.27, 0);
     const blue = part(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshStandardMaterial({ color: '#003', emissive: '#1a55ff', emissiveIntensity: 5 }), 0, -0.26, 0);
     blinkers.push({ red, blue });
@@ -1458,6 +1550,25 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const beamPivotH = new THREE.Group(); beamPivotH.add(beam); beam.rotation.x = 0; beam.position.set(0, 0, 0);
     beamPivotH.position.set(0.25, -0.2, 0);
     g.add(beamPivotH);
+    if (heliModel) {
+      // the detailed helicopter: swap the simple body for it, keep the beacons and the searchlight
+      [...g.children].forEach((ch) => { if (ch !== red && ch !== blue && ch !== beamPivotH) g.remove(ch); });
+      const model = heliModel.clone(true);
+      const wrap = new THREE.Group();
+      wrap.rotation.y = Math.PI / 2; // its nose points +z; the flight code flies nose-first along +x
+      wrap.scale.setScalar(1.45);
+      wrap.position.y = -0.3;
+      wrap.add(model);
+      model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData.sharedGeo = true; } });
+      const main = model.getObjectByName('rotor');
+      const tailR = model.getObjectByName('tail');
+      if (main) spinners.push({ obj: main, axis: 'y', speed: 34 });
+      if (tailR) spinners.push({ obj: tailR, axis: (tailR.userData && tailR.userData.axis) || 'x', speed: 52 });
+      g.add(wrap);
+      red.position.set(-0.95, 0.14, 0);
+      blue.position.set(0.1, -0.3, 0);
+      return g;
+    }
     g.scale.setScalar(0.85);
     return g;
   }
@@ -1524,7 +1635,6 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     heli.position.copy(heliStart);
     heli.rotation.set(0, 0, 0);
     headTo(heli, heliStart, hover);
-    heli.rotateY(-Math.PI / 2);
     scene.add(heli);
     if (fx.onHeli) fx.onHeli();
     // pull back and look up so the helicopter, the cage and the piece are all in frame
@@ -1675,23 +1785,33 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     const high = quality === 'high';
-    const target = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: high ? 4 : 0 });
+    // High used 4x multisampling on the main render: SMAA at the end gives the same clean edges for far less
+    const target = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 0 });
     composer = new EffectComposer(renderer, target);
-    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setPixelRatio(Math.min(renderer.getPixelRatio(), 1.5));
     composer.setSize(w, h);
     composer.addPass(new RenderPass(scene, camera));
     if (high && localStorage.getItem('cf_ao') !== 'off') {
       // soft contact shadows in corners and under objects; see-through things are left out of it
-      ssao = new SSAOPass(scene, camera, w, h);
+      ssao = new SSAOPass(scene, camera, Math.ceil(w / 2), Math.ceil(h / 2));
+      ssao.setSize = ((set) => (sw, sh) => set(Math.ceil(sw / 2), Math.ceil(sh / 2)))(ssao.setSize.bind(ssao));
       ssao.kernelRadius = 0.35; ssao.minDistance = 0.0006; ssao.maxDistance = 0.03;
       const aoRender = ssao.render.bind(ssao);
+      // which objects to leave out (see-through ones) is worked out twice a second, not every frame
+      let skip = [];
+      let skipAt = 0;
       ssao.render = (...args) => {
-        const hidden = [];
-        scene.traverse((o) => {
-          if (!o.visible) return;
-          const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
-          if (o.isSprite || o.isPoints || o === sky || o === roadMirror || mats.some((m) => m.transparent)) { o.visible = false; hidden.push(o); }
-        });
+        const now = performance.now();
+        if (now - skipAt > 500) {
+          skipAt = now;
+          skip = [];
+          scene.traverse((o) => {
+            const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+            if (o.isSprite || o.isPoints || o === sky || o === roadMirror || o.userData.flat || mats.some((m) => m.transparent)) skip.push(o);
+          });
+        }
+        const hidden = skip.filter((o) => o.visible);
+        hidden.forEach((o) => { o.visible = false; });
         aoRender(...args);
         hidden.forEach((o) => { o.visible = true; });
       };
@@ -1703,13 +1823,14 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     composer.addPass(vT);
     tilt = [hT, vT];
     // phones get a half-resolution, gentler glow; PCs the full one
-    bloom = new UnrealBloomPass(new THREE.Vector2(high ? w : w / 2, high ? h : h / 2), 0.3, 0.45, 0.85);
+    bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.45, 0.85);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
     grade = new ShaderPass(GradeShader);
     if (high) { grade.uniforms.grain.value = 0.035; grade.uniforms.ca.value = 0.012; }
     composer.addPass(grade);
-    if (!high) { fxaa = new ShaderPass(FXAAShader); composer.addPass(fxaa); }
+    if (high) composer.addPass(new SMAAPass(w * composer._pixelRatio, h * composer._pixelRatio));
+    else { fxaa = new ShaderPass(FXAAShader); composer.addPass(fxaa); }
     applyLook();
     sizePost(w, h);
   }
@@ -1766,6 +1887,30 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   resize();
   goal = overviewPose();
   let last = performance.now();
+  let shadowClock = 0;
+  // Calm moments (waiting for a turn, nothing on the board moving but distant traffic) are drawn at 30 fps
+  // instead of 60: half the graphics work for most of a game. Any movement goes straight back to full rate.
+  let calmSkip = false;
+  let userActive = 0;
+  const lastPos = new THREE.Vector3();
+  const lastQuat = new THREE.Quaternion();
+  ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart'].forEach((ev) => window.addEventListener(ev, () => { userActive = performance.now(); }, { passive: true }));
+  // Flat things (labels, colour bands, name plates, road markings) cast no visible shadow and add nothing to
+  // ambient occlusion, but each one is an extra draw in both passes. Find them once (and any added later)
+  // and leave them out of those passes. They still render normally.
+  const box = new THREE.Box3();
+  const sz = new THREE.Vector3();
+  let flatScanAt = 0;
+  function scanFlat() {
+    scene.updateMatrixWorld();
+    scene.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || o.userData.flatChecked) return;
+      o.userData.flatChecked = true;
+      box.setFromObject(o).getSize(sz);
+      const area = sz.x * sz.z;
+      if (sz.y < 0.03 && area < 4) { o.userData.flat = true; o.castShadow = false; }
+    });
+  }
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     if (!pickedQuality && quality !== 'fast' && !document.hidden && now > perf.from) {
@@ -1786,12 +1931,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       a.update(a.ease(raw), raw);
       if (raw >= 1) { anims.splice(k, 1); a.res(); }
     }
-    if (goal) {
-      const f = 1 - Math.exp(-dt * (goal.speed || 2.6));
-      camera.position.lerp(goal.pos, f);
-      controls.target.lerp(goal.target, f);
-      if (camera.position.distanceTo(goal.pos) < 0.02) goal = null;
-    }
+    if (goal) moveCamera(dt);
     // the city is alive
     const time = now / 1000;
     for (const c of cars) {
@@ -1835,6 +1975,16 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const b of blinkers) { b.red.material.emissiveIntensity = flash ? 6 : 0.2; b.blue.material.emissiveIntensity = flash ? 0.2 : 6; }
     if (target && target.ring.visible && !target.tablets.every((m) => m.userData.gone)) { target.ring.rotation.y = time * 0.8; target.ring.material.opacity = 0.6 + Math.sin(time * 5) * 0.25; }
     for (const t of trucks) t.lights.forEach((l) => { l.visible = nightness > 0.2; });
+    // shadows: every frame while pieces, dice or effects animate; otherwise 4x a second for the traffic
+    if (now - flatScanAt > 1500) { flatScanAt = now; scanFlat(); }
+    const camMoved = lastPos.distanceToSquared(camera.position) > 1e-10 || Math.abs(lastQuat.dot(camera.quaternion)) < 0.999999999;
+    lastPos.copy(camera.position);
+    lastQuat.copy(camera.quaternion);
+    const calm = !anims.length && !goal && !holding && !idleSpin && !camMoved && now - userActive > 1500 && !blinkers.length && !spinners.length;
+    calmSkip = calm ? !calmSkip : false;
+    if (calmSkip) return;
+    shadowClock += dt;
+    if (anims.length || holding || shadowClock > 0.25) { renderer.shadowMap.needsUpdate = true; shadowClock = 0; }
     if (composer) composer.render(dt); else renderer.render(scene, camera);
   });
 
@@ -1853,6 +2003,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   };
   const loaded = {};
   const gltfLoader = new GLTFLoader();
+  let heliModel = null;
+  gltfLoader.load('/tycoon/models/pieces/helicopter.glb', (gl) => { heliModel = gl.scene; });
   // One mesh per city model: bake its transform and centre it on its footprint, base at y = 0.
   function bakedMesh(root) {
     root.updateMatrixWorld(true);
@@ -2010,7 +2162,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       localStorage.setItem('cf_time', mode);
     },
     sync(v, meId, nameOf, pieceOf) {
-      const kindFor = (id, idx) => (pieceOf && pieceOf(id)) || TOKEN_KINDS[idx % 8];
+      const kindFor = (id, idx) => (pieceOf && pieceOf(id)) || TOKEN_KINDS[idx % TOKEN_KINDS.length];
       syncPawns(v.players, meId, nameOf, kindFor);
       v.board.forEach((sp, i) => {
         if (!['prop', 'transit', 'utility'].includes(sp.type)) return;

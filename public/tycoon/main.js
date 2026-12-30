@@ -1,5 +1,5 @@
 // The 6ix Tycoon: full-screen 3D client. Shares the party server, identity and rooms.
-import { createScene, TOKEN_KINDS, TOKEN_EMOJI, TOKEN_NAMES } from './scene.js';
+import { createScene, TOKEN_KINDS, TOKEN_EMOJI, TOKEN_NAMES, CHARACTERS, tileInfo } from './scene.js';
 import { sfx } from './audio.js';
 
 const $ui = document.getElementById('ui');
@@ -565,7 +565,7 @@ const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
 const P = (id) => state.view && state.view.players.find((p) => p.id === id);
 // each player's chosen piece (or a default by seat order)
 const pieceOf = (id) => { const rp = state.room && state.room.players.find((p) => p.id === id); return rp && rp.piece; };
-const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return pieceOf(id) || TOKEN_KINDS[Math.max(0, i) % 8]; };
+const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return pieceOf(id) || TOKEN_KINDS[Math.max(0, i) % TOKEN_KINDS.length]; };
 const btn = (label, payload, cls = '', extra = '') => `<button class="btn ${cls}" data-act='${esc(JSON.stringify(payload))}' ${extra}>${label}</button>`;
 const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🍁 Tycoon</span><span class="logo-main">THE 6IX</span></div>`;
 
@@ -637,14 +637,14 @@ function renderWaiting() {
       ${logo()}
       <div class="row" style="justify-content:center"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Invite link</button></div>
       <div class="section-title">TYCOONS (${n}/${r.maxPlayers})</div>
-      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[p.piece || TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.bot ? ` <span class="bot-tag">${p.bot.toUpperCase()} AI</span>` : ''}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
+      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[p.piece || TOKEN_KINDS[i % TOKEN_KINDS.length]]}</span><b>${esc(p.name)}</b>${p.bot ? ` <span class="bot-tag">${p.bot.toUpperCase()} AI</span>` : ''}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
         ${p.connected ? '<span class="ready">READY</span>' : '<span class="muted small">offline</span>'}
         ${isHost && p.id !== state.me ? `<button class="btn tiny" data-cmd="kick" data-value="${p.id}">✕</button>` : ''}</div>`).join('')}</div>
       ${isHost && r.botsAllowed && r.players.length < r.maxPlayers ? `<div class="row bot-row"><span class="small muted">Short on friends?</span><div class="spacer"></div>
         <select id="bot-level"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
         <button class="btn small" data-cmd="add-bot">🤖 Add AI player</button></div>` : ''}
       <div class="section-title">YOUR PIECE</div>
-      <div class="piece-pick">${TOKEN_KINDS.map((k) => { const owner = r.players.find((p) => p.piece === k); const mine = owner && owner.id === state.me;
+      <div class="piece-pick">${(r.players.length > 4 ? TOKEN_KINDS : CHARACTERS).map((k) => { const owner = r.players.find((p) => p.piece === k); const mine = owner && owner.id === state.me;
         return `<button class="piece ${mine ? 'on' : ''}" data-cmd="piece" data-value="${k}" ${owner && !mine ? `disabled title="${esc(owner.name)} has it"` : ''}><span>${TOKEN_EMOJI[k]}</span><small>${esc(TOKEN_NAMES[k])}</small></button>`; }).join('')}</div>
       <div class="stack">${optionsHtml(r, isHost)}</div>
       ${isHost ? `<label class="row small"><input type="checkbox" data-cmd="public" ${r.isPublic ? 'checked' : ''}> Listed publicly</label>
@@ -931,9 +931,47 @@ function overModal(v) {
     ${isHost ? `<div class="row center"><button class="btn gold" data-cmd="start">🔁 PLAY AGAIN</button><button class="btn" data-cmd="to-lobby">LOBBY</button></div>` : '<p class="small muted">Waiting for the host…</p>'}</div>`;
 }
 
+// ---------- your estate: a blurred overlay with a simplified board map, your list and the deed ----------
+function boardCell(v, i) {
+  const t = tileInfo(i);
+  const col = Math.abs(t.x) > 4 ? (t.x > 0 ? 9 : 1) : 5 + Math.round(t.x);
+  const row = Math.abs(t.z) > 4 ? (t.z > 0 ? 9 : 1) : 5 + Math.round(t.z);
+  const sp = v.board[i];
+  const owner = v.owner[i] && P(v.owner[i]);
+  const h = v.houses[i] || 0;
+  const here = v.players.filter((p) => !p.bankrupt && p.pos === i);
+  const side = Math.floor(i / 8);
+  const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', owner ? 'owned' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', state.estateSel === i ? 'sel' : ''].join(' ');
+  const short = sp.name.replace(/^The /, '').split(/[\s-]/).slice(0, 2).join(' ');
+  return `<button class="${cls}" style="grid-column:${col};grid-row:${row};--g:${sp.color || 'transparent'};--o:${owner ? owner.color : 'transparent'}" data-cmd="estate-sel" data-value="${i}" title="${esc(sp.name)}">
+    ${sp.color ? '<i class="band"></i>' : `<span class="ic">${sp.icon || ''}</span>`}<span class="nm">${esc(short)}</span>
+    ${h ? `<span class="bld">${h === 5 ? '🏨' : '■'.repeat(h)}</span>` : ''}
+    ${here.length ? `<span class="who">${here.map((p) => `<b style="--c:${p.color}">${TOKEN_EMOJI[kindOf(p.id)]}</b>`).join('')}</span>` : ''}</button>`;
+}
+function estateHtml(v) {
+  const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === state.me).sort((a, b) => a - b);
+  if (state.estateSel == null && mine.length) state.estateSel = mine[0];
+  const sel = state.estateSel;
+  const list = mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
+    return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''} ${sel === i ? 'on' : ''}" data-cmd="estate-sel" data-value="${i}" style="--c:${sp.color || '#5b6478'}"><span class="sw"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
+    : '<p class="muted">Nothing yet. Land on a street and buy it!</p>';
+  const me = P(state.me);
+  const deed = sel != null ? propertyModal(v, sel).replace(/^<div class="modal-bg"[^>]*><\/div><div class="modal deed"/, '<div class="deed estate-deed-card"').replace(/<button class="btn small" data-cmd="close"[^>]*>CLOSE<\/button>/, '') : '<p class="muted center">Pick a space on the map or a street from your list.</p>';
+  return `<div class="estate">
+    <div class="estate-bg" data-cmd="drawer" data-value=""></div>
+    <div class="estate-wrap">
+      <section class="estate-list glass"><div class="pc-title">🏠 YOUR PROPERTIES</div>
+        <div class="estate-stats"><span>💵 ${$m(me ? me.money : 0)}</span><span>🏙️ ${mine.length} owned</span>${v.supply ? `<span>🏠 ${v.supply.houses} left</span><span>🏨 ${v.supply.hotels} left</span>` : ''}</div>
+        <div class="estate-rows">${list}</div></section>
+      <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i)).join('')}<div class="map-center"><div class="map-logo">THE 6IX</div><div class="small">Tap any space</div></div></div></section>
+      <section class="estate-deed">${deed}</section>
+      <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">✕</button>
+    </div></div>`;
+}
 function renderDrawerHtml() {
   const v = state.view;
   if (!state.drawer) return '';
+  if (state.drawer === 'props' && v) return estateHtml(v);
   let body = '';
   if (state.drawer === 'chat') {
     body = `<div class="pc-title">💬 CHAT</div><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
@@ -1039,7 +1077,27 @@ function morphChildren(el, html) {
   });
   return true;
 }
+// Scroll hints: a panel with more below fades at the bottom and shows a "▼ more" chip (tap to scroll);
+// both go away once you reach the end.
+function scrollHints() {
+  document.querySelectorAll('.drawer, .modal').forEach((el) => {
+    const more = el.scrollHeight - el.clientHeight - el.scrollTop > 8;
+    el.classList.toggle('has-more', more);
+    let chip = el.querySelector(':scope > .more-hint');
+    if (more && !chip) {
+      chip = document.createElement('button');
+      chip.className = 'more-hint';
+      chip.type = 'button';
+      chip.setAttribute('aria-label', 'Scroll for more');
+      chip.addEventListener('click', (e) => { e.stopPropagation(); el.scrollBy({ top: el.clientHeight * 0.7, behavior: 'smooth' }); });
+      el.appendChild(chip);
+    }
+  });
+}
+document.addEventListener('scroll', (e) => { if (e.target.classList && (e.target.classList.contains('drawer') || e.target.classList.contains('modal'))) scrollHints(); }, true);
+window.addEventListener('resize', () => setTimeout(scrollHints, 50));
 function renderGame() {
+  setTimeout(scrollHints, 0);
   if (overlayOpen() && momentCur && !momentCur.leaving) holdMoment(0);
   const v = state.view;
   const typing = document.activeElement && document.activeElement.id === 'chat-input' ? document.activeElement.value : null;
@@ -1139,6 +1197,7 @@ document.addEventListener('click', async (e) => {
     case 'advance': call('game:advance'); break;
     case 'drawer': state.drawer = val && state.drawer !== val ? val : null; if (state.drawer === 'chat') state.unread = 0; render(); break;
     case 'select': state.selected = Number(val); render(); break;
+    case 'estate-sel': state.estateSel = Number(val); renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; render(); break;
     case 'close-card': state.card = null; render(); break;
     case 'trade': state.tradeWith = val; render(); break;

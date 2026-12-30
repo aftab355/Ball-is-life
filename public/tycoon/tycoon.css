@@ -477,3 +477,69 @@ input:focus, select:focus { border-color: var(--gold2); }
   .modal.deed .deed-table td { padding: 2px 4px; font-size: 13px; }
   .modal.deed .deed-table tr.note td { font-size: 11px; line-height: 1.25; }
 }
+
+/* "There's more below" for side panels and cards: a sticky fade at the bottom with a bobbing chip */
+.more-hint { position: sticky; bottom: -16px; display: none; flex: none; width: calc(100% + 32px); margin: -46px -16px -16px; height: 62px; border: 0; padding: 0 0 12px; cursor: pointer;
+  background: linear-gradient(180deg, rgba(20,24,48,0), rgba(20,24,48,.96) 70%); z-index: 2; align-items: flex-end; justify-content: center; }
+.modal .more-hint { background: linear-gradient(180deg, rgba(255,255,255,0), #fff 70%); }
+.more-hint::after { content: '▼ MORE'; padding: 5px 14px; border-radius: 999px; background: #ffd23f; color: #4a3000; font: 700 12px/1 Montserrat, sans-serif; letter-spacing: .08em;
+  box-shadow: 0 4px 12px rgba(0,0,0,.35); animation: moreBob 1.4s ease-in-out infinite; }
+.has-more > .more-hint { display: flex; }
+@keyframes moreBob { 50% { transform: translateY(3px); } }
+
+/* ---------- your estate overlay ---------- */
+.estate { position: fixed; inset: 0; z-index: 7; animation: fade .25s ease both; }
+.estate-bg { position: absolute; inset: 0; background: rgba(8,14,40,.42); -webkit-backdrop-filter: blur(10px) saturate(1.15); backdrop-filter: blur(10px) saturate(1.15); }
+.estate-wrap { position: absolute; inset: calc(max(10px, env(safe-area-inset-top)) + 58px) 14px 150px; display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr) minmax(280px, 360px); gap: 16px; align-items: stretch; pointer-events: none; }
+.estate-wrap > * { pointer-events: auto; }
+.estate-list { display: flex; flex-direction: column; gap: 8px; padding: 14px; overflow: hidden; animation: estIn .35s cubic-bezier(.2,1.2,.4,1) both; }
+.estate-rows { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; padding-bottom: 6px; }
+.estate-list .prop-row.on { outline: 3px solid #ffd23f; outline-offset: -1px; }
+.estate-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.estate-stats span { padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.1); font-weight: 700; font-size: 12px; }
+.estate-map { display: grid; place-items: center; min-height: 0; animation: estIn .4s .04s cubic-bezier(.2,1.2,.4,1) both; }
+.map-grid { --cell: min(calc((100vh - 240px) / 10.2), calc((100vw - 760px) / 10.2)); display: grid; grid-template-columns: 1.45fr repeat(7, 1fr) 1.45fr; grid-template-rows: 1.45fr repeat(7, 1fr) 1.45fr; width: calc(var(--cell) * 9.9); aspect-ratio: 1; gap: 3px; padding: 8px;
+  border-radius: 18px; background: linear-gradient(160deg, rgba(240,247,255,.96), rgba(214,231,250,.94)); box-shadow: 0 20px 60px rgba(0,0,0,.45), 0 0 0 4px rgba(255,255,255,.6); }
+.cell { position: relative; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--o) 30%, #f7f9fd); color: #1f2440; font: 700 clamp(7px, calc(var(--cell) * .14), 11px)/1.05 Montserrat, sans-serif; padding: 2px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transition: transform .15s ease, box-shadow .15s ease; }
+.cell:hover { transform: scale(1.06); z-index: 2; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+.cell.owned { box-shadow: inset 0 0 0 2px var(--o); }
+.cell.mine { box-shadow: inset 0 0 0 3px var(--o), 0 0 0 2px rgba(255,210,63,.0); }
+.cell.sel { outline: 3px solid #ffd23f; z-index: 3; transform: scale(1.08); }
+.cell.mort { background: repeating-linear-gradient(135deg, #e9ecf3 0 5px, #d5d9e3 5px 10px); color: #7a8196; }
+.cell .band { position: absolute; background: var(--g); }
+.cell.s0 .band { left: 0; right: 0; top: 0; height: 24%; }
+.cell.s1 .band { top: 0; bottom: 0; right: 0; width: 24%; }
+.cell.s2 .band { left: 0; right: 0; bottom: 0; height: 24%; }
+.cell.s3 .band { top: 0; bottom: 0; left: 0; width: 24%; }
+.cell .ic { font-size: 1.5em; line-height: 1; }
+.cell .nm { position: relative; max-width: 100%; word-break: normal; overflow-wrap: normal; -webkit-hyphens: auto; hyphens: auto; }
+.cell.corner .nm { font-size: 1.1em; }
+.cell .bld { position: relative; color: #138a4a; font-size: .95em; letter-spacing: -1px; }
+.cell .who { position: absolute; left: 1px; right: 1px; bottom: 1px; display: flex; justify-content: center; flex-wrap: wrap; gap: 1px; }
+.cell .who b { display: grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--c); font-size: .95em; }
+.map-center { grid-column: 2 / 9; grid-row: 2 / 9; display: grid; place-content: center; text-align: center; color: #5a6380; }
+.map-logo { font: 800 calc(var(--cell) * .9) / 1 Montserrat, sans-serif; color: #e5484d; transform: rotate(-12deg); letter-spacing: .02em; text-shadow: 0 3px 0 rgba(0,0,0,.08); }
+.estate-deed { min-height: 0; overflow-y: auto; animation: estIn .45s .08s cubic-bezier(.2,1.2,.4,1) both; }
+.estate-deed-card { background: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.45); color: #1f2440; }
+.estate-x { position: absolute; right: 0; top: -52px; }
+@keyframes estIn { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (max-width: 1100px) {
+  .estate-wrap { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
+  .estate-list { grid-row: 1 / span 2; }
+  .map-grid { --cell: min(calc((100vh - 240px) / 10.2), calc((100vw - 360px) / 10.2)); }
+}
+@media (max-width: 760px) {
+  .estate-wrap { inset: calc(max(8px, env(safe-area-inset-top)) + 50px) 8px 120px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  .map-grid { --cell: calc((100vw - 34px) / 10.2); }
+  .estate-map { flex: none; order: -1; }
+  .estate-deed { order: 0; }
+  .estate-list { order: 1; }
+  .estate-list { overflow: visible; flex: none; }
+  .estate-rows { overflow: visible; }
+  .estate-deed { overflow: visible; flex: none; }
+  .estate-x { position: fixed; right: 10px; top: calc(max(8px, env(safe-area-inset-top)) + 4px); z-index: 2; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .estate-wrap { inset: 50px 10px 96px; grid-template-columns: minmax(200px, 260px) auto minmax(220px, 300px); }
+  .map-grid { --cell: calc((100vh - 160px) / 10.2); }
+}

@@ -215,8 +215,10 @@ function createApp(opts = {}) {
   const connectedPlayers = (room) => room.players.filter((p) => p.connected);
   // AI players are always "connected" but never keep a room alive or become host.
   const connectedHumans = (room) => room.players.filter((p) => p.connected && !p.bot);
-  const PIECES = ['balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream', 'bust'];
-  const freePiece = (room) => PIECES.slice(0, 8).find((k) => !room.players.some((p) => p.piece === k)) || null;
+  // the four characters first; the other pieces only when more than 4 people play
+  const CHARACTERS = ['dwarf', 'rogue', 'car', 'queen'];
+  const PIECES = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream'];
+  const freePiece = (room) => PIECES.slice(0, room.players.length >= 4 ? PIECES.length : 4).find((k) => !room.players.some((p) => p.piece === k)) || null;
   const BOT_NAMES = ['Captain Coco', 'Señor Mango', 'Lady Lagoon', 'Baron Breeze', 'Tiki Tom', 'Duchess Dune', 'Sir Seashell', 'Madame Marina'];
 
   function ctxFor(room) {
@@ -618,6 +620,7 @@ function createApp(opts = {}) {
       const room = currentRoom(socket);
       if (room.state === 'playing') throw new GameError('Pieces are chosen before the game starts.');
       if (!PIECES.includes(piece)) throw new GameError('Unknown piece.');
+      if (!CHARACTERS.includes(piece) && room.players.length <= 4) throw new GameError('That piece unlocks when more than 4 people play.');
       const taken = room.players.find((p) => p.piece === piece && p.id !== socket.data.id);
       if (taken) throw new GameError(`${taken.name} already has that piece.`);
       player(room, socket.data.id).piece = piece;
