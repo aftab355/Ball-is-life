@@ -379,7 +379,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   scene.environmentIntensity = 0.55;
   scene.background = skyTexture();
   scene.fog = new THREE.Fog('#cdeeff', 30, 70);
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+  // near plane at 0.3 (the camera never gets closer than ~2): far better depth precision, so thin layers don't flicker
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.3, 300);
   camera.position.set(0, 14, 13);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -440,7 +441,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     scene.add(m);
   };
   const walkMat = std('#e3ddd0', { roughness: 0.9, metalness: 0 });
-  ring(5.15, 5.7, -0.295, walkMat);
+  ring(5.15, 5.7, -0.276, walkMat);
   // Wet asphalt: a puddle map makes some patches mirror-smooth; on PCs a real planar reflection shows
   // the city, the trucks and their lights in the road.
   const puddles = canvasTex(256, 256, (g, W, H) => {
@@ -456,17 +457,19 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   puddles.repeat.set(4, 4);
   puddles.colorSpace = THREE.NoColorSpace;
   const roadMat = std('#2a2d35', { roughness: 1, roughnessMap: puddles, metalness: 0.15, envMapIntensity: 1.4 });
-  ring(5.7, 7.0, -0.297, roadMat);
+  Object.assign(roadMat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  Object.assign(walkMat, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  ring(5.7, 7.0, -0.282, roadMat);
   // (A planar mirror on the road looked like glitchy water from the overhead camera: wet sheen comes from the
   // roughness puddles and the city lighting instead.)
   const roadMirror = null;
-  ring(7.0, 7.5, -0.295, walkMat);
+  ring(7.0, 7.5, -0.276, walkMat);
   const dash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.01, 0.05), std('#f6f0d8'), 80);
   let di = 0;
   for (let side = 0; side < 4; side++) for (let k = 0; k < 20; k++) {
     const t = -6.3 + k * 0.66;
     const [x, z, r] = [[t, 6.35, 0], [-6.35, t, Math.PI / 2], [t, -6.35, 0], [6.35, t, Math.PI / 2]][side];
-    m4.makeRotationY(r).setPosition(x, -0.288, z);
+    m4.makeRotationY(r).setPosition(x, -0.271, z);
     dash.setMatrixAt(di++, m4);
   }
   scene.add(dash);
@@ -488,7 +491,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const inward = new THREE.Vector3(-Math.sign(Math.abs(x) > Math.abs(z) ? x : 0), 0, -Math.sign(Math.abs(z) >= Math.abs(x) ? z : 0));
     m4.makeTranslation(x, -0.3, z); poles.setMatrixAt(k, m4);
     m4.makeTranslation(x + inward.x * 0.12, 0.6, z + inward.z * 0.12); bulbs.setMatrixAt(k, m4);
-    m4.makeTranslation(x + inward.x * 0.7, -0.285, z + inward.z * 0.7); pools.setMatrixAt(k, m4);
+    m4.makeTranslation(x + inward.x * 0.7, -0.262, z + inward.z * 0.7); pools.setMatrixAt(k, m4);
   });
   poles.castShadow = true;
   scene.add(poles, bulbs, pools);
@@ -497,7 +500,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   slab.position.y = -0.17; slab.receiveShadow = true; slab.castShadow = true;
   scene.add(slab);
   const plaza = new THREE.Mesh(new THREE.PlaneGeometry(7.0, 7.0), new THREE.MeshStandardMaterial({ map: plazaTexture(renderer), roughness: 0.9 }));
-  plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.004; plaza.receiveShadow = true;
+  plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.01; plaza.receiveShadow = true;
+  Object.assign(plaza.material, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   scene.add(plaza);
 
   // ---------- trees (instanced) ----------
@@ -519,7 +523,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   let li = 0;
   palmSpots.forEach(([x, z], k) => {
     const inside = Math.abs(x) < 3 && Math.abs(z) < 3;
-    const y = inside ? 0.004 : -0.3;
+    const y = inside ? 0.01 : -0.3;
     const sc = inside ? 0.6 : 0.9 + Math.random() * 0.4;
     m4.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sc, sc, sc));
     trunks.setMatrixAt(k, m4);
@@ -1444,7 +1448,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     shot(at, 4.8, 3.4);
     // 1) two cruisers race along the ring road to you, lights flashing
     const roadDist = 6.35 * (Math.abs(out.x) + Math.abs(out.z)) - new THREE.Vector3(at.x, 0, at.z).dot(out);
-    const roadPoint = new THREE.Vector3(at.x, -0.3, at.z).addScaledVector(out, roadDist);
+    const roadPoint = new THREE.Vector3(at.x, -0.282, at.z).addScaledVector(out, roadDist);
     const cars = [-1, 1].map((side) => {
       const c = makePoliceCar();
       const start = roadPoint.clone().addScaledVector(tan, side * 5.5);
@@ -1749,7 +1753,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const c of cars) {
       c.userData.u += c.userData.speed * dt * 4;
       const [x, z, r] = squareRoute(c.userData.R, c.userData.u);
-      c.position.set(x, -0.3, z);
+      c.position.set(x, -0.282, z);
       c.rotation.y = -r + (c.userData.speed < 0 ? Math.PI : 0);
     }
     wheel.rotation.z = time * 0.25;
