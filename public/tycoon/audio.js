@@ -82,7 +82,93 @@ async function playSample(name, { vol = 0.6, duration = 0, fadeIn = 0.2, fadeOut
   return src;
 }
 
+// a noise burst whose filter sweeps (whooshes, wing beats, tyre squeal)
+function sweep(dur, { vol = 0.3, at = 0, from = 400, to = 2500, q = 2, type = 'bandpass' } = {}) {
+  const c = ac();
+  if (!c || muted) return;
+  const t = c.currentTime + at;
+  const len = Math.max(1, Math.floor(c.sampleRate * dur));
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  const f = c.createBiquadFilter();
+  f.type = type; f.Q.value = q;
+  f.frequency.setValueAtTime(from, t);
+  f.frequency.exponentialRampToValueAtTime(to, t + dur);
+  const g = c.createGain();
+  g.gain.value = vol;
+  src.connect(f).connect(g).connect(master);
+  src.start(t);
+}
+// The roadster's engine for a whole drive: rev up, cruise with a little wobble, ease off, then a tyre squeal.
+function engine(seconds) {
+  const c = ac();
+  if (!c || muted) return;
+  const t = c.currentTime;
+  const end = t + seconds;
+  const g = c.createGain();
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 4;
+  lp.frequency.setValueAtTime(380, t);
+  lp.frequency.linearRampToValueAtTime(1300, t + Math.min(0.7, seconds * 0.3));
+  lp.frequency.linearRampToValueAtTime(500, end);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.16, t + 0.12);
+  g.gain.setValueAtTime(0.16, end - 0.25);
+  g.gain.linearRampToValueAtTime(0.0001, end + 0.15);
+  lp.connect(g).connect(master);
+  const pitch = (o, k) => {
+    o.frequency.setValueAtTime(46 * k, t);
+    o.frequency.exponentialRampToValueAtTime(118 * k, t + Math.min(0.7, seconds * 0.3));
+    o.frequency.setValueAtTime(118 * k, Math.max(t + 0.7, end - 0.55));
+    o.frequency.exponentialRampToValueAtTime(52 * k, end);
+  };
+  [['sawtooth', 1], ['square', 0.5], ['sawtooth', 2.01]].forEach(([type, k]) => {
+    const o = c.createOscillator();
+    o.type = type; pitch(o, k);
+    // the burble: a slow wobble on the pitch
+    const lfo = c.createOscillator(); const lg = c.createGain();
+    lfo.frequency.value = 9 + k * 3; lg.gain.value = 3 * k;
+    lfo.connect(lg).connect(o.frequency);
+    o.connect(lp);
+    o.start(t); lfo.start(t); o.stop(end + 0.2); lfo.stop(end + 0.2);
+  });
+  sweep(0.5, { vol: 0.22, at: Math.max(0, seconds - 0.45), from: 3200, to: 1900, q: 9 });
+}
+
 export const sfx = {
+  // each piece moves with its own sound: called once when a move starts, and on every space
+  moveStart(kind, steps) {
+    if (kind === 'car') engine(0.45 + steps * 0.23);
+  },
+  step(kind, i = 0) {
+    if (kind === 'car') return;
+    if (kind === 'dwarf') {
+      // heavy boots and a hammer clank
+      tone(78, 0.2, { type: 'sine', vol: 0.4, slide: -30 });
+      noise(0.1, { vol: 0.22, freq: 380, type: 'lowpass' });
+      if (i % 2) { tone(1240, 0.12, { type: 'square', vol: 0.035, at: 0.03 }); noise(0.03, { vol: 0.18, freq: 4200, q: 6, at: 0.03 }); }
+      return;
+    }
+    if (kind === 'rogue') { sweep(0.2, { vol: 0.28, from: 500 + (i % 3) * 120, to: 2600, q: 1.6 }); return; }
+    if (kind === 'queen') {
+      // a royal chime climbing a pentatonic scale
+      const scale = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568];
+      const f = scale[i % scale.length];
+      tone(f, 0.45, { type: 'triangle', vol: 0.11 });
+      tone(f * 2, 0.3, { type: 'sine', vol: 0.04, at: 0.02 });
+      return;
+    }
+    if (kind === 'hermes') {
+      // wing beats and a breath of wind
+      [0, 0.055, 0.11].forEach((at) => sweep(0.05, { vol: 0.2, at, from: 900, to: 1700, q: 1.2 }));
+      tone(700 + (i % 4) * 60, 0.22, { type: 'sine', vol: 0.06, slide: 380, at: 0.04 });
+      return;
+    }
+    this.hop(i);
+  },
   preload() { sample('siren'); sample('helicopter'); },
   siren(duration = 5) { return playSample('siren', { vol: 0.5, duration, fadeOut: 1.2 }); },
   helicopter(duration = 4.5) { return playSample('helicopter', { vol: 0.7, duration, fadeIn: 1, fadeOut: 1.2 }); },

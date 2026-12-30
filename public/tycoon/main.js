@@ -459,8 +459,10 @@ async function applyView(v, instant = false) {
         const passes = seg.from + seg.walk >= 32;
         await scene.flyTo(pid, (seg.from + seg.walk) % 32, passes ? (v.payday ?? 200) : 0);
       } else if (n) {
+        const kind = kindOf(pid);
+        sfx.moveStart(kind, n);
         await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (step, total) => {
-          sfx.hop(hop++);
+          sfx.step(kind, hop++);
           if (k === 0 && seg.walk) scene.passStep(step);
           if (total - step > 0) scene.float(pid, String(total - step), '#ffe27a', 'count');
         });

@@ -391,7 +391,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // Post-processing draws into its own multisampled target, so the screen buffer only needs antialiasing
   // when post-processing is off (Fast).
   const renderer = new THREE.WebGLRenderer({ antialias: (localStorage.getItem('cf_gfx') || '') === 'fast', powerPreference: 'high-performance' });
-  if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; }, get camera() { return camera; }, get composer() { return composer; } };
+  if (location.hash === '#perf') window.__perf = { renderer, get scene() { return scene; }, get camera() { return camera; }, get composer() { return composer; }, walk: (...a) => walk(...a), get pawns() { return pawns; } };
   // phones: 1.25x is indistinguishable from 1.5x on 3x-density screens and 30% fewer pixels to shade
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, light ? 1.25 : 2));
   renderer.shadowMap.enabled = true;
@@ -1312,7 +1312,18 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // into the direction of travel. Across a walk the piece builds up speed and slows for the last space.
   const easeInOutSine = (x) => -(Math.cos(Math.PI * x) - 1) / 2;
   const up = new THREE.Vector3(0, 1, 0);
+  // How each character moves. The roadster drives instead (see drive below); the classic pieces hop.
+  const STYLES = {
+    dwarf: { h: 0.45, d: 1.18, squash: 1.9, lean: 0.12, land: 'dust' }, // short, heavy stomps
+    rogue: { h: 0.35, d: 0.78, squash: 0.4, lean: 0.75, trail: '#3a3550' }, // low, quick dashes
+    queen: { h: 0.28, d: 1.1, squash: 0, lean: 0, spin: 0.6, trail: '#ff9ad5' }, // a regal glide
+    hermes: { h: 1.9, d: 1.06, squash: 0.7, lean: 0.4, trail: '#ffd34d' }, // soaring, winged leaps
+  };
+  const DEFAULT_STYLE = { h: 1, d: 1, squash: 1, lean: 1 };
   function hopTo(pw, i, dur = 340, height = 0.42, final = false) {
+    const st = STYLES[pw.kind] || DEFAULT_STYLE;
+    dur *= st.d; height *= st.h;
+    let trailAt = 0;
     if (pw.group.scale.x !== 1) { const s0 = pw.group.scale.x; animate(Math.min(dur, 260), (e) => pw.group.scale.setScalar(s0 + (1 - s0) * e)); }
     const from = pw.group.position.clone();
     const to = slotPos(i, 0, 1);
@@ -1328,15 +1339,19 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       pw.group.position.y = TILE_H + 4 * height * e * (1 - e);
       pw.group.rotation.y = fromRot + (toRot - fromRot) * t;
       // squash before leaving, stretch in the air, squash on landing
-      const sq = e < 0.12 ? 1 - 0.18 * Math.sin((e / 0.12) * Math.PI / 2) * (1 - e / 0.12)
+      const sq0 = e < 0.12 ? 1 - 0.18 * Math.sin((e / 0.12) * Math.PI / 2) * (1 - e / 0.12)
         : e > 0.82 ? 1 - 0.2 * Math.sin(((e - 0.82) / 0.18) * Math.PI)
           : 1 + 0.1 * Math.sin(((e - 0.12) / 0.7) * Math.PI);
+      const sq = 1 + (sq0 - 1) * st.squash;
       pw.token.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
       // lean forward on the way up, back to level on landing
       const axis = axisWorld.clone().applyQuaternion(pw.group.quaternion.clone().invert());
-      pw.token.quaternion.setFromAxisAngle(axis, Math.sin(e * Math.PI) * 0.28);
+      pw.token.quaternion.setFromAxisAngle(axis, Math.sin(e * Math.PI) * 0.28 * st.lean);
+      if (st.spin) pw.token.rotateY(Math.sin(e * Math.PI) * st.spin);
+      if (st.trail && e - trailAt > 0.22) { trailAt = e; sparkle(pw.group.position, st.trail); }
     }, (x) => x).then(() => {
       pw.pos = i;
+      if (st.land === 'dust') puff(pw.group.position);
       if (final) return settle(pw);
       pw.token.scale.set(1, 1, 1);
       pw.token.quaternion.identity();
@@ -1368,10 +1383,81 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     }
   }
   let payday = 200;
+  // The roadster really drives: one smooth run along the spaces, leaning into corners and puffing exhaust,
+  // then it skids sideways into its parking spot. (Its nose is the model's -x.)
+  async function drive(pw, from, steps, dir, onStep) {
+    pw.pid = pw.pid || [...pawns.entries()].find(([, x]) => x === pw)[0];
+    const pts = [pw.group.position.clone().setY(TILE_H)];
+    for (let k = 1; k <= steps; k++) pts.push(slotPos((from + dir * k + 32) % 32, 0, 1));
+    const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const to = (from + dir * steps + 32) % 32;
+    const g0 = pw.group.rotation.y;
+    let restRot = tileInfo(to).rot;
+    while (restRot - g0 > Math.PI) restRot -= Math.PI * 2;
+    while (g0 - restRot > Math.PI) restRot += Math.PI * 2;
+    pw.token.rotation.order = 'YXZ';
+    const yawOf = (tan) => Math.atan2(tan.z, -tan.x);
+    let yaw = yawOf(path.getTangentAt(0)) - g0;
+    let prevYaw = yaw;
+    let passed = 0;
+    let smokeAt = 0;
+    const total = 260 + steps * 230;
+    focusTile((from + dir + 32) % 32);
+    await animate(total, (e, raw) => {
+      // pull away, cruise, brake into the last space
+      const u = easeInOutSine(e);
+      const p = path.getPointAt(u);
+      pw.group.position.set(p.x, TILE_H + Math.abs(Math.sin(raw * total / 70)) * 0.008, p.z);
+      // turn smoothly towards the road ahead
+      let want = yawOf(path.getTangentAt(Math.min(0.999, u + 0.02))) - g0;
+      while (want - yaw > Math.PI) want -= Math.PI * 2;
+      while (yaw - want > Math.PI) want += Math.PI * 2;
+      yaw += (want - yaw) * 0.25;
+      const turn = yaw - prevYaw; prevYaw = yaw;
+      // body roll into corners and a nose lift as it pulls away
+      pw.token.rotation.set(Math.max(-0.3, Math.min(0.3, -turn * 6)), yaw, e < 0.15 ? Math.sin((e / 0.15) * Math.PI) * 0.08 : 0);
+      // spaces it passes count down as usual
+      const along = Math.floor(u * steps + 1e-6);
+      while (passed < along) {
+        passed++;
+        const pos = (from + dir * passed + 32) % 32;
+        if (passed < steps) focusTile((pos + dir + 32) % 32);
+        if (onStep) onStep(passed, steps, pos);
+        if (pos === 0 && dir > 0 && payday > 0) float(pw.pid, `+$${payday}`, '#3ecf8e');
+      }
+      if (raw - smokeAt > 0.05) {
+        smokeAt = raw;
+        const back = new THREE.Vector3(Math.cos(yaw + g0), 0, -Math.sin(yaw + g0)).multiplyScalar(0.22);
+        sparkle(pw.group.position.clone().add(back).setY(TILE_H - 0.15), '#cfcfcf');
+      }
+    }, (x) => x);
+    while (passed < steps) { passed++; if (onStep) onStep(passed, steps, (from + dir * passed + 32) % 32); }
+    // the skid: swing round into the parking pose, overshooting a touch, with tyre smoke
+    const y0 = pw.token.rotation.y + g0 - restRot;
+    pw.group.rotation.y = restRot;
+    const slide = new THREE.Vector3(Math.cos(yaw + g0), 0, -Math.sin(yaw + g0)).multiplyScalar(-0.12);
+    const at = pw.group.position.clone();
+    puff(at);
+    await animate(520, (e) => {
+      const k = Math.sin(e * Math.PI / 2);
+      pw.token.rotation.set(Math.sin(e * Math.PI) * 0.12, y0 * (1 - e) - Math.sin(e * Math.PI) * 0.35 * Math.sign(y0 || 1), 0);
+      pw.group.position.copy(at).addScaledVector(slide, k - k * k * 0.6);
+    }, (x) => 1 - (1 - x) ** 3);
+    pw.token.rotation.set(0, 0, 0);
+    pw.token.rotation.order = 'XYZ';
+    pw.group.position.copy(slotPos(to, 0, 1));
+    pw.pos = to;
+    return to;
+  }
   async function walk(pid, from, steps, dir = 1, onStep) {
     const pw = pawns.get(pid);
     if (!pw) return;
     pw.busy = true;
+    if (pw.kind === 'car' && steps > 0) {
+      const end = await drive(pw, from, steps, dir, onStep);
+      pw.busy = false;
+      return end;
+    }
     let pos = from;
     for (let k = 0; k < steps; k++) {
       pos = (pos + dir + 32) % 32;
@@ -1424,8 +1510,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     if (bonus > 0) float(pid, `+$${bonus}`, '#3ecf8e');
     pw.busy = false;
   }
-  function sparkle(at) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, color: '#ffe27a', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }));
+  function sparkle(at, color = '#ffe27a') {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }));
     sp.position.copy(at).add(new THREE.Vector3(rand(-0.06, 0.06), 0.25, rand(-0.06, 0.06)));
     sp.scale.setScalar(0.22);
     scene.add(sp);
