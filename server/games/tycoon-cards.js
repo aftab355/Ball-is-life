@@ -47,7 +47,7 @@ module.exports = [
   { text: "Umair is tired of giving free ride, he charges you $67", fx: { money: -67 } },
   { text: "You bump into Aakif, go back 3 spaces", fx: { back: 3 } },
   { text: "Aziz Shah does the thugg shake and pays you $20", fx: { money: 20 } },
-  { text: "Benjamin Netanyahu needs your money. Pay 75$", fx: { money: -50 } },
+  { text: "Benjamin Netanyahu needs your money. Pay 75$", fx: { money: -75 } },
   { text: "You have converted to Judaism, each player must give you $30", fx: { collectEach: 30 } },
   { text: "Goyim tax. Pay $30 to each player", fx: { payEach: 30 } },
   { text: "Umair Hassan tells the police you damaged his Prius. Go to Jail.", fx: { jail: true } },
