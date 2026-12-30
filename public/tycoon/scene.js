@@ -178,7 +178,7 @@ function labelSprite(text, color, isMe) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   // smaller on phones so name tags don't crowd the board; width follows the text
   const k = Math.min(window.innerWidth, window.innerHeight) < 600 ? 0.78 : 1;
-  sp.scale.set((W / H) * 0.32 * k, 0.32 * k, 1);
+  sp.scale.set((W / H) * 0.2 * k, 0.2 * k, 1);
   sp.renderOrder = 10;
   return sp;
 }
@@ -214,8 +214,9 @@ function makeToken(kind, color) {
     m.material = c && c.r + c.g + c.b < 1.2 ? PEWTER_DARK : PEWTER;
   });
   // the base: pewter plinth with an enamel band in the player's colour
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.235, 0.035, 32), new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.1, emissive: color, emissiveIntensity: 0.15 }));
-  band.position.y = 0.035;
+  const bust = kind === 'bust';
+  const band = new THREE.Mesh(bust ? new THREE.CylinderGeometry(0.132, 0.132, 0.018, 40) : new THREE.CylinderGeometry(0.225, 0.235, 0.035, 32), new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.1, emissive: color, emissiveIntensity: 0.15 }));
+  band.position.y = bust ? 0.04 : 0.035;
   band.castShadow = true;
   g.add(band);
   return g;
@@ -223,8 +224,8 @@ function makeToken(kind, color) {
 
 // "Chrome Aftab": a mirror-polished bust (swept-up messy hair, rectangular glasses, beard, the pout)
 // on the usual plinth. Mirror chrome picks up the city around it, like a liquid-metal statue.
-const CHROME = new THREE.MeshStandardMaterial({ color: '#eef2f8', metalness: 1, roughness: 0.06 });
-const CHROME_BRUSHED = new THREE.MeshStandardMaterial({ color: '#7f8592', metalness: 1, roughness: 0.38 });
+const CHROME = new THREE.MeshStandardMaterial({ color: '#e8edf5', metalness: 1, roughness: 0.16 });
+const CHROME_BRUSHED = new THREE.MeshStandardMaterial({ color: '#2b2f37', metalness: 0.85, roughness: 0.42 });
 const GUNMETAL = new THREE.MeshStandardMaterial({ color: '#3b3f48', metalness: 1, roughness: 0.22 });
 [CHROME, CHROME_BRUSHED, GUNMETAL].forEach((m) => { m.userData.keep = true; });
 function chromeBust() {
@@ -236,10 +237,11 @@ function chromeBust() {
     g.add(m);
     return m;
   };
-  add(new THREE.CylinderGeometry(0.2, 0.22, 0.06, 32), CHROME_BRUSHED, 0, 0.03, 0);
-  // shoulders and a T-shirt neckline, then the neck
-  add(new THREE.SphereGeometry(0.17, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2), CHROME, 0, 0.07, 0, 1.15, 0.55, 0.7);
-  add(new THREE.CylinderGeometry(0.055, 0.065, 0.1, 18), CHROME, 0, 0.17, 0);
+  // slim gunmetal pedestal, then narrow chrome shoulders: a statuette, not a head on a plate
+  add(new THREE.CylinderGeometry(0.1, 0.13, 0.05, 40), GUNMETAL, 0, 0.025, 0);
+  add(new THREE.CylinderGeometry(0.06, 0.085, 0.08, 40), GUNMETAL, 0, 0.09, 0);
+  add(new THREE.SphereGeometry(0.15, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), CHROME, 0, 0.125, 0, 0.95, 0.5, 0.6);
+  add(new THREE.CylinderGeometry(0.045, 0.055, 0.08, 24), CHROME, 0, 0.18, 0);
   // head: a little wider at the cheeks
   const headY = 0.31;
   add(new THREE.SphereGeometry(0.1, 32, 24), CHROME, 0, headY, 0, 0.92, 1.12, 0.98);
@@ -268,11 +270,7 @@ function chromeBust() {
     [-0.075, 0.05, -0.01, 0.45, 0.55, 0.8, 0, 0, 0.5], [0.075, 0.05, -0.01, 0.45, 0.55, 0.8, 0, 0, -0.5], [0, 0.06, -0.06, 1.0, 0.6, 0.6, 0.4, 0, 0],
   ];
   for (const [x, y, z, sx, sy, sz, rx, ry, rz] of tufts) add(new THREE.SphereGeometry(0.075, 16, 12), CHROME_BRUSHED, x, headY + y, z, sx, sy, sz, rx, ry, rz);
-  for (let k = 0; k < 7; k++) {
-    const a = -0.9 + k * 0.3;
-    add(new THREE.ConeGeometry(0.018, 0.08, 8), CHROME_BRUSHED, Math.sin(a) * 0.06, headY + 0.13, 0.03 + Math.cos(a) * 0.02, 1, 1, 1, -0.7, 0, -a * 0.8);
-  }
-  g.scale.setScalar(1.55);
+  g.scale.setScalar(1.35);
   return g;
 }
 
@@ -386,7 +384,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.maxPolarAngle = Math.PI * 0.44;
+  controls.maxPolarAngle = Math.PI * 0.41;
   controls.minDistance = 3;
   controls.maxDistance = 52;
   controls.enablePan = false;
@@ -940,11 +938,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const token = makeToken(kind, color);
     g.add(token);
     const lbl = labelSprite(isMe ? `${label} (you)` : label, color, isMe);
-    lbl.position.y = 1.05;
+    lbl.position.y = 0.95;
     g.add(lbl);
     let ringMesh = null;
     if (isMe) {
-      ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.35, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthWrite: false }));
+      ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.29, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }));
       ringMesh.position.y = 0.012;
       g.add(ringMesh);
     }
@@ -974,7 +972,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const list = byTile[p.pos];
       const target = slotPos(p.pos, list.indexOf(p.id), list.length);
       // pieces sharing a space: stack their name tags at different heights so they don't overlap
-      if (pw.label) pw.label.position.y = 1.05 + list.indexOf(p.id) * 0.34;
+      if (pw.label) pw.label.position.y = 0.95 + list.indexOf(p.id) * 0.22;
       pw.pos = p.pos;
       const from = pw.group.position.clone();
       if (from.distanceTo(target) > 0.01) animate(280, (e) => pw.group.position.lerpVectors(from, target, e));
@@ -1204,16 +1202,22 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     pw.busy = true;
     const from = pw.group.position.clone();
     const end = slotPos(to, 0, 1);
+    const start = pw.pos;
+    const steps = ((to - start) % 32 + 32) % 32 || 32;
+    const pts = [from];
+    for (let k = 1; k < steps; k++) pts.push(slotPos((start + k) % 32, 0, 1));
+    pts.push(end);
+    const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     const fromRot = pw.group.rotation.y;
     let toRot = tileInfo(to).rot;
     while (toRot - fromRot > Math.PI) toRot -= Math.PI * 2;
     while (fromRot - toRot > Math.PI) toRot += Math.PI * 2;
     focusTile(to);
-    const peak = 1.2 + from.distanceTo(end) * 0.12;
+    const peak = Math.min(1.6, 0.8 + steps * 0.05);
     let lastTrail = 0;
-    await animate(950, (e, raw) => {
+    await animate(Math.min(1500, 650 + steps * 40), (e, raw) => {
       const t = easeInOutSine(e);
-      pw.group.position.lerpVectors(from, end, t);
+      pw.group.position.copy(path.getPointAt(t));
       pw.group.position.y = TILE_H + 4 * peak * t * (1 - t);
       pw.group.rotation.y = fromRot + (toRot - fromRot) * t;
       pw.token.rotation.y = t * Math.PI * 2;
@@ -1254,43 +1258,77 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     pw.busy = false;
   }
 
-  // ---------- where you'll land: a glowing ring, a light pillar and a sign with your piece and roll ----------
-  let target = null;
+  // ---------- where you'll land ----------
   const pillarTex = canvasTex(4, 128, (g2, W, H) => { const gr = g2.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,0.85)'); g2.fillStyle = gr; g2.fillRect(0, 0, W, H); });
-  function showTarget(i, color, label, emoji) {
-    hideTarget(true);
-    const t = tileInfo(i);
-    const g = new THREE.Group();
-    const add = (m) => { m.renderOrder = 6; g.add(m); return m; };
-    const ring = add(new THREE.Mesh(new THREE.RingGeometry(0.36, 0.5, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })));
-    ring.position.y = 0.012;
-    const pillar = add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 2.4, 28, 1, true), new THREE.MeshBasicMaterial({ color, map: pillarTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, opacity: 0.55 })));
-    pillar.position.y = 1.2;
-    const tex = canvasTex(256, 300, (g2) => {
-      g2.fillStyle = color; g2.beginPath(); g2.arc(128, 128, 112, 0, Math.PI * 2); g2.fill();
-      g2.lineWidth = 12; g2.strokeStyle = '#ffffff'; g2.stroke();
-      g2.beginPath(); g2.moveTo(98, 232); g2.lineTo(158, 232); g2.lineTo(128, 290); g2.closePath(); g2.fillStyle = '#ffffff'; g2.fill();
-      g2.textAlign = 'center'; g2.textBaseline = 'middle';
-      g2.font = `64px ${FONT}`; g2.fillText(emoji || '', 128, 78);
-      g2.fillStyle = '#ffffff'; g2.font = `800 96px ${FONT}`; g2.shadowColor = 'rgba(0,0,0,.35)'; g2.shadowOffsetY = 4; g2.fillText(label, 128, 162);
+  // Upright numbered tablets on every space of the route (1, 2, 3 ... up to where you'll land), rising one
+  // after another; the last one is bigger, in your colour, with your piece. Each drops away as you pass it.
+  const tabletTex = new Map();
+  function tabletFace(text, bg, emoji) {
+    const key = `${text}|${bg}|${emoji || ''}`;
+    if (tabletTex.has(key)) return tabletTex.get(key);
+    const tex = canvasTex(128, 180, (g2, W, H) => {
+      g2.fillStyle = bg; g2.beginPath(); g2.roundRect(4, 4, W - 8, H - 8, 18); g2.fill();
+      g2.lineWidth = 5; g2.strokeStyle = 'rgba(255,255,255,.55)'; g2.stroke();
+      g2.fillStyle = '#ffffff'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+      if (emoji) { g2.font = `46px ${FONT}`; g2.fillText(emoji, W / 2, 48); }
+      g2.font = `800 ${text.length > 2 ? 54 : 84}px ${FONT}`;
+      g2.fillText(text, W / 2, emoji ? 122 : H / 2 + 4);
     });
-    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sign.scale.set(0.85, 1.0, 1);
-    sign.position.y = 1.65;
-    sign.renderOrder = 11;
-    g.add(sign);
-    g.position.set(t.x, TILE_H, t.z);
-    g.scale.setScalar(0.01);
+    tabletTex.set(key, tex);
+    return tex;
+  }
+  const tabletSide = new THREE.MeshStandardMaterial({ color: '#141830', roughness: 0.5, metalness: 0.3 });
+  tabletSide.userData.keep = true;
+  function makeTablet(i, text, bg, emoji, big) {
+    const t = tileInfo(i);
+    const w = big ? 0.4 : 0.3;
+    const h = big ? 0.6 : 0.42;
+    const face = new THREE.MeshStandardMaterial({ map: tabletFace(text, bg, emoji), roughness: 0.45, emissive: '#ffffff', emissiveMap: tabletFace(text, bg, emoji), emissiveIntensity: 0.35 });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), [tabletSide, tabletSide, tabletSide, tabletSide, face, face]);
+    mesh.geometry.translate(0, h / 2, 0);
+    mesh.castShadow = true;
+    // stand toward the board's middle, facing outwards (towards the camera)
+    const out = Math.abs(t.x) > Math.abs(t.z) ? new THREE.Vector3(Math.sign(t.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(t.z));
+    mesh.position.set(t.x, TILE_H, t.z).addScaledVector(out, -0.26);
+    mesh.rotation.y = Math.atan2(out.x, out.z);
+    return mesh;
+  }
+  let target = null;
+  function showTarget(i, color, label, emoji, from = null, steps = 0) {
+    hideTarget(true);
+    const g = new THREE.Group();
     scene.add(g);
-    target = { g, sign, ring };
-    animate(420, (e) => g.scale.setScalar(Math.max(0.01, e)), easeOutBack);
+    const tablets = [];
+    const route = from != null && steps > 0 && steps <= 24 ? Array.from({ length: steps }, (_, k) => (from + k + 1) % 32) : [i];
+    route.forEach((sp, k) => {
+      const last = k === route.length - 1;
+      const m = makeTablet(sp, last ? label : String(k + 1), last ? color : '#262c4d', last ? emoji : null, last);
+      m.scale.set(1, 0.01, 1);
+      g.add(m);
+      tablets.push(m);
+      setTimeout(() => { if (m.parent) animate(320, (e) => m.scale.set(1, Math.max(0.01, e), 1), easeOutBack); }, k * 70);
+    });
+    const t = tileInfo(i);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.48, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+    ring.position.set(t.x, TILE_H + 0.012, t.z);
+    ring.renderOrder = 6;
+    g.add(ring);
+    target = { g, tablets, ring };
+  }
+  // the piece reached step n of its route: that tablet drops away (the last one stays until the move ends)
+  function passStep(n) {
+    if (!target) return;
+    const m = target.tablets[n - 1];
+    if (!m || n >= target.tablets.length || m.userData.gone) return;
+    m.userData.gone = true;
+    animate(220, (e) => m.scale.set(1, Math.max(0.01, 1 - e), 1)).then(() => { m.visible = false; });
   }
   function hideTarget(now = false) {
     if (!target) return;
     const tg = target;
     target = null;
-    const done = () => { scene.remove(tg.g); disposeTree(tg.g); };
-    if (now) done(); else animate(260, (e) => tg.g.scale.setScalar(Math.max(0.01, 1 - e))).then(done);
+    const done = () => { scene.remove(tg.g); tg.g.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); };
+    if (now) done(); else animate(260, (e) => tg.g.children.forEach((m) => m.scale.set(1, Math.max(0.01, 1 - e), 1))).then(done);
   }
 
   // ---------- money changing hands: banknotes fly from the payer to whoever is paid ----------
@@ -1375,6 +1413,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     g.scale.setScalar(0.85);
     return g;
   }
+  // point the helicopter's nose (its +x) towards a spot, staying level: heading only, so a tilt can be added safely
+  const headTo = (obj, from, to) => { const dx = to.x - from.x; const dz = to.z - from.z; if (dx * dx + dz * dz > 1e-6) obj.rotation.set(0, Math.atan2(-dz, dx), obj.rotation.z); };
   function makeCage() {
     const g = new THREE.Group();
     const metal = std('#2b2f38', { metalness: 0.9, roughness: 0.3 });
@@ -1434,7 +1474,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const hover = at.clone().setY(TILE_H + 1.75);
     const heliStart = at.clone().addScaledVector(out, 9).addScaledVector(tan, -3).setY(6);
     heli.position.copy(heliStart);
-    heli.lookAt(hover.x, heliStart.y, hover.z);
+    heli.rotation.set(0, 0, 0);
+    headTo(heli, heliStart, hover);
     heli.rotateY(-Math.PI / 2);
     scene.add(heli);
     if (fx.onHeli) fx.onHeli();
@@ -1452,15 +1493,31 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const y = TILE_H + (liftTop.y - 1.0 - TILE_H) * easeOutCubic(e);
       cage.position.y = y; pw.group.position.y = y;
     });
+    // climb clear of hotels and the Ferris wheel before crossing the board
+    const CRUISE = TILE_H + 3.6;
+    const climbFrom = heli.position.clone();
+    await animate(550, (e) => {
+      const y = climbFrom.y + (CRUISE - climbFrom.y) * easeInOutSine(e);
+      heli.position.y = y; cage.position.y = y - 1.0; pw.group.position.y = y - 1.0;
+    });
     const flyFrom = heli.position.clone();
-    const flyTo = new THREE.Vector3(jailAt.x, hover.y + 0.5, jailAt.z);
+    const flyTo = new THREE.Vector3(jailAt.x, CRUISE, jailAt.z);
+    headTo(heli, flyFrom, flyTo);
+    if (cine) {
+      // one steady wide shot from the side of the flight path, framing take-off to landing
+      const mid = flyFrom.clone().add(flyTo).multiplyScalar(0.5);
+      const dir = flyTo.clone().sub(flyFrom).setY(0).normalize();
+      let side = new THREE.Vector3(-dir.z, 0, dir.x);
+      if (side.dot(new THREE.Vector3(mid.x, 0, mid.z)) < 0) side.negate();
+      const span = flyFrom.distanceTo(flyTo);
+      goal = { pos: mid.clone().addScaledVector(side, 6 + span * 0.55).setY(CRUISE + 2.2), target: mid.clone().setY(CRUISE - 1.4), speed: 6 };
+    }
     const jailTile = tileInfo(to);
     const outJ = sideNormal(jailTile);
     await animate(1500, (e) => {
       const p = carry(flyFrom, flyTo, easeInOutSine(e));
-      p.y += Math.sin(e * Math.PI) * 0.6;
+      p.y += Math.sin(e * Math.PI) * 0.4;
       heli.position.copy(p);
-      if (cine) { const o = new THREE.Vector3(p.x, 0, p.z).normalize(); goal = { pos: p.clone().addScaledVector(o, 3.6).setY(p.y + 3.4), target: p.clone().setY(p.y - 0.9) }; }
       heli.rotation.z = -0.25 * Math.sin(e * Math.PI);
       cage.position.set(p.x, p.y - 1.0, p.z);
       pw.group.position.set(p.x, p.y - 1.0, p.z);
@@ -1475,6 +1532,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     puff(pw.group.position);
     const away = heli.position.clone().addScaledVector(outJ, 8).setY(8);
     const hFrom = heli.position.clone();
+    headTo(heli, hFrom, away);
     animate(1300, (e) => { heli.position.lerpVectors(hFrom, away, e * e); heli.rotation.z = -0.3 * e; }, (x) => x).then(() => { scene.remove(heli); disposeTree(heli); });
     cars.forEach((c) => { const s0 = c.position.clone(); const s1 = s0.clone().addScaledVector(c.userData.h, 6); animate(1500, (e) => c.position.lerpVectors(s0, s1, e * e), (x) => x).then(() => { scene.remove(c); disposeTree(c); }); });
     await animate(900, () => {});
@@ -1681,7 +1739,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (raw >= 1) { anims.splice(k, 1); a.res(); }
     }
     if (goal) {
-      const f = 1 - Math.exp(-dt * 2.6);
+      const f = 1 - Math.exp(-dt * (goal.speed || 2.6));
       camera.position.lerp(goal.pos, f);
       controls.target.lerp(goal.target, f);
       if (camera.position.distanceTo(goal.pos) < 0.02) goal = null;
@@ -1714,12 +1772,18 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (pw.kind === 'balloon' || pw.kind === 'ufo') pw.token.rotation.y += dt * 0.8;
     }
     controls.update();
+    // never let the camera dip into the board, the buildings or under the road, whatever moved it
+    controls.target.y = Math.min(2.5, Math.max(0, controls.target.y));
+    const overBoard = Math.abs(camera.position.x) < 7.6 && Math.abs(camera.position.z) < 7.6;
+    const floor = overBoard ? 1.7 : 1.2;
+    if (camera.position.y < floor) camera.position.y = floor;
+    if (camera.position.distanceTo(controls.target) < 2.2) camera.position.copy(controls.target).addScaledVector(camera.position.clone().sub(controls.target).normalize(), 2.2).setY(Math.max(floor, camera.position.y));
     updateFloats(now);
     if (grade) grade.uniforms.time.value = time % 100;
     for (const sp of spinners) sp.obj.rotation[sp.axis] += sp.speed * dt;
     const flash = Math.sin(time * 16) > 0;
     for (const b of blinkers) { b.red.material.emissiveIntensity = flash ? 6 : 0.2; b.blue.material.emissiveIntensity = flash ? 0.2 : 6; }
-    if (target) { target.sign.position.y = 1.65 + Math.sin(time * 2.6) * 0.08; target.ring.rotation.y = time * 0.8; }
+    if (target) { target.ring.rotation.y = time * 0.8; target.ring.material.opacity = 0.6 + Math.sin(time * 5) * 0.25; }
     for (const t of trucks) t.lights.forEach((l) => { l.visible = nightness > 0.2; });
     if (composer) composer.render(dt); else renderer.render(scene, camera);
   });
@@ -1912,6 +1976,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     setPayday(n) { payday = n; },
     showTarget,
     hideTarget,
+    passStep,
     cashFlow,
     flyTo,
     arrest,

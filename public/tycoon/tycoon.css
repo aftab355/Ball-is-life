@@ -412,3 +412,18 @@ input:focus, select:focus { border-color: var(--gold2); }
   .dock { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 160px); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
+
+/* Pop-ups that can appear together stack in one column, top to bottom, so every one stays readable. */
+#popstack { position: fixed; left: 50%; top: 9%; transform: translateX(-50%); width: min(560px, 94vw); max-height: calc(100% - 9% - 190px);
+  display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 8; pointer-events: none; }
+#popstack > * { flex: none; }
+#popstack #ribbon, #popstack #moneypop { position: static; transform: none; top: auto; left: auto; right: auto; }
+#popstack #ribbon:empty, #popstack #moneypop:empty, #popstack .region:empty { display: none; }
+#popstack .result-card, #popstack .surprise { position: relative; left: auto; top: auto; transform: none; }
+#popstack .surprise { pointer-events: auto; }
+#popstack #moneypop { display: grid; gap: 8px; justify-items: center; }
+@media (max-width: 760px), (max-height: 560px) {
+  #popstack { top: 7%; gap: 6px; max-height: calc(100% - 7% - 150px); }
+}
+#popstack .result-card { animation-name: resultPopStack; }
+@keyframes resultPopStack { from { opacity: 0; transform: scale(.3) rotate(-10deg); } to { opacity: 1; transform: none; } }

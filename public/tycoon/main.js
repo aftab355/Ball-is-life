@@ -62,7 +62,7 @@ function ribbon(title, sub, color) {
 }
 function nextRibbon() {
   const r = ribbonQueue.shift();
-  if (!r) { ribbonBusy = false; return; }
+  if (!r) { ribbonBusy = false; $ribbon.innerHTML = ''; return; }
   ribbonBusy = true;
   $ribbon.innerHTML = `<div class="ribbon-inner" style="--rc:${r.color}"><div class="ribbon-title">${esc(r.title)}</div>${r.sub ? `<div class="ribbon-sub">${esc(r.sub)}</div>` : ''}</div>`;
   $ribbon.classList.remove('show'); void $ribbon.offsetWidth; $ribbon.classList.add('show');
@@ -84,9 +84,14 @@ window.addEventListener('pointerdown', () => sfx.preload(), { once: true });
 
 // ---------- money pop-up cards ----------
 // Taxes, rent, Payday and card cash pop up as a big card, so nobody misses money changing hands.
+// One column for everything that pops up mid-turn: banner, roll result, Surprise card, money.
+const $popstack = document.createElement('div');
+$popstack.id = 'popstack';
+document.body.appendChild($popstack);
+$popstack.appendChild(document.getElementById('ribbon'));
 const $money = document.createElement('div');
 $money.id = 'moneypop';
-document.body.appendChild($money);
+$popstack.appendChild($money);
 const moneyQueue = [];
 let moneyBusy = false;
 function moneyPop(e) {
@@ -369,7 +374,7 @@ async function applyView(v, instant = false) {
     if (v.turn.pending) {
       const roller = v.players.find((x) => x.id === v.turn.pid);
       const dest = v.turn.pending.kind === 'speeding' ? 8 : (roller.pos + v.turn.pending.total) % 32;
-      scene.showTarget(dest, roller.color, v.turn.pending.kind === 'speeding' ? '🚨' : String(v.turn.pending.total), TOKEN_EMOJI[kindOf(roller.id)]);
+      scene.showTarget(dest, roller.color, v.turn.pending.kind === 'speeding' ? '🚨' : String(v.turn.pending.total), TOKEN_EMOJI[kindOf(roller.id)], v.turn.pending.kind === 'speeding' ? null : roller.pos, v.turn.pending.kind === 'speeding' ? 0 : v.turn.pending.total);
     }
     if (!v.turn.pending) { const r = state.result; setTimeout(() => { if (state.result === r) { state.result = null; render(); } }, 2600); }
     state.animating = false;
@@ -395,6 +400,7 @@ async function applyView(v, instant = false) {
       } else if (n) {
         await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (step, total) => {
           sfx.hop(hop++);
+          if (k === 0 && seg.walk) scene.passStep(step);
           if (total - step > 0) scene.float(pid, String(total - step), '#ffe27a', 'count');
         });
       } else if (seg.jump != null) {
@@ -927,6 +933,9 @@ function renderGame() {
   if (!document.getElementById('r-top')) {
     $ui.innerHTML = REGIONS.map((n) => `<div class="region" id="r-${n}"></div>`).join('');
     REGIONS.forEach((n) => { delete regionHtml[n]; });
+    // pop-ups that can show at the same time share one column, so they stack instead of covering each other
+    $popstack.querySelectorAll('.region').forEach((el) => el.remove());
+    ['result', 'card'].forEach((n) => { const el = document.getElementById(`r-${n}`); if (el) $popstack.insertBefore(el, $money); });
   }
   patch('top', topButtons());
   patch('dock', actionDock(v));
