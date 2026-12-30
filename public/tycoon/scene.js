@@ -441,7 +441,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     scene.add(m);
   };
   const walkMat = std('#e3ddd0', { roughness: 0.9, metalness: 0 });
-  ring(5.15, 5.7, -0.276, walkMat);
+  ring(5.08, 5.7, -0.276, walkMat); // tucks under the board's rounded edge: no hairline gap
   // Wet asphalt: a puddle map makes some patches mirror-smooth; on PCs a real planar reflection shows
   // the city, the trucks and their lights in the road.
   const puddles = canvasTex(256, 256, (g, W, H) => {
@@ -1293,7 +1293,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     mesh.castShadow = true;
     // stand toward the board's middle, facing outwards (towards the camera)
     const out = Math.abs(t.x) > Math.abs(t.z) ? new THREE.Vector3(Math.sign(t.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(t.z));
-    mesh.position.set(t.x, TILE_H, t.z).addScaledVector(out, -0.26);
+    mesh.position.set(t.x, TILE_H, t.z).addScaledVector(out, t.corner ? -0.5 : -0.4);
     mesh.rotation.y = Math.atan2(out.x, out.z);
     return mesh;
   }
@@ -1323,7 +1323,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   function passStep(n) {
     if (!target) return;
     const m = target.tablets[n - 1];
-    if (!m || n >= target.tablets.length || m.userData.gone) return;
+    if (!m || m.userData.gone) return;
+    // arriving: the ring fades too, so nothing overlaps the piece where it stands
+    if (n >= target.tablets.length) { const r = target.ring; animate(260, (e) => { r.material.opacity = 0.85 * (1 - e); }).then(() => { r.visible = false; }); }
     m.userData.gone = true;
     animate(220, (e) => m.scale.set(1, Math.max(0.01, 1 - e), 1)).then(() => { m.visible = false; });
   }
@@ -1787,7 +1789,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const sp of spinners) sp.obj.rotation[sp.axis] += sp.speed * dt;
     const flash = Math.sin(time * 16) > 0;
     for (const b of blinkers) { b.red.material.emissiveIntensity = flash ? 6 : 0.2; b.blue.material.emissiveIntensity = flash ? 0.2 : 6; }
-    if (target) { target.ring.rotation.y = time * 0.8; target.ring.material.opacity = 0.6 + Math.sin(time * 5) * 0.25; }
+    if (target && target.ring.visible && !target.tablets.every((m) => m.userData.gone)) { target.ring.rotation.y = time * 0.8; target.ring.material.opacity = 0.6 + Math.sin(time * 5) * 0.25; }
     for (const t of trucks) t.lights.forEach((l) => { l.visible = nightness > 0.2; });
     if (composer) composer.render(dt); else renderer.render(scene, camera);
   });
