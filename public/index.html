@@ -6,6 +6,10 @@
   <title>Party Lobby: play social deduction and party games with friends</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎉</text></svg>" />
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/lastcard.css" />
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/build/three.module.min.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -18,6 +22,7 @@
   <div id="toasts" aria-live="polite"></div>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/games.js"></script>
+  <script src="/lastcard.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

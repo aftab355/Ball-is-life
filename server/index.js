@@ -164,8 +164,12 @@ function createApp(opts = {}) {
     room.state = snap.state;
     room.rev = snap.rev;
     room.restoredRev = snap.rev;
+    room.moved = false; // set once anything happens after the restore
     room.botWait = Date.now() + 2000;
   }
+  // The first player back after a restart may have had an old save (a phone that was asleep). Until someone
+  // moves, a newer save from another player replaces it.
+  const canUpgrade = (room, rev) => !!room.restored && !room.moved && Number(rev) > room.restoredRev;
   function roomFromSnapshot(snap) {
     const room = {
       code: snap.code, name: snap.name, gameType: snap.gameType, minutes: snap.minutes, options: snap.options,
@@ -292,6 +296,7 @@ function createApp(opts = {}) {
     if (!p) return;
     clearTimeout(p.dropTimer);
     room.players = room.players.filter((x) => x.id !== id);
+    room.moved = true;
     playerRoom.delete(id);
     if (p.socketId) {
       const s = io.sockets.sockets.get(p.socketId);
@@ -388,7 +393,7 @@ function createApp(opts = {}) {
       if (room.state !== 'playing' || !room.game) continue;
       const g = games.byId[room.gameType];
       safe(`tick ${room.code} ${room.gameType}`, () => {
-        if (g.tick && g.tick(room.game, ctxFor(room))) afterGameChange(room);
+        if (g.tick && g.tick(room.game, ctxFor(room))) { room.moved = true; afterGameChange(room); }
         if (g.botAct) runBots(room, g);
       });
     }
@@ -410,6 +415,7 @@ function createApp(opts = {}) {
         room.botWait = now + 1500;
         return;
       }
+      room.moved = true;
       room.botWait = now + g.botPause(room.game, act);
       afterGameChange(room);
       return;
@@ -495,11 +501,12 @@ function createApp(opts = {}) {
       return { code: room.code };
     });
 
-    on('room:join', ({ code }) => {
+    on('room:join', ({ code, rev }) => {
       const room = rooms.get(String(code || '').toUpperCase().trim());
       if (!room) throw new GameError('No lobby with that code.');
+      const newerSave = canUpgrade(room, rev) && !!player(room, socket.data.id); // ask this browser for its save
       joinRoom(socket, room);
-      return { code: room.code };
+      return { code: room.code, newerSave };
     });
 
     // Going back to the menu mid-game only steps away: your seat waits (only "Leave" gives it up).
@@ -628,6 +635,7 @@ function createApp(opts = {}) {
       room.game = g.init(playing.map((p) => ({ id: p.id, name: p.name })), { now: Date.now(), minutes: room.minutes, options: { ...room.options, adminCards }, gm });
       room.gameIds = ps.map((p) => p.id);
       room.state = 'playing';
+      room.moved = true;
       systemMessage(room, `${g.emoji} ${g.name} has started!`);
       afterGameChange(room);
     });
@@ -636,6 +644,7 @@ function createApp(opts = {}) {
       const room = currentRoom(socket);
       requireHost(room, socket);
       room.state = 'lobby';
+      room.moved = true;
       room.game = null;
       room.gameIds = [];
       sendRoom(room);
@@ -646,6 +655,7 @@ function createApp(opts = {}) {
       requireHost(room, socket);
       if (room.state !== 'playing' || !room.game) throw new GameError('No game is running.');
       games.byId[room.gameType].advance(room.game, ctxFor(room));
+      room.moved = true;
       systemMessage(room, 'The host skipped ahead.');
       afterGameChange(room);
     });
@@ -655,6 +665,7 @@ function createApp(opts = {}) {
       if (room.state !== 'playing' || !room.game) throw new GameError('No game is running.');
       if (!room.gameIds.includes(socket.data.id)) throw new GameError("You're not in this game.");
       games.byId[room.gameType].action(room.game, socket.data.id, act, ctxFor(room));
+      room.moved = true;
       afterGameChange(room);
     });
 
@@ -686,7 +697,7 @@ function createApp(opts = {}) {
     admin('admin:endGame', ({ code }) => {
       const room = rooms.get(code);
       if (!room) throw new GameError('That room is gone.');
-      room.state = 'lobby'; room.game = null; room.gameIds = [];
+      room.state = 'lobby'; room.moved = true; room.game = null; room.gameIds = [];
       systemMessage(room, 'An admin ended this game.');
       sendRoom(room);
     });
@@ -715,7 +726,7 @@ function createApp(opts = {}) {
       if (room) {
         if (room.createdAt !== snap.createdAt) throw new GameError('That room code is being used by a new game now.');
         // Someone else already brought it back. Take this save only if it's newer and nothing has happened since.
-        if (room.restored && room.rev === room.restoredRev && snap.rev > room.restoredRev) applySnapshot(room, snap);
+        if (canUpgrade(room, snap.rev)) applySnapshot(room, snap);
       } else {
         if (rooms.size >= MAX_ROOMS) throw new GameError('The server is full right now. Try again later.');
         room = roomFromSnapshot(snap);

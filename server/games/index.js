@@ -8,6 +8,7 @@ const list = [
   require('./mostlikely'),
   require('./twotruths'),
   require('./mindreader'),
+  require('./lastcard'),
   require('./tycoon'),
 ];
 const byId = Object.fromEntries(list.map((g) => [g.id, g]));

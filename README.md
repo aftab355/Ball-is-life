@@ -14,6 +14,7 @@ A real-time web app for hosting small party and board games with friends who are
 | 👉 **Most Likely To** | 3–20 | "Who is most likely to…?" Everyone votes on a player; you score when you vote with the majority. 8 rounds. |
 | 🤥 **Two Truths & a Lie** | 3–16 | Everyone writes two truths and a lie, which are shown in a random order. Spot the lie for +1; your lie earns +1 for each player it fools. |
 | 🔮 **Mind Reader** | 3–16 | One player secretly sees a spot on a scale like “Cold ↔ Hot” and types a clue. Everyone else drags a slider on their own phone; closer guesses score more, and the mind reader scores the group's average. |
+| 🃏 **Last Card** | 2–10 | Match colour, number or symbol and empty your hand first; say “Last card!” or get caught for +2. The host picks **Normal** (108 cards, draw one, no stacking) or **No Mercy** (168 cards: draw until you can play, stack +2 to +10, 7s swap hands, 0s pass them, Discard All, Skip Everyone, Colour Roulette, and 25 cards knocks you out). Animated 3D table (Three.js: soft shadows, ambient occlusion, light-probe bounce lighting) with a flat fallback when WebGL is missing. Turn timer optional; offline players' turns are played for them. |
 | 🍁 **The 6ix Tycoon** (own page: `/tycoon`) | 2–8 | A full-screen 3D property-trading game set in Toronto, from Thorncliffe Park and Kensington Market to Eaton Centre, Aftab Tower and FGTA Centre Court. Hold to power up your throw, watch the dice land, then press GO and hop space by space with a follow camera. Buy, build (limited bank supply), mortgage, trade and bid in live auctions; the website is the bank. Add AI players (easy/normal/hard), pick house rules (double Payday, no rent in Jail, auctions on/off), switch camera (follow/free/top-down) and time of day; procedural sound effects. Knockout or a 30/60/90-minute game. |
 
 ## Features
@@ -46,6 +47,9 @@ public/                Static single-page client (no build step)
   tycoon/              Full-screen 3D Costa Fortuna page (Three.js and the Fredoka font, served from node_modules)
   app.js               Routing, homepage, lobby and room UI
   games.js             Per-game renderers
+  lastcard.js/.css     Last Card's table, animations and sound
+  lastcard3d.js        Last Card's 3D table (loaded on demand)
+scripts/               Soak tests: simulate-tycoon.js, simulate-lastcard.js (many public tables over real sockets)
 test/                  node:test suites
 ```
 
@@ -72,6 +76,7 @@ A password-locked control panel at **`/admin`**: live rooms with their players (
 Games live in memory, but they don't disappear when the server restarts (a deploy, a crash, or the host waking from sleep):
 
 - After every change, each player's browser gets a sealed save of the game: compressed and encrypted (AES-256-GCM) with a server key, so players can't read hidden information (Mafia roles, the card deck) or edit it.
+- If the first save handed back is an old one, a newer save from another player replaces it, as long as nobody has moved yet.
 - When a player reconnects and their room is gone, their browser hands the save back and the game resumes where it was, with timers shifted by the downtime. Only players from that game can restore it, and tampered saves are refused.
 - Player ids are derived from each browser's secret token, so everyone is still themselves after a restart.
 - Before a planned shutdown (`SIGTERM`), the server pushes out the latest saves and tells players it will be right back.
