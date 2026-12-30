@@ -5,7 +5,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { Reflector } from 'three/addons/objects/Reflector.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -459,20 +458,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   puddles.repeat.set(4, 4);
   puddles.colorSpace = THREE.NoColorSpace;
   const roadMat = std('#2a2d35', { roughness: 1, roughnessMap: puddles, metalness: 0.15, envMapIntensity: 1.4 });
-  if (pcMax) { roadMat.transparent = true; roadMat.opacity = 0.84; roadMat.alphaMap = puddles; }
   ring(5.7, 7.0, -0.297, roadMat);
-  let roadMirror = null;
-  if (pcMax) {
-    const shape = new THREE.Shape();
-    shape.moveTo(-7, -7); shape.lineTo(7, -7); shape.lineTo(7, 7); shape.lineTo(-7, 7); shape.lineTo(-7, -7);
-    const hole = new THREE.Path();
-    hole.moveTo(-5.7, -5.7); hole.lineTo(-5.7, 5.7); hole.lineTo(5.7, 5.7); hole.lineTo(5.7, -5.7); hole.lineTo(-5.7, -5.7);
-    shape.holes.push(hole);
-    roadMirror = new Reflector(new THREE.ShapeGeometry(shape), { clipBias: 0.003, textureWidth: 1024, textureHeight: 1024, color: 0x6a6d75 });
-    roadMirror.rotation.x = -Math.PI / 2;
-    roadMirror.position.y = -0.3;
-    scene.add(roadMirror);
-  }
+  // (A planar mirror on the road looked like glitchy water from the overhead camera: wet sheen comes from the
+  // roughness puddles and the city lighting instead.)
+  const roadMirror = null;
   ring(7.0, 7.5, -0.295, walkMat);
   const dash = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.01, 0.05), std('#f6f0d8'), 80);
   let di = 0;
