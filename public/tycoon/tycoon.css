@@ -543,3 +543,12 @@ input:focus, select:focus { border-color: var(--gold2); }
   .estate-wrap { inset: 50px 10px 96px; grid-template-columns: minmax(200px, 260px) auto minmax(220px, 300px); }
   .map-grid { --cell: calc((100vh - 160px) / 10.2); }
 }
+
+/* the estate animates in once; later updates are in place */
+.estate.live, .estate.live .estate-list, .estate.live .estate-map, .estate.live .estate-deed { animation: none; }
+.estate-deed-card.swap { animation: deedSwap .28s cubic-bezier(.2,1.1,.4,1) both; }
+@keyframes deedSwap { from { opacity: .35; transform: translateX(10px) scale(.985); } to { opacity: 1; transform: none; } }
+.estate-list .prop-row { transition: outline-color .2s ease, transform .2s ease; }
+.cell { transition: transform .18s ease, box-shadow .18s ease, outline-color .18s ease, background-color .3s ease; }
+/* pop-ups stay out of the way while the estate is open (event cards wait until it closes) */
+body.estate-open #popstack { opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s .2s; }

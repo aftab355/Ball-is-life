@@ -83,7 +83,7 @@ $popstack.appendChild($money);
 // someone throws the dice; and it waits while you're using a card or menu, so it never covers it.
 const momentQ = [];
 let momentCur = null;
-const overlayOpen = () => state.selected != null || !!state.tradeWith || !!state.cardPause;
+const overlayOpen = () => state.selected != null || !!state.tradeWith || !!state.cardPause || state.drawer === 'props' || (state.drawer || '').startsWith('player:');
 function moneyOf(e) {
   const mine = e.from === state.me || e.to === state.me;
   const cls = e.from === state.me ? 'loss' : e.to === state.me ? 'gain' : e.from ? 'loss' : 'gain';
@@ -950,21 +950,26 @@ function boardCell(v, i) {
     ${h ? `<span class="bld">${h === 5 ? '🏨' : '■'.repeat(h)}</span>` : ''}
     ${here.length ? `<span class="who">${here.map((p) => `<b style="--c:${p.color}">${TOKEN_EMOJI[kindOf(p.id)]}</b>`).join('')}</span>` : ''}</button>`;
 }
-function estateHtml(v) {
-  const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === state.me).sort((a, b) => a - b);
+function estateHtml(v, who = state.me) {
+  const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === who).sort((a, b) => a - b);
+  if (state.estateWho !== who) { state.estateWho = who; state.estateSel = null; }
   if (state.estateSel == null && mine.length) state.estateSel = mine[0];
   const sel = state.estateSel;
   const list = mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
     return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''} ${sel === i ? 'on' : ''}" data-cmd="estate-sel" data-value="${i}" style="--c:${sp.color || '#5b6478'}"><span class="sw"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
     : '<p class="muted">Nothing yet. Land on a street and buy it!</p>';
-  const me = P(state.me);
+  const me = P(who);
+  const isMe = who === state.me;
+  const canTrade = !isMe && me && !me.bankrupt && !v.over && P(state.me) && !P(state.me).bankrupt;
+  const title = isMe ? '🏠 YOUR PROPERTIES' : `${TOKEN_EMOJI[kindOf(who)]} ${esc(nameOf(who).toUpperCase())}`;
   const deed = sel != null ? propertyModal(v, sel).replace(/^<div class="modal-bg"[^>]*><\/div><div class="modal deed"/, '<div class="deed estate-deed-card"').replace(/<button class="btn small" data-cmd="close"[^>]*>CLOSE<\/button>/, '') : '<p class="muted center">Pick a space on the map or a street from your list.</p>';
   return `<div class="estate">
     <div class="estate-bg" data-cmd="drawer" data-value=""></div>
     <div class="estate-wrap">
-      <section class="estate-list glass"><div class="pc-title">🏠 YOUR PROPERTIES</div>
-        <div class="estate-stats"><span>💵 ${$m(me ? me.money : 0)}</span><span>🏙️ ${mine.length} owned</span>${v.supply ? `<span>🏠 ${v.supply.houses} left</span><span>🏨 ${v.supply.hotels} left</span>` : ''}</div>
-        <div class="estate-rows">${list}</div></section>
+      <section class="estate-list glass" style="--c:${me ? me.color : '#5b6af5'}"><div class="pc-title">${title}</div>
+        <div class="estate-stats"><span>💵 ${me && me.bankrupt ? '💀 OUT' : $m(me ? me.money : 0)}</span>${me && me.worth != null ? `<span>📈 worth ${$m(me.worth)}</span>` : ''}<span>🏙️ ${mine.length} owned</span>${v.supply ? `<span>🏠 ${v.supply.houses} left</span><span>🏨 ${v.supply.hotels} left</span>` : ''}</div>
+        <div class="estate-rows">${list.replace('Nothing yet. Land on a street and buy it!', isMe ? 'Nothing yet. Land on a street and buy it!' : 'No properties yet.')}</div>
+        ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">🤝 TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
       <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i)).join('')}<div class="map-center"><div class="map-logo">THE 6IX</div><div class="small">Tap any space</div></div></div></section>
       <section class="estate-deed">${deed}</section>
       <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">✕</button>
@@ -974,6 +979,8 @@ function renderDrawerHtml() {
   const v = state.view;
   if (!state.drawer) return '';
   if (state.drawer === 'props' && v) return estateHtml(v);
+  // any player's panel opens the same overlay for that player (with a trade button)
+  if (state.drawer && state.drawer.startsWith('player:') && v && P(state.drawer.slice(7))) return estateHtml(v, state.drawer.slice(7));
   let body = '';
   if (state.drawer === 'chat') {
     body = `<div class="pc-title">💬 CHAT</div><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
@@ -1058,7 +1065,40 @@ function patch(name, html) {
   if (regionHtml[name] === html) return true;
   regionHtml[name] = html;
   if (name === 'pbar' && morphChildren(el, html)) return true;
+  if (name === 'drawer' && morphEstate(el, html)) return true;
+  document.body.classList.toggle('estate-open', html.startsWith('<div class="estate">'));
   el.innerHTML = html;
+  return true;
+}
+// The estate overlay updates in place: it animates in once, then only what changed is swapped (the
+// highlights move, the deed crossfades), so picking another street never looks like a reload.
+function morphEstate(el, html) {
+  const cur = el.querySelector(':scope > .estate');
+  if (!cur || !html.startsWith('<div class="estate">')) return false;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const next = tmp.firstElementChild;
+  cur.classList.add('live');
+  ['.estate-list', '.estate-deed'].forEach((sel) => {
+    const a = cur.querySelector(sel); const b = next.querySelector(sel);
+    if (!a || !b || a.innerHTML === b.innerHTML) return;
+    const deedChanged = sel === '.estate-deed' && (a.querySelector('.deed-name') || {}).textContent !== (b.querySelector('.deed-name') || {}).textContent;
+    if (sel === '.estate-list') {
+      const rowsA = a.querySelector('.estate-rows'); const rowsB = b.querySelector('.estate-rows');
+      // same rows? just move the highlight and refresh stats; otherwise swap the contents
+      if (rowsA && rowsB && rowsA.children.length === rowsB.children.length && [...rowsA.children].every((r, k) => r.dataset.value === rowsB.children[k].dataset.value)) {
+        [...rowsB.children].forEach((r, k) => { const o = rowsA.children[k]; if (o.outerHTML !== r.outerHTML) { o.className = r.className; o.innerHTML = r.innerHTML; } });
+        [...b.children].forEach((ch, k) => { const o = a.children[k]; if (o && ch.className !== 'estate-rows' && o.outerHTML !== ch.outerHTML) o.outerHTML = ch.outerHTML; });
+        return;
+      }
+    }
+    a.innerHTML = b.innerHTML;
+    if (deedChanged) { const card = a.firstElementChild; if (card) { card.classList.add('swap'); } }
+  });
+  // map: per cell, so only the cells that changed are touched
+  const ca = cur.querySelectorAll('.map-grid > .cell'); const cb = next.querySelectorAll('.map-grid > .cell');
+  if (ca.length === cb.length) cb.forEach((c, k) => { const o = ca[k]; if (o.outerHTML !== c.outerHTML) { o.className = c.className; o.setAttribute('style', c.getAttribute('style')); if (o.innerHTML !== c.innerHTML) o.innerHTML = c.innerHTML; } });
+  document.body.classList.add('estate-open');
   return true;
 }
 // The player bar is updated in place (same elements, new contents), so the turn highlight glides from
@@ -1202,7 +1242,7 @@ document.addEventListener('click', async (e) => {
     case 'estate-sel': state.estateSel = Number(val); renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; render(); break;
     case 'close-card': state.card = null; render(); break;
-    case 'trade': state.tradeWith = val; render(); break;
+    case 'trade': state.tradeWith = val; state.drawer = null; render(); break;
     case 'send-trade': {
       const props = (side) => [...document.querySelectorAll(`#ui input[data-tt="${side}"]:checked`)].map((x) => Number(x.value));
       const cash = (id) => Number((document.getElementById(id) || {}).value || 0) || 0;
