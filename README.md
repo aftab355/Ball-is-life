@@ -61,15 +61,16 @@ Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minP
 
 - **Surprise cards for everyone:** edit `server/games/tycoon-cards.js` (instructions at the top of the file). On GitHub: open the file, click the pencil, commit; it goes live with the next deploy.
 - **Cards for one game:** in the lobby, the host types extra cards, one per line, as `card text | effect`. Effects: `+50`, `-50`, `each +20` (every player pays you), `each -20` (you pay every player), `jail`, `back 3`, `go Eaton Centre`. A card with no effect uses a `$` amount from its text, or is just a message. Choose "Only your own cards" to play with a custom deck (5 or more cards). The host's cards are remembered on their device.
-- **House rules in the lobby:** game length, starting cash, double Payday, rent in jail, auctions, building supply, the Tims Run pot, and Overtime (on by default: if nobody goes broke for 25 rounds once every street is owned, Payday stops and rents double; switch it off to play until someone goes bankrupt).
+- **House rules in the lobby:** game length, starting cash, double Payday, rent in jail, auctions, building supply, the Tims Run pot, and Overtime for knockout games: after 10/15/25/40 rounds with nobody going broke, rents go ×1.5/×2/×3 and Payday closes, halves or keeps paying $200 (your choice). A chip counts down the last 5 rounds; switch it off to play until someone goes bankrupt.
+- **Pieces:** everyone picks their piece in the lobby (each once per game), including "Chrome Aftab", a mirror-chrome bust. The choice is remembered on that device.
 
 ## Admin mode
 
-A password-locked control panel at **`/admin`**: live rooms with their players (end a game, close a room, remove a player), announcements that pop up on every player's screen, and extra Surprise cards added to every new game.
+A password-locked control panel at **`/admin`**: live rooms with their players (end a game, close a room, remove a player), announcements that pop up on every player's screen, extra Surprise cards added to every new game, and maintenance mode (blocks new games before an update). Each room has a **Manage** panel: pause/resume (timers freeze), skip ahead, message that room, and for The 6ix Tycoon give/take money, move a player, jail/free them, make it someone's turn, set a street's owner and buildings, end an auction, start/end overtime. Every edit is shown in the game log.
 
 - Turn it on by setting **`ADMIN_PASSWORD`** in the host's environment variables (on Render: the service's Environment page). Without it, admin mode is off.
 - Five wrong passwords lock that address out for 15 minutes. Sessions last 12 hours, in that browser tab only.
-- Cards added in the panel are kept in memory and in `data/admin-cards.txt`. On hosts whose disk is wiped on restart (Render's free plan), they last until the next restart; the panel keeps a copy in your browser to re-upload, and "Copy as code" makes them permanent in `tycoon-cards.js`.
+- Cards added in the panel survive restarts and deploys: the server hands every visitor's browser a sealed copy and takes the newest one back after a restart; the admin's own browser restores them too. "Copy as code" bakes them into `tycoon-cards.js` for good.
 
 ## Surviving restarts and crashes
 
@@ -88,6 +89,7 @@ Games live in memory, but they don't disappear when the server restarts (a deplo
 ## Credits
 
 - 3D houses, tree parks and trucks in The 6ix Tycoon: [Kenney](https://kenney.nl) Starter Kit City Builder and Starter Kit Racing (MIT licence, notices in `public/tycoon/models/*/LICENSE.md`).
+- Siren and helicopter sounds: CC0 recordings from OpenGameArt (see `public/tycoon/sfx/CREDITS.md`). Other sounds are generated in code.
 - Fonts: Montserrat (SIL Open Font License). 3D engine: three.js (MIT).
 
 ## Limitations

@@ -52,7 +52,9 @@
 
   // ---------------- socket ----------------
   // The token goes with every (re)connection so the server knows us before any queued action arrives.
-  const socket = io({ transports: ['websocket', 'polling'], auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
+  // Connect over plain HTTP first, then upgrade to a WebSocket when the network allows it. Networks that
+  // block or cut WebSockets (some school/work/public WiFi, some carriers) keep working over HTTP.
+  const socket = io({ transports: ['polling', 'websocket'], upgrade: true, auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
   // After a reconnect, actions wait until the server knows who we are again (instead of failing).
   let helloDone;
   let ready = new Promise((r) => { helloDone = r; });
@@ -115,6 +117,43 @@
     document.getElementById('conn-text').textContent = 'Reconnecting…';
   });
 
+  // ---------- connection health ----------
+  // A banner while offline (with a hint when the free server is waking up), an instant reconnect when the
+  // phone wakes or the network returns, and a light keep-alive so the free server isn't put to sleep mid-game.
+  const netbar = document.createElement('div');
+  netbar.className = 'netbar';
+  document.body.appendChild(netbar);
+  let netTimer = null;
+  socket.on('disconnect', (reason) => {
+    // A server-side disconnect (e.g. during a restart) isn't retried by the library on its own: retry anyway.
+    if (reason === 'io server disconnect') setTimeout(() => socket.connect(), 300);
+    netbar.textContent = '📡 Reconnecting…';
+    netbar.classList.add('show');
+    clearTimeout(netTimer);
+    netTimer = setTimeout(() => { netbar.textContent = '📡 Reconnecting… the server may be waking up (up to a minute). Your game is saved.'; }, 8000);
+  });
+  socket.on('connect', () => {
+    clearTimeout(netTimer);
+    if (netbar.classList.contains('show')) { netbar.classList.remove('show'); toast('✅ Back online'); }
+  });
+  const wake = () => { if (!socket.connected) socket.connect(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  window.addEventListener('online', wake);
+  window.addEventListener('focus', wake);
+  setInterval(() => { fetch('/healthz', { cache: 'no-store' }).catch(() => {}); }, 4 * 60 * 1000);
+  // Same game opened in another tab or on another device: this one stops getting updates, so say so.
+  socket.on('replaced', ({ code }) => {
+    if (document.querySelector('.replaced')) return;
+    const box = document.createElement('div');
+    box.className = 'replaced';
+    box.innerHTML = '<div class="replaced-card"><b>This game is open somewhere else</b><span>You opened it in another tab or on another device, so this one stopped updating.</span><button type="button">Play here instead</button></div>';
+    box.querySelector('button').onclick = () => { box.remove(); emit('room:join', { code }); };
+    document.body.appendChild(box);
+  });
+  // The server's card list rides along in this browser too (sealed, so it can't be read or changed),
+  // so if the server restarts and forgets it, this browser gives it back.
+  socket.on('config:save', ({ data }) => { try { localStorage.setItem('pl_cfg', data); } catch { /* storage blocked */ } });
+  socket.on('connect', () => { const cfg = localStorage.getItem('pl_cfg'); if (cfg) socket.emit('config:restore', { data: cfg }); });
   socket.on('announce', ({ text }) => toast(`📢 ${text}`));
 
   socket.on('lobbies', (list) => {

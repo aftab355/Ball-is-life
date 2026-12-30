@@ -23,7 +23,8 @@ function createApp(opts = {}) {
   const SNAP_KEY = crypto.createHash('sha256').update(`snapshot:${secret}`).digest();
   const app = express();
   const server = http.createServer(app);
-  const io = new Server(server, { maxHttpBufferSize: 1e5 });
+  // Heartbeat every 10 s, so a phone that vanished (locked, lost signal) is noticed in ~25 s, not ~45 s.
+  const io = new Server(server, { maxHttpBufferSize: 1e5, pingInterval: 10000, pingTimeout: 15000 });
 
   app.use(express.static(path.join(__dirname, '..', 'public')));
   // Three.js for the 3D Tycoon Town board, served from the installed package.
@@ -62,8 +63,20 @@ function createApp(opts = {}) {
   const adminFails = new Map(); // address -> { count, until }
   const CARDS_FILE = opts.cardsFile || path.join(__dirname, '..', 'data', 'admin-cards.txt');
   let adminCards = '';
-  try { adminCards = require('fs').readFileSync(CARDS_FILE, 'utf8'); } catch { /* none saved yet */ }
+  let adminCardsAt = 0; // when the cards were last changed, so the newest copy always wins
+  try { adminCards = require('fs').readFileSync(CARDS_FILE, 'utf8'); adminCardsAt = require('fs').statSync(CARDS_FILE).mtimeMs; } catch { /* none saved yet */ }
+  // The card list also lives in every visitor's browser as a sealed copy, so a restart (which wipes the
+  // free server's disk) doesn't lose it: the first browser back hands it over.
+  const sealedConfig = () => (adminCardsAt ? seal({ type: 'config', adminCards, at: adminCardsAt }) : null);
+  function setAdminCards(text, at) {
+    adminCards = String(text || '').slice(0, 6000);
+    adminCardsAt = at;
+    try { require('fs').mkdirSync(path.dirname(CARDS_FILE), { recursive: true }); require('fs').writeFileSync(CARDS_FILE, adminCards); } catch (err) { console.error('[admin cards]', err.message); }
+    const data = sealedConfig();
+    if (data) io.emit('config:save', { data });
+  }
   const startedAt = Date.now();
+  let maintenance = ''; // when set, new games can't be started (e.g. right before an update)
   const sha = (x) => crypto.createHash('sha256').update(String(x)).digest();
   function adminLogin(password, addr) {
     if (!ADMIN_PASSWORD) throw new GameError('Admin mode is off. Set ADMIN_PASSWORD in the server\'s environment variables to turn it on.');
@@ -92,9 +105,11 @@ function createApp(opts = {}) {
       uptimeMin: Math.round((Date.now() - startedAt) / 60000),
       memoryMb: Math.round(process.memoryUsage().rss / 1e6),
       cards: adminCards,
+      maintenance,
       rooms: [...rooms.values()].sort((a, b) => b.createdAt - a.createdAt).map((r) => ({
         code: r.code, name: r.name, game: games.byId[r.gameType].name, emoji: games.byId[r.gameType].emoji, state: r.state,
-        isPublic: r.isPublic, createdAt: r.createdAt, restored: !!r.restored,
+        isPublic: r.isPublic, createdAt: r.createdAt, restored: !!r.restored, paused: !!r.pausedAt,
+        detail: r.game && games.byId[r.gameType].adminView ? safe('adminView', () => games.byId[r.gameType].adminView(r.game)) : null,
         players: r.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, bot: p.bot || null, host: p.id === r.hostId })),
       })),
     };
@@ -120,7 +135,7 @@ function createApp(opts = {}) {
       v: 1, at: Date.now(), rev: room.rev || 0,
       code: room.code, name: room.name, gameType: room.gameType, minutes: room.minutes, options: room.options,
       isPublic: room.isPublic, maxPlayers: room.maxPlayers, hostId: room.hostId, createdAt: room.createdAt,
-      players: room.players.map((p) => ({ id: p.id, name: p.name, bot: p.bot || null })),
+      players: room.players.map((p) => ({ id: p.id, name: p.name, bot: p.bot || null, piece: p.piece || null })),
       allNames: room.allNames, gameIds: room.gameIds, state: room.state, game: room.game,
       claims: room.claims || {},
     };
@@ -174,7 +189,7 @@ function createApp(opts = {}) {
     const room = {
       code: snap.code, name: snap.name, gameType: snap.gameType, minutes: snap.minutes, options: snap.options,
       isPublic: snap.isPublic, maxPlayers: snap.maxPlayers, hostId: snap.hostId, createdAt: snap.createdAt,
-      players: snap.players.map((p) => ({ id: p.id, name: p.name, connected: !!p.bot, socketId: null, ...(p.bot ? { bot: p.bot } : {}) })),
+      players: snap.players.map((p) => ({ id: p.id, name: p.name, connected: !!p.bot, socketId: null, piece: p.piece || null, ...(p.bot ? { bot: p.bot } : {}) })),
       allNames: snap.allNames || {}, gameIds: [], state: 'lobby', game: null, restored: true,
       claims: snap.claims || {},
     };
@@ -200,6 +215,8 @@ function createApp(opts = {}) {
   const connectedPlayers = (room) => room.players.filter((p) => p.connected);
   // AI players are always "connected" but never keep a room alive or become host.
   const connectedHumans = (room) => room.players.filter((p) => p.connected && !p.bot);
+  const PIECES = ['balloon', 'rocket', 'racquet', 'crown', 'sailboat', 'diamond', 'ufo', 'icecream', 'bust'];
+  const freePiece = (room) => PIECES.slice(0, 8).find((k) => !room.players.some((p) => p.piece === k)) || null;
   const BOT_NAMES = ['Captain Coco', 'Señor Mango', 'Lady Lagoon', 'Baron Breeze', 'Tiki Tom', 'Duchess Dune', 'Sir Seashell', 'Madame Marina'];
 
   function ctxFor(room) {
@@ -254,8 +271,9 @@ function createApp(opts = {}) {
       gameType: room.gameType,
       minutes: room.minutes,
       game: { id: g.id, name: g.name, emoji: g.emoji, description: g.description, minPlayers: g.minPlayers, maxPlayers: g.maxPlayers, timer: g.timer || null, options: g.options || [] },
-      players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id), bot: p.bot || null })),
+      players: room.players.map((p) => ({ id: p.id, name: p.name, connected: p.connected, inGame: room.gameIds.includes(p.id), bot: p.bot || null, piece: p.piece || null })),
       botsAllowed: !!g.supportsBots,
+      paused: !!room.pausedAt,
       names: room.allNames,
     };
     for (const p of room.players) {
@@ -338,6 +356,11 @@ function createApp(opts = {}) {
     const id = socket.data.id;
     const existing = player(room, id);
     if (existing) {
+      // The same player opened the game somewhere else: tell the old tab instead of leaving it silently frozen.
+      if (existing.socketId && existing.socketId !== socket.id) {
+        const old = io.sockets.sockets.get(existing.socketId);
+        if (old) { old.emit('replaced', { code: room.code }); old.leave('room:' + room.code); }
+      }
       clearTimeout(existing.dropTimer);
       existing.connected = true;
       existing.socketId = socket.id;
@@ -390,7 +413,7 @@ function createApp(opts = {}) {
   // ---------- timers ----------
   const tickInterval = setInterval(() => {
     for (const room of rooms.values()) {
-      if (room.state !== 'playing' || !room.game) continue;
+      if (room.state !== 'playing' || !room.game || room.pausedAt) continue;
       const g = games.byId[room.gameType];
       safe(`tick ${room.code} ${room.gameType}`, () => {
         if (g.tick && g.tick(room.game, ctxFor(room))) { room.moved = true; afterGameChange(room); }
@@ -434,6 +457,16 @@ function createApp(opts = {}) {
       socket.data.token = auth.token;
       socket.data.name = cleanText(auth.name, 20) || 'Player';
     }
+    { const cfg = sealedConfig(); if (cfg) socket.emit('config:save', { data: cfg }); }
+    socket.on('config:restore', ({ data } = {}) => {
+      try {
+        const cfg = unseal(data);
+        if (cfg && cfg.type === 'config' && Number(cfg.at) > adminCardsAt) {
+          setAdminCards(cfg.adminCards, Number(cfg.at));
+          console.log('Restored the admin Surprise cards from a visitor\'s saved copy');
+        }
+      } catch { /* not ours or tampered with: ignore */ }
+    });
     // Wrap a handler so errors come back through the ack instead of crashing.
     const on = (event, fn) => socket.on(event, (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
@@ -476,6 +509,7 @@ function createApp(opts = {}) {
     on('lobbies:unsubscribe', () => { socket.leave('home'); });
 
     on('room:create', ({ name, gameType, isPublic, maxPlayers }) => {
+      if (maintenance) throw new GameError(maintenance);
       if (rooms.size >= MAX_ROOMS) throw new GameError('The server is full right now. Try again later.');
       const g = games.byId[gameType];
       if (!g) throw new GameError('Unknown game.');
@@ -570,10 +604,21 @@ function createApp(opts = {}) {
       const lvl = ['easy', 'normal', 'hard'].includes(level) ? level : 'normal';
       const used = new Set(room.players.map((p) => p.name));
       const base = BOT_NAMES.find((n) => !used.has(`🤖 ${n}`)) || `Bot ${room.players.length + 1}`;
-      const bot = { id: 'bot_' + newId(), name: `🤖 ${base}`, connected: true, socketId: null, bot: lvl };
+      const bot = { id: 'bot_' + newId(), name: `🤖 ${base}`, connected: true, socketId: null, bot: lvl, piece: freePiece(room) };
       room.players.push(bot);
       room.allNames[bot.id] = bot.name;
       systemMessage(room, `${bot.name} (${lvl} AI) joined.`);
+      sendRoom(room);
+    });
+
+    // Pick your game piece in the lobby (each piece once per room).
+    on('room:piece', ({ piece }) => {
+      const room = currentRoom(socket);
+      if (room.state === 'playing') throw new GameError('Pieces are chosen before the game starts.');
+      if (!PIECES.includes(piece)) throw new GameError('Unknown piece.');
+      const taken = room.players.find((p) => p.piece === piece && p.id !== socket.data.id);
+      if (taken) throw new GameError(`${taken.name} already has that piece.`);
+      player(room, socket.data.id).piece = piece;
       sendRoom(room);
     });
 
@@ -662,6 +707,7 @@ function createApp(opts = {}) {
 
     on('game:action', (act) => {
       const room = currentRoom(socket);
+      if (room.pausedAt) throw new GameError('An admin paused the game. Hang tight.');
       if (room.state !== 'playing' || !room.game) throw new GameError('No game is running.');
       if (!room.gameIds.includes(socket.data.id)) throw new GameError("You're not in this game.");
       games.byId[room.gameType].action(room.game, socket.data.id, act, ctxFor(room));
@@ -689,10 +735,49 @@ function createApp(opts = {}) {
       io.emit('announce', { text: t });
     });
     admin('admin:cards', ({ text }) => {
-      adminCards = String(text || '').slice(0, 6000);
-      try { require('fs').mkdirSync(path.dirname(CARDS_FILE), { recursive: true }); require('fs').writeFileSync(CARDS_FILE, adminCards); } catch (err) { console.error('[admin cards]', err.message); }
+      setAdminCards(text, Date.now());
       const parsed = games.byId.tycoon.parseCustomCards ? games.byId.tycoon.parseCustomCards(adminCards).length : 0;
       return { count: parsed };
+    });
+    admin('admin:maintenance', ({ on, message }) => {
+      maintenance = on ? (cleanText(message, 160) || 'An update is coming in a few minutes. New games are paused until then.') : '';
+      if (on) io.emit('announce', { text: maintenance });
+      return { maintenance };
+    });
+    // Per-room controls: pause/resume, skip, a message to that room, and game-specific edits.
+    admin('admin:room', ({ code, action, ...rest }) => {
+      const room = rooms.get(code);
+      if (!room) throw new GameError('That room is gone.');
+      const g = games.byId[room.gameType];
+      if (action === 'message') {
+        const t = cleanText(rest.text, 200);
+        if (!t) throw new GameError('Write a message first.');
+        systemMessage(room, `📢 Admin: ${t}`);
+        for (const p of room.players) if (p.socketId) io.to(p.socketId).emit('announce', { text: t });
+        return {};
+      }
+      if (!room.game || room.state !== 'playing') throw new GameError('No game is running there.');
+      if (action === 'pause') {
+        if (room.pausedAt) throw new GameError('Already paused.');
+        room.pausedAt = Date.now();
+        systemMessage(room, '⏸️ An admin paused the game.');
+      } else if (action === 'resume') {
+        if (!room.pausedAt) throw new GameError("It isn't paused.");
+        const gap = Date.now() - room.pausedAt;
+        room.pausedAt = null;
+        // every timer (GO, auctions, away players, the game clock) picks up where it stopped
+        if (g.restore) g.restore(room.game, Date.now(), gap); else shiftTimes(room.game, gap);
+        systemMessage(room, '▶️ The admin resumed the game.');
+      } else if (action === 'skip') {
+        g.advance(room.game, ctxFor(room));
+        systemMessage(room, '⏭️ The admin skipped ahead.');
+      } else {
+        if (!g.adminAction) throw new GameError("This game doesn't have that control.");
+        g.adminAction(room.game, { type: action, ...rest }, ctxFor(room));
+      }
+      room.moved = true;
+      afterGameChange(room);
+      return {};
     });
     admin('admin:endGame', ({ code }) => {
       const room = rooms.get(code);

@@ -447,3 +447,62 @@ test('tycoon: Overtime can be switched off in the lobby', () => {
   for (let r = 0; r < 2 * 60; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
   assert.ok(!s.overtime);
 });
+
+
+test('tycoon: overtime settings: when it starts, what Payday pays, and the rent multiplier', () => {
+  const { ctx, s } = setup(2, { overtimeRounds: 15, overtimePayday: 'full', overtimeRent: 3 });
+  g.SPACES.forEach((sp, i) => { if (['prop', 'transit', 'utility'].includes(sp.type)) s.owner[i] = s.players[i % 2].id; });
+  const i = idx('Thorncliffe Park');
+  const base = g.rentFor(s, i, 7);
+  for (let r = 0; r < 2 * 14; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(!s.overtime, 'not before 15 rounds');
+  for (let r = 0; r < 2 * 2; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(s.overtime, 'after 15 rounds');
+  assert.strictEqual(g.rentFor(s, i, 7), base * 3, 'rent ×3');
+  const p = P(s, s.turn.pid);
+  p.pos = 30;
+  const cash = p.money;
+  withDice([2, 3], () => roll(s, p.id, ctx)); // passes Payday
+  assert.ok(p.money >= cash + 200 - 1000, 'still collects');
+  assert.ok(s.cash.some((e) => e.to === p.id && e.amount === 200 && /Payday/.test(e.why)), 'Payday still pays $200 in overtime');
+  assert.strictEqual(g.view(s, p.id, ctx).payday, 200);
+  const half = setup(2, { overtimePayday: 'half' });
+  half.s.overtime = true;
+  assert.strictEqual(g.view(half.s, half.first, half.ctx).payday, 100);
+});
+
+
+test('tycoon: overtime starts after the chosen number of calm rounds, and the view counts down', () => {
+  const { ctx, s, first } = setup(2, { overtimeRounds: 10 });
+  assert.strictEqual(g.view(s, first, ctx).overtimeIn, 10);
+  for (let r = 0; r < 2 * 7; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.strictEqual(g.view(s, first, ctx).overtimeIn, 3);
+  for (let r = 0; r < 2 * 3; r++) { s.turn.stage = 'end'; g.action(s, s.turn.pid, { type: 'endTurn' }, ctx); }
+  assert.ok(s.overtime, 'on after 10 calm rounds, even with streets unsold');
+  assert.strictEqual(g.view(s, first, ctx).overtimeIn, null);
+  const timed = setup(2, { length: '30' });
+  assert.strictEqual(g.view(timed.s, timed.first, timed.ctx).overtimeIn, null, 'no overtime in timed games');
+});
+
+
+test('tycoon: a player who goes away while owing money is settled by the bank after a minute', () => {
+  const { ps, s, first } = setup(3);
+  const debtor = P(s, first);
+  const away = (now) => ctxFor(ps, { now, present: new Set(ps.map((p) => p.id).filter((id) => id !== first)) });
+  // can cover it by mortgaging
+  s.owner[idx('Thorncliffe Park')] = first;
+  debtor.money = 10;
+  s.debts.push({ pid: first, to: null, amount: 30, why: 'a test', toPot: true });
+  g.check(s, away(1000));
+  assert.strictEqual(s.debts.length, 1, 'waits first');
+  g.check(s, away(1000 + 60000));
+  assert.strictEqual(s.debts.length, 0, 'settled');
+  assert.ok(s.mortgaged[idx('Thorncliffe Park')], 'by mortgaging');
+  assert.ok(!debtor.bankrupt);
+  // can't cover it: bankrupt, game goes on
+  s.debts.push({ pid: first, to: null, amount: 5000, why: 'a big test', toPot: true });
+  g.check(s, away(200000));
+  g.check(s, away(200000 + 60000));
+  assert.ok(debtor.bankrupt);
+  assert.strictEqual(s.debts.length, 0);
+});

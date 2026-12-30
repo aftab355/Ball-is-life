@@ -36,6 +36,14 @@
     .ok { color: #5ef08f; }
     .stats { display: flex; gap: 16px; }
     .stats b { font-size: 20px; display: block; }
+    .manage { margin-top: 8px; padding: 10px; border-radius: 10px; background: rgba(0,0,0,.25); display: grid; gap: 8px; }
+    .manage table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .manage td { padding: 4px 3px; border-bottom: 1px solid rgba(255,255,255,.08); vertical-align: middle; }
+    .manage select, .manage input { padding: 5px 6px; font-size: 12px; }
+    .manage input[type=number] { width: 80px; }
+    select { font: inherit; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); border-radius: 8px; padding: 7px 8px; }
+    select option { color: #111; }
+    .tag.paused { background: #d2650f; }
   </style>
 </head>
 <body>
@@ -81,16 +89,44 @@
         <div><b>${r.uptimeMin} min</b><span class="muted small">since restart</span></div><div><b>${r.memoryMb} MB</b><span class="muted small">memory</span></div>`;
     }
 
+    let openRoom = null;
+    const money = (n) => '$' + Number(n).toLocaleString();
+    function manageHtml(r) {
+      const d = r.detail;
+      const running = r.state === 'playing';
+      let html = `<div class="manage" data-room="${r.code}">
+        <div class="row">${running ? (r.paused ? `<button class="small go" data-act="resume">▶ Resume</button>` : `<button class="small" data-act="pause">⏸ Pause</button>`) + '<button class="small" data-act="skip">⏭ Skip ahead</button>' : '<span class="muted small">No game running.</span>'}
+          <span class="spacer"></span><input data-f="msg" placeholder="Message this room" style="width:180px"><button class="small" data-act="message">Send</button></div>`;
+      if (d && running) {
+        const opts = (list) => list.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+        const alive = d.players.filter((p) => !p.bankrupt);
+        html += `<table>${d.players.map((p) => `<tr><td>${p.id === d.turn ? '▶ ' : ''}<b>${esc(p.name)}</b>${p.bankrupt ? ' 💀' : ''}${p.jail ? ' 🚔' : ''}</td><td>${money(p.money)}</td><td class="muted">${esc(p.space)}</td>
+          <td>${p.bankrupt ? '' : `<button class="small" data-act="money" data-pid="${p.id}" data-delta="100">+100</button><button class="small" data-act="money" data-pid="${p.id}" data-delta="-100">−100</button><button class="small" data-act="turn" data-pid="${p.id}">Their turn</button><button class="small" data-act="jail" data-pid="${p.id}" data-on="${p.jail ? '' : '1'}">${p.jail ? 'Free' : 'Jail'}</button>`}</td></tr>`).join('')}</table>
+          <div class="row"><select data-f="mpid">${opts(alive)}</select><input type="number" data-f="amount" placeholder="±$"><button class="small" data-act="money-custom">Give / take</button>
+            <select data-f="vpid">${opts(alive)}</select><select data-f="vspace">${d.spaces.map((sp) => `<option value="${sp.i}">${esc(sp.name)}</option>`).join('')}</select><button class="small" data-act="move-custom">Move there</button></div>
+          <div class="row"><select data-f="ospace">${d.spaces.filter((sp) => sp.buyable).map((sp) => `<option value="${sp.i}">${esc(sp.name)}</option>`).join('')}</select>
+            <select data-f="opid"><option value="">🏦 The bank</option>${opts(alive)}</select><button class="small" data-act="owner-custom">Set owner</button>
+            <select data-f="hspace">${d.spaces.filter((sp) => sp.street).map((sp) => `<option value="${sp.i}">${esc(sp.name)}</option>`).join('')}</select>
+            <select data-f="hn">${[0, 1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n === 5 ? 'Hotel' : n + ' houses'}</option>`).join('')}</select><button class="small" data-act="houses-custom">Set buildings</button></div>
+          <div class="row">${d.auction ? '<button class="small" data-act="endAuction">🔨 End auction now</button>' : ''}<button class="small" data-act="overtime" data-on="${d.overtime ? '' : '1'}">${d.overtime ? 'End overtime' : '⏱ Start overtime'}</button>
+            <span class="muted small">${d.owned.length} streets owned</span></div>`;
+      }
+      return html + '</div>';
+    }
     function renderRooms() {
+      // don't wipe what the admin is typing in a Manage panel
+      if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.manage')) return;
       const rooms = data.rooms;
       $('#rooms').innerHTML = rooms.length ? rooms.map((r) => `<div class="room">
         <div class="row"><span class="code">${r.code}</span><b>${r.emoji} ${esc(r.game)}</b><span class="tag ${r.state}">${r.state.toUpperCase()}</span>
           ${r.restored ? '<span class="tag">♻️ restored</span>' : ''}${r.isPublic ? '' : '<span class="tag">private</span>'}
           <span class="muted small">${esc(r.name)} · ${Math.round((Date.now() - r.createdAt) / 60000)} min old</span><span class="spacer"></span>
+          ${r.paused ? '<span class="tag paused">⏸️ PAUSED</span>' : ''}
+          <button class="small" data-manage="${r.code}">${openRoom === r.code ? 'Hide' : 'Manage'}</button>
           ${r.state !== 'lobby' ? `<button class="small" data-end="${r.code}">End game</button>` : ''}
           <button class="small warn" data-close="${r.code}">Close room</button></div>
         <div>${r.players.map((p) => `<span class="player ${p.connected ? '' : 'off'}">${p.host ? '👑 ' : ''}${esc(p.name)}${p.bot ? ' 🤖' : ''}${p.connected ? '' : ' (away)'}
-          <button class="small" data-kick="${r.code}|${p.id}" title="Remove">✕</button></span>`).join('')}</div></div>`).join('')
+          <button class="small" data-kick="${r.code}|${p.id}" title="Remove">✕</button></span>`).join('')}</div>${openRoom === r.code ? manageHtml(r) : ''}</div>`).join('')
         : '<p class="muted">No rooms right now.</p>';
     }
 
@@ -98,13 +134,17 @@
       $('#app').innerHTML = `<div class="row"><div><h1>🛠️ Admin control panel</h1><div class="muted small">Live view of the server. Refreshes every few seconds.</div></div>
         <span class="spacer"></span><button id="logout">Lock</button></div>
         <div class="card"><div class="stats" id="stats"></div></div>
+        <div class="card"><h2>🚧 MAINTENANCE MODE</h2>
+          <p class="muted small">Stops new games from starting (games already running carry on). Turn it on a few minutes before an update.</p>
+          <div class="row"><input id="maintmsg" maxlength="160" placeholder="Message, e.g. Update in 5 minutes" style="flex:1"><button id="mainton" class="warn">Turn on</button><button id="maintoff">Turn off</button></div>
+          <div class="msg" id="maintstate"></div></div>
         <div class="card"><h2>📢 ANNOUNCEMENT</h2>
           <div class="row"><input id="ann" maxlength="200" placeholder="Shows up on every player's screen" style="flex:1"><button class="go" id="send">Send to everyone</button></div><div class="msg" id="annmsg"></div></div>
         <div class="card"><h2>🎁 SURPRISE CARDS FOR EVERY GAME (THE 6IX TYCOON)</h2>
           <p class="muted small">Added to the standard deck in every new game. Write what the card says, then pick what happens.</p>
           <div id="cards"></div>
           <div class="row" style="margin-top:8px"><button class="go" id="savecards">Save cards</button><button id="restore" style="display:none">Re-upload my saved copy</button><button id="export">Copy as code</button><span class="msg" id="cardsmsg"></span></div>
-          <p class="muted small">Heads up: the free server forgets these when it restarts or redeploys. This browser keeps a copy (use "Re-upload"). To make them permanent, use "Copy as code" and paste into server/games/tycoon-cards.js on GitHub.</p></div>
+          <p class="muted small">Saved cards survive restarts and updates: players' browsers and this one keep a sealed copy and hand it back. To bake them into the code for good, use "Copy as code" and paste into server/games/tycoon-cards.js on GitHub.</p></div>
         <div class="card"><h2>🎮 LIVE ROOMS</h2><div id="rooms"></div></div>`;
       $('#logout').onclick = () => { sessionStorage.removeItem('admin_token'); token = null; login(); };
       $('#send').onclick = async () => {
@@ -132,10 +172,35 @@
         });
         navigator.clipboard.writeText(lines.join('\n')).then(() => { $('#cardsmsg').className = 'msg ok'; $('#cardsmsg').textContent = 'Copied! Paste at the end of the list in tycoon-cards.js.'; });
       };
+      const maintState = () => { $('#maintstate').className = data && data.maintenance ? 'msg' : 'msg ok'; $('#maintstate').textContent = data && data.maintenance ? `ON: ${data.maintenance}` : 'Off: anyone can start games.'; };
+      $('#mainton').onclick = async () => { const r = await call('admin:maintenance', { token, on: true, message: $('#maintmsg').value }); if (r.ok) { data.maintenance = r.maintenance; maintState(); } else alert(r.error); };
+      $('#maintoff').onclick = async () => { const r = await call('admin:maintenance', { token, on: false }); if (r.ok) { data.maintenance = ''; maintState(); } };
       document.addEventListener('click', async (e) => {
         const b = e.target.closest('button');
         if (!b) return;
         let r = null;
+        if (b.dataset.manage) { openRoom = openRoom === b.dataset.manage ? null : b.dataset.manage; renderRooms(); return; }
+        const box = b.closest('.manage');
+        if (box && b.dataset.act) {
+          const code = box.dataset.room;
+          const f = (k) => (box.querySelector(`[data-f="${k}"]`) || {}).value;
+          const send = (action, extra = {}) => call('admin:room', { token, code, action, ...extra });
+          const a = b.dataset.act;
+          if (a === 'message') r = await send('message', { text: f('msg') });
+          else if (a === 'money') r = await send('money', { pid: b.dataset.pid, delta: Number(b.dataset.delta) });
+          else if (a === 'money-custom') r = await send('money', { pid: f('mpid'), delta: Number(f('amount')) });
+          else if (a === 'move-custom') r = await send('move', { pid: f('vpid'), space: Number(f('vspace')) });
+          else if (a === 'owner-custom') r = await send('owner', { space: Number(f('ospace')), pid: f('opid') || null });
+          else if (a === 'houses-custom') r = await send('houses', { space: Number(f('hspace')), n: Number(f('hn')) });
+          else if (a === 'turn') r = await send('turn', { pid: b.dataset.pid });
+          else if (a === 'jail') r = await send('jail', { pid: b.dataset.pid, on: !!b.dataset.on });
+          else if (a === 'overtime') r = await send('overtime', { on: !!b.dataset.on });
+          else r = await send(a);
+          if (r && !r.ok) alert(r.error);
+          b.blur();
+          refresh();
+          return;
+        }
         if (b.dataset.end && confirm(`End the game in ${b.dataset.end}?`)) r = await call('admin:endGame', { token, code: b.dataset.end });
         if (b.dataset.close && confirm(`Close room ${b.dataset.close} for everyone?`)) r = await call('admin:closeRoom', { token, code: b.dataset.close });
         if (b.dataset.kick) { const [code, id] = b.dataset.kick.split('|'); if (confirm('Remove this player?')) r = await call('admin:kick', { token, code, id }); }
@@ -144,12 +209,21 @@
       });
       refresh().then(() => {
         if (!data) return;
+        maintState();
         fetch('/api/tycoon/board').then((r) => r.json()).then((board) => {
           window.__board = board;
           editor = window.CardEditor.mount($('#cards'), { value: data.cards || '', spaces: board.map((s) => s.name) });
         });
         const saved = localStorage.getItem(SAVED);
-        if (saved && saved.trim() && !(data.cards || '').trim()) { $('#restore').style.display = ''; $('#cardsmsg').textContent = 'The server forgot your cards (it restarted). Re-upload your saved copy?'; }
+        if (saved && saved.trim() && !(data.cards || '').trim()) {
+          // the server forgot them (it restarted): put this browser's copy straight back
+          call('admin:cards', { token, text: saved }).then((r) => {
+            if (!r.ok) return;
+            if (editor) editor.set(saved);
+            $('#cardsmsg').className = 'msg ok';
+            $('#cardsmsg').textContent = `The server had restarted, so your ${r.count} saved card${r.count === 1 ? ' was' : 's were'} put back automatically.`;
+          });
+        }
       });
       timer = setInterval(refresh, 4000);
     }

@@ -334,3 +334,109 @@ test('rejoining: stepping away keeps your seat; another device can take it back 
   assert.strictEqual(res.id, joe.pid, 'the new device is now Joe');
   assert.ok(rooms.get(code).players.find((p) => p.id === joe.pid).connected);
 });
+
+test('connection: opening the game in a second tab tells the first one', async (t) => {
+  const { server, io } = createApp();
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); });
+  const mk = async (name, token) => {
+    const c = Client(url, { transports: ['websocket'], forceNew: true, auth: token ? { token, name } : undefined });
+    c.call = (ev, payload) => new Promise((res) => c.emit(ev, payload || {}, res));
+    clients.push(c);
+    const h = await c.call('hello', { name, token });
+    c.token = h.token;
+    return c;
+  };
+  const a = await mk('Aftab');
+  const { code } = await a.call('room:create', { gameType: 'tycoon' });
+  const told = new Promise((r) => a.once('replaced', r));
+  const a2 = await mk('Aftab', a.token);
+  assert.ok((await a2.call('room:join', { code })).ok);
+  assert.strictEqual((await told).code, code);
+});
+
+test('admin powers: pause/resume freezes timers, money/move/owner/houses edits, maintenance mode', async (t) => {
+  const cardsFile = require('path').join(require('os').tmpdir(), `admin-cards2-${process.pid}.txt`);
+  const { server, io, rooms } = createApp({ adminPassword: 'pw', cardsFile });
+  await new Promise((r) => server.listen(0, r));
+  const url = `http://localhost:${server.address().port}`;
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); try { require('fs').unlinkSync(cardsFile); } catch { /* none */ } });
+  const mk = async (name) => { const c = client(url); clients.push(c); await c.call('hello', { name }); return c; };
+  const adm = client(url); clients.push(adm);
+  await new Promise((r) => adm.on('connect', r));
+  const { token } = await adm.call('admin:login', { password: 'pw' });
+  const a = await mk('Aftab');
+  const b = await mk('Joe');
+  const { code } = await a.call('room:create', { gameType: 'tycoon' });
+  await b.call('room:join', { code });
+  await a.call('room:start');
+  const room = rooms.get(code);
+  const g = room.game;
+  const act = (action, extra = {}) => adm.call('admin:room', { token, code, action, ...extra });
+  const pid = g.players[0].id;
+  // pause: actions blocked, timers frozen; resume shifts them
+  assert.ok((await act('pause')).ok);
+  const cur = g.turn.pid === a.pid ? a : b;
+  const blocked = await cur.call('game:action', { type: 'roll' });
+  assert.match(blocked.error || '', /paused/);
+  assert.ok((await act('resume')).ok);
+  // edits
+  const before = g.players[0].money;
+  assert.ok((await act('money', { pid, delta: 250 })).ok);
+  assert.strictEqual(g.players[0].money, before + 250);
+  assert.ok((await act('move', { pid, space: 20 })).ok);
+  assert.strictEqual(g.players[0].pos, 20);
+  assert.ok((await act('owner', { space: 1, pid })).ok);
+  assert.ok((await act('owner', { space: 3, pid })).ok);
+  assert.ok((await act('houses', { space: 1, n: 3 })).ok);
+  assert.strictEqual(g.houses[1], 3);
+  assert.ok((await act('owner', { space: 3, pid: null })).ok, 'back to the bank');
+  assert.strictEqual(g.houses[1], 0, 'set broken, buildings removed');
+  assert.ok((await act('turn', { pid: g.players[1].id })).ok);
+  assert.strictEqual(g.turn.pid, g.players[1].id);
+  assert.ok((await act('overtime', { on: true })).ok);
+  assert.ok(g.overtime);
+  assert.ok(g.log.some((l) => /Admin gave \$250/.test(l.text)), 'edits show in the game log');
+  const ov = await adm.call('admin:overview', { token });
+  assert.ok(ov.rooms.find((r) => r.code === code).detail.players.length === 2);
+  // maintenance mode blocks new games
+  assert.ok((await adm.call('admin:maintenance', { token, on: true, message: 'Update in 5' })).ok);
+  const c = await mk('Kabir');
+  assert.match((await c.call('room:create', { gameType: 'tycoon' })).error, /Update in 5/);
+  await adm.call('admin:maintenance', { token, on: false });
+  assert.ok((await c.call('room:create', { gameType: 'tycoon' })).ok);
+});
+
+test('admin Surprise cards survive a server restart via the sealed copy in visitors\' browsers', async (t) => {
+  const os = require('os'); const pth = require('path');
+  const f1 = pth.join(os.tmpdir(), `cfg1-${process.pid}.txt`);
+  const f2 = pth.join(os.tmpdir(), `cfg2-${process.pid}.txt`);
+  let A = createApp({ adminPassword: 'pw', snapshotSecret: 'cfg', cardsFile: f1 });
+  await new Promise((r) => A.server.listen(0, r));
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); A.io.close(); A.server.close(); [f1, f2].forEach((f) => { try { require('fs').unlinkSync(f); } catch { /* none */ } }); });
+  const url = () => `http://localhost:${A.server.address().port}`;
+  const adm = client(url()); clients.push(adm);
+  const visitor = client(url()); clients.push(visitor);
+  const saved = new Promise((r) => visitor.on('config:save', r));
+  await new Promise((r) => adm.on('connect', r));
+  const { token } = await adm.call('admin:login', { password: 'pw' });
+  await adm.call('admin:cards', { token, text: 'M4 sues you for Popeyes | -50' });
+  const cfg = await saved;
+  // restart with an empty disk
+  clients.forEach((c) => c.close()); A.io.close(); A.server.close();
+  A = createApp({ adminPassword: 'pw', snapshotSecret: 'cfg', cardsFile: f2 });
+  await new Promise((r) => A.server.listen(0, r));
+  const back = client(url()); clients.push(back);
+  await new Promise((r) => back.on('connect', r));
+  back.emit('config:restore', { data: cfg.data });
+  await new Promise((r) => setTimeout(r, 200));
+  const adm2 = client(url()); clients.push(adm2);
+  await new Promise((r) => adm2.on('connect', r));
+  const { token: t2 } = await adm2.call('admin:login', { password: 'pw' });
+  const ov = await adm2.call('admin:overview', { token: t2 });
+  assert.strictEqual(ov.cards, 'M4 sues you for Popeyes | -50');
+});

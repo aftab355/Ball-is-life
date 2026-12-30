@@ -226,3 +226,9 @@ body.mafia-mode .badge.live { background: rgba(22,59,46,.8); }
 .tb-sub { color: #cfd6f5; font-size: 14px; }
 .tycoon-banner .btn { margin-left: auto; }
 @media (max-width: 600px) { .tycoon-banner { flex-wrap: wrap; } .tycoon-banner .btn { margin-left: 0; } }
+
+.netbar { position: fixed; left: 50%; top: 8px; transform: translate(-50%, -150%); z-index: 50; background: #e5484d; color: #fff; font: 700 13px Montserrat, system-ui, sans-serif; padding: 8px 14px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.35); transition: transform .25s; max-width: 92vw; text-align: center; pointer-events: none; }
+.netbar.show { transform: translate(-50%, 0); }
+.replaced { position: fixed; inset: 0; z-index: 60; background: rgba(5,8,20,.7); display: grid; place-items: center; }
+.replaced-card { background: #141b36; color: #fff; border: 1px solid rgba(255,255,255,.15); border-radius: 16px; padding: 18px; max-width: 320px; display: grid; gap: 10px; text-align: center; font: 500 14px Montserrat, system-ui, sans-serif; }
+.replaced-card button { font: 700 13px Montserrat, system-ui, sans-serif; background: linear-gradient(180deg, #3ccf7a, #128a4a); color: #fff; border: 0; border-radius: 10px; padding: 10px; cursor: pointer; }

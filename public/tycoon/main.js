@@ -1,5 +1,5 @@
 // The 6ix Tycoon: full-screen 3D client. Shares the party server, identity and rooms.
-import { createScene, TOKEN_KINDS, TOKEN_EMOJI } from './scene.js';
+import { createScene, TOKEN_KINDS, TOKEN_EMOJI, TOKEN_NAMES } from './scene.js';
 import { sfx } from './audio.js';
 
 const $ui = document.getElementById('ui');
@@ -69,6 +69,19 @@ function nextRibbon() {
   setTimeout(nextRibbon, 1900);
 }
 // Turn new log lines into big moments.
+// ---------- BUSTED! ----------
+function busted(pid) {
+  const me = pid === state.me;
+  const el = document.createElement('div');
+  el.className = 'strobe';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+  ribbon('🚨 BUSTED!', me ? 'You\'re going to The Don Jail!' : `${nameOf(pid)} is going to The Don Jail!`, '#e5484d');
+  sfx.busted();
+  if (me && navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 500]);
+}
+window.addEventListener('pointerdown', () => sfx.preload(), { once: true });
+
 // ---------- money pop-up cards ----------
 // Taxes, rent, Payday and card cash pop up as a big card, so nobody misses money changing hands.
 const $money = document.createElement('div');
@@ -108,10 +121,9 @@ function ribbonsFor(entries) {
     else if (text.startsWith('🔨 Sold!')) picks.push(['GOING, GOING, GONE!', strip(text).replace('Sold! ', ''), '#ff9f1c']);
     else if (text.startsWith('🔨') && text.includes('auction')) picks.push(['AUCTION!', strip(text), '#ff9f1c']);
     else if (text.startsWith('💸') && text.includes('rent')) picks.push(['RENT PAID', strip(text), '#ef233c']);
-    else if (text.startsWith('🚔')) picks.push(['BUSTED!', strip(text), '#3a5bff']);
     else if (text.startsWith('🏗️')) picks.push(['NEW BUILDING!', strip(text), '#06d6a0']);
     else if (text.startsWith('☕')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
-    else if (text.startsWith('⏱️')) picks.push(['OVERTIME!', 'Payday and the pot are closed · rents doubled', '#e5484d']);
+    else if (text.startsWith('⏱️')) picks.push(['OVERTIME!', strip(text).replace(/^OVERTIME! Nobody has gone broke in a long time: /, ''), '#e5484d']);
     else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
     else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
     else if (text.startsWith('🏆')) picks.push(['WINNER!', strip(text), '#ffb703']);
@@ -122,7 +134,9 @@ function ribbonsFor(entries) {
 
 // ---------- socket ----------
 // The token goes with every (re)connection so the server knows us before any queued action arrives.
-const socket = io({ transports: ['websocket', 'polling'], auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
+// Connect over plain HTTP first, then upgrade to a WebSocket when the network allows it. Networks that
+// block or cut WebSockets (some school/work/public WiFi, some carriers) keep working over HTTP.
+const socket = io({ transports: ['polling', 'websocket'], upgrade: true, auth: (cb) => cb({ token: store.token || undefined, name: store.name }) });
 // After a reconnect, actions wait until the server knows who we are again (instead of failing).
 let helloDone;
 let ready = new Promise((r) => { helloDone = r; });
@@ -170,7 +184,41 @@ socket.on('connect', async () => {
   helloDone();
   route();
 });
-socket.on('disconnect', () => { ready = new Promise((r) => { helloDone = r; }); toast('Connection lost. Reconnecting…', true); });
+socket.on('disconnect', () => { ready = new Promise((r) => { helloDone = r; }); });
+// ---------- connection health ----------
+// A banner while offline (with a hint when the free server is waking up), an instant reconnect when the
+// phone wakes or the network returns, and a light keep-alive so the free server isn't put to sleep mid-game.
+const netbar = document.createElement('div');
+netbar.className = 'netbar';
+document.body.appendChild(netbar);
+let netTimer = null;
+socket.on('disconnect', (reason) => {
+  // A server-side disconnect (e.g. during a restart) isn't retried by the library on its own: retry anyway.
+  if (reason === 'io server disconnect') setTimeout(() => socket.connect(), 300);
+  netbar.textContent = '📡 Reconnecting…';
+  netbar.classList.add('show');
+  clearTimeout(netTimer);
+  netTimer = setTimeout(() => { netbar.textContent = '📡 Reconnecting… the server may be waking up (up to a minute). Your game is saved.'; }, 8000);
+});
+socket.on('connect', () => {
+  clearTimeout(netTimer);
+  if (netbar.classList.contains('show')) { netbar.classList.remove('show'); toast('✅ Back online'); }
+});
+const wake = () => { if (!socket.connected) socket.connect(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+window.addEventListener('online', wake);
+window.addEventListener('focus', wake);
+setInterval(() => { fetch('/healthz', { cache: 'no-store' }).catch(() => {}); }, 4 * 60 * 1000);
+// Same game opened in another tab or on another device: this one stops getting updates, so say so.
+socket.on('replaced', ({ code }) => {
+  if (document.querySelector('.replaced')) return;
+  const box = document.createElement('div');
+  box.className = 'replaced';
+  box.innerHTML = '<div class="replaced-card"><b>This game is open somewhere else</b><span>You opened it in another tab or on another device, so this one stopped updating.</span><button type="button">Play here instead</button></div>';
+  box.querySelector('button').onclick = () => { box.remove(); emit('room:join', { code }); };
+  document.body.appendChild(box);
+});
+
 socket.on('lobbies', (list) => { state.lobbies = list.filter((l) => l.game.id === 'tycoon'); if (!state.room) render(); });
 // ---------- taking a seat back from another device ----------
 async function offerSeat(code) {
@@ -206,6 +254,10 @@ socket.on('seatRequest', ({ reqId, from, seat }) => {
   emit('room:answerSeat', { reqId, yes });
 });
 
+// The server's card list rides along in this browser too (sealed, so it can't be read or changed),
+// so if the server restarts and forgets it, this browser gives it back.
+socket.on('config:save', ({ data }) => { try { localStorage.setItem('pl_cfg', data); } catch { /* storage blocked */ } });
+socket.on('connect', () => { const cfg = localStorage.getItem('pl_cfg'); if (cfg) socket.emit('config:restore', { data: cfg }); });
 socket.on('announce', ({ text }) => { ribbon('📢 ANNOUNCEMENT', text, '#5b6af5'); toast(`📢 ${text}`); });
 socket.on('kicked', () => { toast('The host removed you from the game.', true); go('/tycoon'); });
 socket.on('chat', (m) => {
@@ -219,6 +271,12 @@ socket.on('room', (room) => {
   if (room.gameType !== 'tycoon') { location.href = `/room/${room.code}`; return; }
   state.room = room;
   if (room.state === 'lobby') localStorage.removeItem(SNAP + room.code);
+  const savedPiece = localStorage.getItem('cf_piece');
+  const meP = room.players.find((p) => p.id === state.me);
+  if (room.state === 'lobby' && savedPiece && meP && !meP.piece && !room.players.some((p) => p.piece === savedPiece) && !state.pieceTried) {
+    state.pieceTried = true;
+    emit('room:piece', { piece: savedPiece });
+  }
   if (room.state !== 'playing' && state.updateWaiting) { location.reload(); return; }
   if (room.view) queueView(room.view);
   else { if (state.shown) scene.reset(); state.view = null; state.shown = null; scene.setIdle(true); render(); }
@@ -254,17 +312,40 @@ async function route() {
 // ---------- animating game updates ----------
 // Each update is replayed in order: dice tumble, pawn hops along the path, money pops, banners, then the HUD.
 let queue = Promise.resolve();
-function queueView(v) { queue = queue.then(() => boardReady).then(() => applyView(v)).catch((e) => { console.error(e); state.animating = false; render(); }); }
+// Updates play in order with their animations. If they pile up (the phone slept, the tab was hidden),
+// stale ones are skipped and the latest is shown at once, so you're never minutes behind.
+let backlog = 0;
+let latestView = null;
+function queueView(v) {
+  latestView = v;
+  backlog += 1;
+  queue = queue.then(() => boardReady).then(() => {
+    backlog -= 1;
+    const behind = backlog > 2 || document.hidden;
+    if (behind && v !== latestView) return undefined;
+    return applyView(v, behind);
+  }).catch((e) => { console.error(e); state.animating = false; render(); });
+}
 
-async function applyView(v) {
+async function applyView(v, instant = false) {
   if (!v.board) v.board = state.board;
   let prev = state.shown;
+  if (instant && prev && prev.gameId === v.gameId) {
+    scene.hideTarget(true);
+    state.view = v;
+    state.animating = false; state.result = null; state.card = null;
+    scene.hideDice();
+    scene.sync(v, state.me, (id) => (state.room && state.room.names[id]) || 'Player', pieceOf);
+    v.players.forEach((p) => { state.money[p.id] = p.money; });
+    state.shown = v;
+    return render();
+  }
   if (prev && prev.gameId !== v.gameId) { scene.reset(); prev = null; state.card = null; state.money = {}; }
   state.view = v;
   const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
   if (!prev) {
     scene.setIdle(false);
-    scene.sync(v, state.me, nameOf);
+    scene.sync(v, state.me, nameOf, pieceOf);
     if (v.turn && v.turn.dice && v.turn.stage === 'rolled') scene.showDice(v.turn.dice, v.players.find((x) => x.id === v.turn.pid).pos);
     scene.overview();
     v.players.forEach((p) => { state.money[p.id] = p.money; });
@@ -284,6 +365,12 @@ async function applyView(v) {
     const stillJailed = v.turn.stage === 'end' && v.players.find((x) => x.id === v.turn.pid).jail > 0 && !v.turn.pending;
     state.result = { a, b, total: a + b, doubles: a === b, pid: v.turn.pid, kind: v.turn.pending ? v.turn.pending.kind : stillJailed ? 'jailed' : null, seq: v.rollSeq };
     sfx.reveal();
+    // show everyone where this roll lands: a marker with the player's piece and the number
+    if (v.turn.pending) {
+      const roller = v.players.find((x) => x.id === v.turn.pid);
+      const dest = v.turn.pending.kind === 'speeding' ? 8 : (roller.pos + v.turn.pending.total) % 32;
+      scene.showTarget(dest, roller.color, v.turn.pending.kind === 'speeding' ? '🚨' : String(v.turn.pending.total), TOKEN_EMOJI[kindOf(roller.id)]);
+    }
     if (!v.turn.pending) { const r = state.result; setTimeout(() => { if (state.result === r) { state.result = null; render(); } }, 2600); }
     state.animating = false;
   }
@@ -295,16 +382,31 @@ async function applyView(v) {
     scene.hideDice();
     const pid = v.trace.pid;
     const segs = v.trace.segs;
+    scene.setPayday(v.payday ?? 200);
     let hop = 0;
     for (let k = 0; k < segs.length; k++) {
       const seg = segs[k];
       const n = seg.walk || seg.back;
-      if (n) {
+      if (seg.walk && k > 0 && segs.slice(0, k).some((x) => x.card)) {
+        // a card sent the piece somewhere: one quick flight, not a hop across every space
+        sfx.card();
+        const passes = seg.from + seg.walk >= 32;
+        await scene.flyTo(pid, (seg.from + seg.walk) % 32, passes ? (v.payday ?? 200) : 0);
+      } else if (n) {
         await scene.walk(pid, seg.from, n, seg.walk ? 1 : -1, (step, total) => {
           sfx.hop(hop++);
           if (total - step > 0) scene.float(pid, String(total - step), '#ffe27a', 'count');
         });
-      } else if (seg.jump != null) { sfx.jail(); await scene.jump(pid, seg.jump); }
+      } else if (seg.jump != null) {
+        // BUSTED: you know instantly. Strobe, siren, cruisers, bars, and a helicopter to The Don Jail.
+        busted(pid);
+        sfx.siren(7);
+        await scene.arrest(pid, seg.jump, {
+          onBars: () => { sfx.bars(); sfx.cuffs(); },
+          onHeli: () => sfx.helicopter(4.8),
+          onLand: () => sfx.bars(),
+        });
+      }
       else if (seg.card) {
         // Stop on the Surprise space, show the card, and only then make the move it causes.
         const more = k < segs.length - 1;
@@ -323,6 +425,7 @@ async function applyView(v) {
         if (more) await scene.sleep(300);
       }
     }
+    scene.hideTarget();
     const p = v.players.find((x) => x.id === pid);
     if (p && segs.length && !segs[segs.length - 1].card) {
       sfx.land();
@@ -338,14 +441,14 @@ async function applyView(v) {
     const before = prev.players.find((x) => x.id === p.id);
     if (!before) continue;
     const passed = v.trace && v.moveSeq !== prev.moveSeq && v.trace.pid === p.id
-      ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * 200 : 0;
+      ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * (v.payday ?? 200) : 0;
     const delta = p.money - before.money - passed;
     if (delta) scene.float(p.id, `${delta > 0 ? '+' : '−'}${$m(Math.abs(delta))}`, delta > 0 ? '#3ecf8e' : '#ff6b6b');
     if (p.id === state.me && delta > 0) sfx.cash();
     if (p.id === state.me && delta < 0) sfx.pay();
   }
   const lastCash = prev.cash && prev.cash.length ? prev.cash[prev.cash.length - 1].n : 0;
-  (v.cash || []).filter((e) => e.n > lastCash).forEach(moneyPop);
+  (v.cash || []).filter((e) => e.n > lastCash).forEach((e) => { moneyPop(e); scene.cashFlow(e.from, e.to, e.amount); });
   const lastN = prev.log.length ? prev.log[prev.log.length - 1].n : 0;
   ribbonsFor(v.log.filter((l) => l.n > lastN));
   if (v.lastCard && (!prev.lastCard || v.lastCard.n !== prev.lastCard.n) && v.lastCard.n !== state.cardN) {
@@ -353,7 +456,7 @@ async function applyView(v) {
     state.card = c;
     setTimeout(() => { if (state.card === c) { state.card = null; render(); } }, 5000);
   }
-  scene.sync(v, state.me, nameOf);
+  scene.sync(v, state.me, nameOf, pieceOf);
   if (v.turn && prev.turn && v.turn.pid !== prev.turn.pid && !v.over) {
     await scene.sleep(700);
     if (scene.follow) scene.overview();
@@ -387,7 +490,9 @@ requestAnimationFrame(tickMoney);
 // ---------- rendering ----------
 const nameOf = (id) => (state.room && state.room.names[id]) || 'Player';
 const P = (id) => state.view && state.view.players.find((p) => p.id === id);
-const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return TOKEN_KINDS[Math.max(0, i) % TOKEN_KINDS.length]; };
+// each player's chosen piece (or a default by seat order)
+const pieceOf = (id) => { const rp = state.room && state.room.players.find((p) => p.id === id); return rp && rp.piece; };
+const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return pieceOf(id) || TOKEN_KINDS[Math.max(0, i) % 8]; };
 const btn = (label, payload, cls = '', extra = '') => `<button class="btn ${cls}" data-act='${esc(JSON.stringify(payload))}' ${extra}>${label}</button>`;
 const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🍁 Tycoon</span><span class="logo-main">THE 6IX</span></div>`;
 
@@ -426,7 +531,8 @@ function renderNamePrompt(code) {
 }
 
 function optionsHtml(r, isHost) {
-  return (r.game.options || []).map((o) => {
+  const shown = (r.game.options || []).filter((o) => !o.showIf || Object.entries(o.showIf).every(([k, val]) => String(r.options[k]) === String(val)));
+  return shown.map((o) => {
     if (o.type === 'text') {
       const val = r.options[o.key] || '';
       const count = val.split('\n').filter((l) => l.trim()).length;
@@ -458,12 +564,15 @@ function renderWaiting() {
       ${logo()}
       <div class="row" style="justify-content:center"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Invite link</button></div>
       <div class="section-title">TYCOONS (${n}/${r.maxPlayers})</div>
-      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.bot ? ` <span class="bot-tag">${p.bot.toUpperCase()} AI</span>` : ''}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
+      <div class="players-list">${r.players.map((p, i) => `<div class="lobby-player"><span class="tok">${TOKEN_EMOJI[p.piece || TOKEN_KINDS[i % 8]]}</span><b>${esc(p.name)}</b>${p.bot ? ` <span class="bot-tag">${p.bot.toUpperCase()} AI</span>` : ''}${p.id === state.me ? ' <span class="muted">(you)</span>' : ''}${p.id === r.hostId ? ' 👑' : ''}<span class="spacer"></span>
         ${p.connected ? '<span class="ready">READY</span>' : '<span class="muted small">offline</span>'}
         ${isHost && p.id !== state.me ? `<button class="btn tiny" data-cmd="kick" data-value="${p.id}">✕</button>` : ''}</div>`).join('')}</div>
       ${isHost && r.botsAllowed && r.players.length < r.maxPlayers ? `<div class="row bot-row"><span class="small muted">Short on friends?</span><div class="spacer"></div>
         <select id="bot-level"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
         <button class="btn small" data-cmd="add-bot">🤖 Add AI player</button></div>` : ''}
+      <div class="section-title">YOUR PIECE</div>
+      <div class="piece-pick">${TOKEN_KINDS.map((k) => { const owner = r.players.find((p) => p.piece === k); const mine = owner && owner.id === state.me;
+        return `<button class="piece ${mine ? 'on' : ''}" data-cmd="piece" data-value="${k}" ${owner && !mine ? `disabled title="${esc(owner.name)} has it"` : ''}><span>${TOKEN_EMOJI[k]}</span><small>${esc(TOKEN_NAMES[k])}</small></button>`; }).join('')}</div>
       <div class="stack">${optionsHtml(r, isHost)}</div>
       ${isHost ? `<label class="row small"><input type="checkbox" data-cmd="public" ${r.isPublic ? 'checked' : ''}> Listed publicly</label>
         <button class="btn gold big" data-cmd="start" ${n < 2 ? 'disabled' : ''}>▶ START GAME</button>
@@ -501,7 +610,8 @@ function topButtons() {
     ${v ? logo('mini') : `<button class="btn icon" data-cmd="leave" title="Leave">⬅</button>`}
     ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
     ${v && v.pot ? `<span class="chip">☕ ${$m(v.pot)}</span>` : ''}
-    ${v && v.overtime ? '<span class="chip overtime">⏱️ OVERTIME ×2</span>' : ''}
+    ${v && v.overtime ? `<span class="chip overtime">⏱️ OVERTIME ×${v.overtimeRent || 2}</span>` : ''}
+    ${v && !v.over && v.overtimeIn != null && v.overtimeIn <= 5 ? `<span class="chip warn-chip">⏱️ Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'}</span>` : ''}
     <div class="spacer"></div>
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
@@ -572,6 +682,7 @@ function actionDock(v) {
   const cur = P(t.pid);
   const sp = v.board[cur.pos];
   if (v.over) return '';
+  if (state.room && state.room.paused) return '<div class="dock"><div class="pill">⏸️ Paused by the admin. Hang tight…</div></div>';
   if (state.animating === 'roll') return `<div class="dock"><div class="pill">🎲 ${esc(nameOf(t.pid))} threw the dice…</div></div>`;
   if (state.animating) return `<div class="dock"><div class="pill">${TOKEN_EMOJI[kindOf(t.pid)]} ${esc(nameOf(t.pid))} is on the move…</div></div>`;
   const myDebt = v.debts.find((d) => d.pid === state.me);
@@ -774,6 +885,7 @@ function renderDrawerHtml() {
         <button class="btn small danger" data-cmd="leave">⬅ Leave</button></div>
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
       <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
+      ${v ? `<div class="small muted">Round ${v.round || 1}${v.overtime ? ' · ⏱️ OVERTIME is on' : v.overtimeIn != null ? ` · Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'} if nobody goes broke` : v.endsAt ? ' · Timed game (no overtime)' : ' · Overtime is off'}</div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
       <div class="section-title">GRAPHICS</div>${seg('gfx', [['high', '✨ High'], ['balanced', '⚖️ Balanced'], ['fast', '⚡ Fast']], scene.quality)}
       <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
@@ -913,6 +1025,7 @@ document.addEventListener('click', async (e) => {
     case 'gfx': scene.setQuality(val); renderDrawer(); break;
     case 'sound': sfx.toggle(); renderTopButtons(); break;
     case 'remove-player': if (confirm(`Remove ${nameOf(val)} from the game? Their streets go back to the bank.`)) call('room:kick', { id: val }); break;
+    case 'piece': localStorage.setItem('cf_piece', val); call('room:piece', { piece: val }); break;
     case 'add-bot': call('room:addBot', { level: (document.getElementById('bot-level') || {}).value || 'normal' }); break;
     case 'findme': scene.focusPlayer(state.me); break;
     case 'overview': scene.overview(); break;

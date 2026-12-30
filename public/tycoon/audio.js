@@ -54,7 +54,47 @@ function noise(dur, { vol = 0.3, at = 0, freq = 2000, q = 1, type = 'bandpass' }
   src.start(t);
 }
 
+// Recorded sounds (CC0, see sfx/CREDITS.md), loaded on first use.
+const samples = {};
+function sample(name) {
+  if (!samples[name]) {
+    samples[name] = fetch(`/tycoon/sfx/${name}.mp3`).then((r) => r.arrayBuffer()).then((b) => new Promise((res, rej) => ac().decodeAudioData(b, res, rej))).catch(() => null);
+  }
+  return samples[name];
+}
+async function playSample(name, { vol = 0.6, duration = 0, fadeIn = 0.2, fadeOut = 0.8 } = {}) {
+  const c = ac();
+  if (!c || muted) return null;
+  const buf = await sample(name);
+  if (!buf) return null;
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  const g = c.createGain();
+  const t = c.currentTime;
+  const len = duration || buf.duration;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + fadeIn);
+  g.gain.setValueAtTime(vol, t + Math.max(fadeIn, len - fadeOut));
+  g.gain.linearRampToValueAtTime(0.0001, t + len);
+  src.connect(g).connect(master);
+  src.start(t);
+  src.stop(t + len + 0.05);
+  return src;
+}
+
 export const sfx = {
+  preload() { sample('siren'); sample('helicopter'); },
+  siren(duration = 5) { return playSample('siren', { vol: 0.5, duration, fadeOut: 1.2 }); },
+  helicopter(duration = 4.5) { return playSample('helicopter', { vol: 0.7, duration, fadeIn: 1, fadeOut: 1.2 }); },
+  // cell bars slamming shut: a heavy, ringing metal hit
+  bars() {
+    [180, 403, 777, 1290, 2110].forEach((f, k) => tone(f, 1.3 - k * 0.15, { type: 'sine', vol: 0.14 / (k + 1) + 0.03 }));
+    noise(0.12, { vol: 0.5, freq: 1600, q: 1.2 });
+    tone(70, 0.5, { type: 'triangle', vol: 0.3, slide: -30 });
+  },
+  // handcuffs: two quick ratchet clicks
+  cuffs() { [0, 0.06, 0.12, 0.45, 0.51].forEach((at) => noise(0.018, { vol: 0.4, at, freq: 4200, q: 6 })); },
+  busted() { [880, 660].forEach((f, k) => tone(f, 0.35, { type: 'square', vol: 0.09, at: k * 0.18 })); },
   get muted() { return muted; },
   toggle() {
     muted = !muted;
