@@ -1085,7 +1085,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }
   function tilePose(i) {
     const t = tileInfo(i);
-    const out = new THREE.Vector3(t.x, 0, t.z).normalize();
+    const nt = t.corner ? tileInfo((i + 1) % 32) : t;
+    const out = new THREE.Vector3(...[[0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 0]][nt.side]);
     const portrait = camera.aspect < 0.9;
     // Behind and outside the piece, looking down the row ahead (the spaces you're about to land on),
     // not square-on from the side.
@@ -1892,6 +1893,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // Calm moments (waiting for a turn, nothing on the board moving but distant traffic) are drawn at 30 fps
   // instead of 60: half the graphics work for most of a game. Any movement goes straight back to full rate.
   let calmSkip = false;
+  let sanityAt = 0;
   let userActive = 0;
   const lastPos = new THREE.Vector3();
   const lastQuat = new THREE.Quaternion();
@@ -1978,6 +1980,19 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     for (const t of trucks) t.lights.forEach((l) => { l.visible = nightness > 0.2; });
     // shadows: every frame while pieces, dice or effects animate; otherwise 4x a second for the traffic
     if (now - flatScanAt > 1500) { flatScanAt = now; scanFlat(); }
+    // Follow camera sanity: when nothing is moving and you're not steering, it must be looking at the
+    // board and able to see whoever is playing. If not, glide back to their piece.
+    if (now - sanityAt > 500) {
+      sanityAt = now;
+      const act = [...pawns.values()].find((pw) => pw.active && pw.group.visible);
+      if (followOn() && !goal && !anims.length && !holding && act && !act.busy && now - userActive > 2500) {
+        const tg = controls.target;
+        const ndc = act.group.position.clone().setY(TILE_H + 0.3).project(camera);
+        const offBoard = Math.abs(tg.x) > 5.6 || Math.abs(tg.z) > 5.6;
+        const unseen = ndc.z > 1 || Math.abs(ndc.x) > 0.85 || ndc.y < -0.6 || ndc.y > 0.85;
+        if (offBoard || unseen) goal = tilePose(act.pos);
+      }
+    }
     const camMoved = lastPos.distanceToSquared(camera.position) > 1e-10 || Math.abs(lastQuat.dot(camera.quaternion)) < 0.999999999;
     lastPos.copy(camera.position);
     lastQuat.copy(camera.quaternion);
