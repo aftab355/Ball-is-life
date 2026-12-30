@@ -682,7 +682,7 @@ function topButtons() {
     <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">☰</button>
     ${v ? logo('mini') : `<button class="btn icon" data-cmd="leave" title="Leave">⬅</button>`}
     ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
-    ${v && v.pot ? `<span class="chip">☕ ${$m(v.pot)}</span>` : ''}
+    ${v && v.pot != null ? `<span class="chip pot-chip" title="Tims Run pot: land on Tims Run to scoop it">☕ ${$m(v.pot)}</span>` : ''}
     ${v && v.overtime ? `<span class="chip overtime">⏱️ OVERTIME ×${v.overtimeRent || 2}</span>` : ''}
     ${v && !v.over && v.overtimeIn != null && v.overtimeIn <= 5 ? `<span class="chip warn-chip">⏱️ Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'}</span>` : ''}
     <div class="spacer"></div>
