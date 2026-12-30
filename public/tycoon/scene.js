@@ -387,7 +387,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI * 0.41;
   controls.minDistance = 3;
-  controls.maxDistance = 52;
+  controls.maxDistance = 34;
   controls.enablePan = false;
 
   const hemi = new THREE.HemisphereLight('#cfeaff', '#7a6a4f', 0.85);
@@ -955,15 +955,34 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }
   // Pieces stand on the outer half of a tile so the street name stays readable.
   const OUT = [[0, 1], [-1, 0], [0, -1], [1, 0]];
+  // Where piece number `slot` of `count` stands on space i. Pieces are ~0.47 across, so a crowd is laid
+  // out on a grid on the outer half of the space (route tablets use the inner half) and shrunk to fit:
+  // pieces never intersect each other or the tablets.
+  const slotScale = (count) => (count >= 5 ? 0.68 : count >= 3 ? 0.8 : 1);
   function slotPos(i, slot, count) {
     const t = tileInfo(i);
-    const shift = t.corner ? 0 : 0.36;
-    const cx = t.x + OUT[t.side][0] * shift;
-    const cz = t.z + OUT[t.side][1] * shift;
-    if (count <= 1) return new THREE.Vector3(cx, TILE_H, cz);
-    const ang = (slot / count) * Math.PI * 2 + Math.PI / 4;
-    const r = t.corner ? 0.4 : 0.24;
-    return new THREE.Vector3(cx + Math.cos(ang) * r, TILE_H, cz + Math.sin(ang) * r * (t.corner ? 1 : 0.6));
+    const [ox, oz] = OUT[t.side];
+    const [tx, tz] = [-oz, ox];
+    const at = (lat, rad) => new THREE.Vector3(t.x + tx * lat + ox * rad, TILE_H, t.z + tz * lat + oz * rad);
+    if (t.corner) {
+      if (count <= 1) return at(0, 0);
+      const r = count >= 5 ? 0.46 : 0.4;
+      const ang = (slot / count) * Math.PI * 2 + Math.PI / 4;
+      return at(Math.cos(ang) * r, Math.sin(ang) * r);
+    }
+    if (count <= 1) return at(0, 0.36);
+    if (count === 2) return at(slot ? 0.25 : -0.25, 0.36);
+    if (count <= 4) return at(slot % 2 ? 0.24 : -0.24, slot < 2 ? 0.5 : 0.12);
+    const col = slot % 3;
+    return at((col - 1) * 0.32, slot < 3 ? 0.52 : 0.14);
+  }
+  function fadeTag(pw, on) {
+    const mat = pw.label.material;
+    if (pw.tagOn === on) return;
+    pw.tagOn = on;
+    if (on) pw.label.visible = true;
+    const from = mat.opacity;
+    animate(260, (e) => { mat.opacity = from + ((on ? 1 : 0) - from) * e; }).then(() => { if (!pw.tagOn) pw.label.visible = false; });
   }
   function layoutPawns(players) {
     const byTile = {};
@@ -975,11 +994,18 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (pw.busy || p.bankrupt) continue;
       const list = byTile[p.pos];
       const target = slotPos(p.pos, list.indexOf(p.id), list.length);
-      // pieces sharing a space: stack their name tags at different heights so they don't overlap
-      if (pw.label) pw.label.position.y = 0.95 + list.indexOf(p.id) * 0.22;
+      // pieces sharing a space: the visible tags stack with room to breathe; a tag fades in or out
+      if (pw.label) {
+        const shown = list.filter((id) => { const q = pawns.get(id); return q && q.showTag; });
+        const k = Math.max(0, shown.indexOf(p.id));
+        pw.label.position.y = (0.95 + k * 0.3) / (pw.group.scale.x || 1);
+        fadeTag(pw, !!pw.showTag);
+      }
       pw.pos = p.pos;
       const from = pw.group.position.clone();
-      if (from.distanceTo(target) > 0.01) animate(280, (e) => pw.group.position.lerpVectors(from, target, e));
+      const fromS = pw.group.scale.x;
+      const toS = slotScale(list.length);
+      if (from.distanceTo(target) > 0.01 || Math.abs(fromS - toS) > 0.01) animate(320, (e) => { pw.group.position.lerpVectors(from, target, e); pw.group.scale.setScalar(fromS + (toS - fromS) * e); }, easeInOutSine);
       pw.group.rotation.y = tileInfo(p.pos).rot;
     }
   }
@@ -1031,6 +1057,18 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const overview = () => { goal = camMode === 'top' ? topPose() : overviewPose(); };
   const followOn = () => camMode === 'follow';
   const focusTile = (i, force) => { if (followOn() || force) goal = tilePose(i); };
+  // A decision card (buy or auction) sits in the middle of the screen: aim nearer, a touch higher, so the
+  // space you landed on (and your piece) shows above the card instead of behind it.
+  const frameForCard = (i) => {
+    if (!followOn()) return;
+    const p = tilePose(i);
+    const t = tileInfo(i);
+    const out = new THREE.Vector3(t.x, 0, t.z).normalize();
+    const portrait = camera.aspect < 0.9;
+    p.target.addScaledVector(out, portrait ? 2.1 : 1.35).setY(0.1);
+    p.pos.addScaledVector(out, portrait ? 0.6 : 0.5).setY(p.pos.y + (portrait ? 0.6 : 0.5));
+    goal = p;
+  };
   // The dice are thrown where the player is (like the real thing), not in the middle of the board.
   const sideNormal = (t) => (t.corner ? new THREE.Vector3(t.x, 0, t.z).normalize() : new THREE.Vector3(...[[0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 0]][t.side]));
   let throwFrom = 0;
@@ -1066,12 +1104,15 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const tanA = new THREE.Vector3(-outA.z, 0, outA.x);
     HAND[0].set(a.x, 0, a.z).addScaledVector(outA, 1.5).addScaledVector(tanA, -0.25).setY(1.5);
     HAND[1].set(a.x, 0, a.z).addScaledVector(outA, 1.55).addScaledVector(tanA, 0.2).setY(1.62);
-    const b = tileInfo((i + 1) % 32);
+    const taken = (j) => [...pawns.values()].some((pw) => pw.group.visible && pw.pos === j);
+    let land = (i + 1) % 32;
+    for (let k = 1; k <= 3; k++) if (!taken((i + k) % 32)) { land = (i + k) % 32; break; }
+    const b = tileInfo(land);
     const outB = sideNormal(b);
     const tanB = new THREE.Vector3(-outB.z, 0, outB.x);
-    const spread = b.corner ? 0.36 : 0.25;
-    DICE_REST[0].set(b.x, 0, b.z).addScaledVector(tanB, -spread).addScaledVector(outB, rand(-0.2, 0.05)).setY(TILE_H + 0.23);
-    DICE_REST[1].set(b.x, 0, b.z).addScaledVector(tanB, spread).addScaledVector(outB, rand(0.05, 0.3)).setY(TILE_H + 0.23);
+    const spread = b.corner ? 0.34 : 0.255;
+    DICE_REST[0].set(b.x, 0, b.z).addScaledVector(tanB, -spread).addScaledVector(outB, rand(0.04, 0.14)).setY(TILE_H + 0.23);
+    DICE_REST[1].set(b.x, 0, b.z).addScaledVector(tanB, spread).addScaledVector(outB, rand(0.16, 0.3)).setY(TILE_H + 0.23);
   }
   placeDiceFor(0);
   let holding = false;
@@ -1125,6 +1166,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const easeInOutSine = (x) => -(Math.cos(Math.PI * x) - 1) / 2;
   const up = new THREE.Vector3(0, 1, 0);
   function hopTo(pw, i, dur = 340, height = 0.42, final = false) {
+    if (pw.group.scale.x !== 1) { const s0 = pw.group.scale.x; animate(Math.min(dur, 260), (e) => pw.group.scale.setScalar(s0 + (1 - s0) * e)); }
     const from = pw.group.position.clone();
     const to = slotPos(i, 0, 1);
     const fromRot = pw.group.rotation.y;
@@ -1781,7 +1823,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     // never let the camera dip into the board, the buildings or under the road, whatever moved it
     controls.target.y = Math.min(2.5, Math.max(0, controls.target.y));
     const overBoard = Math.abs(camera.position.x) < 7.6 && Math.abs(camera.position.z) < 7.6;
-    const floor = overBoard ? 1.7 : 1.2;
+    // past the road the houses and towers begin: the further out, the higher the camera must be
+    const reach = Math.max(Math.abs(camera.position.x), Math.abs(camera.position.z));
+    const floor = overBoard ? 1.7 : Math.min(9, 1.2 + Math.max(0, reach - 7.6) * 1.45);
     if (camera.position.y < floor) camera.position.y = floor;
     if (camera.position.distanceTo(controls.target) < 2.2) camera.position.copy(controls.target).addScaledVector(camera.position.clone().sub(controls.target).normalize(), 2.2).setY(Math.max(floor, camera.position.y));
     updateFloats(now);
@@ -1975,7 +2019,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
         setOwner(i, o ? { id: o.id, color: o.color, name: nameOf(o.id), emoji: TOKEN_EMOJI[kindFor(o.id, idx)] } : null, !!v.mortgaged[i]);
         if (sp.type === 'prop') setBuildings(i, v.houses[i] || 0, o ? o.color : '#888');
       });
-      for (const [id, pw] of pawns) pw.active = !v.over && v.turn && v.turn.pid === id;
+      for (const [id, pw] of pawns) {
+        pw.active = !v.over && v.turn && v.turn.pid === id;
+        // name tags only for whoever is playing and for you: the coloured bases and the player bar say the rest
+        pw.showTag = pw.active || id === meId;
+      }
       layoutPawns(v.players);
     },
     hideDice,
@@ -1983,6 +2031,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     showTarget,
     hideTarget,
     passStep,
+    frameForCard,
     cashFlow,
     flyTo,
     arrest,

@@ -448,6 +448,8 @@ function createApp(opts = {}) {
 
   // ---------- sockets ----------
   io.on('connection', (socket) => {
+    // round-trip check for the connection-quality indicator
+    socket.on('net:ping', (cb) => { if (typeof cb === 'function') cb(Date.now()); });
     // Identify returning players as they connect (token sent with the connection), so actions that
     // were queued while offline are accepted on reconnect, before 'hello' is even processed.
     const auth = socket.handshake.auth || {};

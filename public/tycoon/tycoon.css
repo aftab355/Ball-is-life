@@ -222,7 +222,7 @@ input:focus, select:focus { border-color: var(--gold2); }
 .chip.overtime { background: #e5484d; color: #fff; }
 .chip.warn-chip { background: #d2650f; color: #fff; }
 
-.pcard { cursor: pointer; }
+.pcard { cursor: pointer; transition: transform .4s cubic-bezier(.2,1.35,.4,1), box-shadow .4s ease, border-color .4s ease, opacity .4s ease, filter .4s ease; }
 .menu-quick { margin-bottom: 4px; }
 .big-money { font-size: 22px; }
 
@@ -427,3 +427,53 @@ input:focus, select:focus { border-color: var(--gold2); }
 }
 #popstack .result-card { animation-name: resultPopStack; }
 @keyframes resultPopStack { from { opacity: 0; transform: scale(.3) rotate(-10deg); } to { opacity: 1; transform: none; } }
+
+/* Moments: one card at a time, entering and leaving smoothly; a repeat counts up with a little bump. */
+#ribbon .moment { --rot: 0deg; }
+#ribbon .ribbon-inner.moment { --rot: -2deg; opacity: 1; transform: rotate(var(--rot)); }
+#ribbon .moment { animation: mIn .45s cubic-bezier(.2,1.35,.4,1) both; }
+#ribbon .moment.bump { animation: mBump .34s cubic-bezier(.2,1.6,.4,1) both; }
+#ribbon .moment.out { animation: mOut .24s ease-in both; }
+@keyframes mIn { from { opacity: 0; transform: translateY(18px) scale(.6) rotate(calc(var(--rot) * 3)); } to { opacity: 1; transform: rotate(var(--rot)); } }
+@keyframes mBump { from { transform: scale(1.1) rotate(var(--rot)); } to { transform: rotate(var(--rot)); } }
+@keyframes mOut { from { opacity: 1; transform: rotate(var(--rot)); } to { opacity: 0; transform: translateY(-16px) scale(.94) rotate(var(--rot)); } }
+.m-count { display: inline-block; margin-left: 10px; padding: 0 10px; border-radius: 999px; background: rgba(0,0,0,.28); font-size: .62em; vertical-align: middle; letter-spacing: 0; }
+.money-pop .m-count { background: rgba(31,36,64,.12); color: inherit; font-size: 12px; padding: 1px 8px; }
+.m-amt { display: inline-block; margin-top: 6px; padding: 2px 16px; border-radius: 999px; background: rgba(255,255,255,.94); font-weight: 800; font-size: 24px; line-height: 1.25; box-shadow: 0 2px 0 rgba(0,0,0,.15); }
+.m-amt.loss { color: #e03131; }
+.m-amt.gain { color: #12a150; }
+@media (max-width: 760px), (max-height: 560px) { .m-amt { font-size: 19px; margin-top: 4px; } }
+
+/* Connection: signal bars in the top bar, a badge on a player who dropped, and buttons that show they're sending. */
+.net-sig { pointer-events: auto; display: inline-flex; align-items: flex-end; justify-content: center; gap: 3px; width: 44px; height: 44px; padding-bottom: 13px; box-sizing: border-box; border-radius: 50%; cursor: help;
+  background: linear-gradient(180deg, rgba(40,52,100,.92), rgba(22,30,66,.92)); box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+.net-sig i { width: 5px; border-radius: 2px; background: rgba(255,255,255,.2); transition: background .3s; }
+.net-sig i:nth-child(1) { height: 6px; } .net-sig i:nth-child(2) { height: 11px; } .net-sig i:nth-child(3) { height: 16px; }
+.net-sig.good i.on { background: #3ecf8e; }
+.net-sig.ok i.on { background: #ffc94d; }
+.net-sig.bad i.on { background: #ff6b6b; }
+.net-sig.off { animation: netBlink 1.2s ease-in-out infinite; }
+@keyframes netBlink { 50% { opacity: .35; } }
+.pcard.offline .avatar { filter: grayscale(1) brightness(.75); }
+.pcard.offline .pinfo { opacity: .7; }
+.off-tag { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: #5a6380; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .06em; white-space: nowrap; animation: netBlink 1.6s ease-in-out infinite; }
+.btn.sending { pointer-events: none; }
+.btn.sending.slow { position: relative; color: transparent !important; }
+.btn.sending.slow::after { content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,.45); border-top-color: #fff; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 760px), (max-height: 560px) { .net-sig { width: 36px; height: 36px; padding-bottom: 10px; gap: 2px; } .net-sig i { width: 4px; } }
+
+/* Short landscape screens (phones held sideways): the street card goes two-column so it fits without
+   scrolling, rents on the left, owner, actions and notes on the right. Titles keep their size. */
+@media (max-height: 560px) and (orientation: landscape) {
+  .modal.deed { width: min(680px, 94vw); max-height: 94vh; }
+  .modal.deed .deed-body { display: grid; grid-template-columns: 1.1fr 1fr; column-gap: 18px; row-gap: 8px; align-items: start; }
+  .modal.deed .deed-table { grid-column: 1; grid-row: 1 / span 6; }
+  .modal.deed .deed-body > :not(.deed-table) { grid-column: 2; }
+  .modal.deed .deed-head { padding: 8px 14px 10px; }
+  .modal.deed .deed-body { padding: 8px 16px 12px; }
+  .modal.deed .deed-table td { padding: 2px 4px; font-size: 13px; }
+  .modal.deed .deed-table tr.note td { font-size: 11px; line-height: 1.25; }
+}

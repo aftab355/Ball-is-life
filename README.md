@@ -63,6 +63,8 @@ Create `server/games/<id>.js` that exports `{ id, name, emoji, description, minP
 - **Cards for one game:** in the lobby, the host types extra cards, one per line, as `card text | effect`. Effects: `+50`, `-50`, `each +20` (every player pays you), `each -20` (you pay every player), `jail`, `back 3`, `go Eaton Centre`. A card with no effect uses a `$` amount from its text, or is just a message. Choose "Only your own cards" to play with a custom deck (5 or more cards). The host's cards are remembered on their device.
 - **House rules in the lobby:** game length, starting cash, double Payday, rent in jail, auctions, building supply, the Tims Run pot, and Overtime for knockout games: after 10/15/25/40 rounds with nobody going broke, rents go ×1.5/×2/×3 and Payday closes, halves or keeps paying $200 (your choice). A chip counts down the last 5 rounds; switch it off to play until someone goes bankrupt.
 - **Pieces:** everyone picks their piece in the lobby (each once per game), including "Chrome Aftab", a mirror-chrome bust. The choice is remembered on that device.
+- **One thing at a time:** what just happened is told on one card at a time (a banner and the money it moved are one card; a burst like three houses is one card with a count). Cards wait while you're using a street card or menu, and hurry along when someone throws. Decision cards are framed so the street you landed on stays in view.
+- **Connection you can see:** signal bars in the top bar (tap for the round-trip time), a RECONNECTING badge on any player who drops, and buttons that show they're sending.
 
 ## Admin mode
 

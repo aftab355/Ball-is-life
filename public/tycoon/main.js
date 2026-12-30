@@ -52,22 +52,7 @@ const boardReady = new Promise((r) => { boardReadyResolve = r; });
 scene.setIdle(true);
 scene.setTime(localStorage.getItem('cf_time') || 'day');
 
-// ---------- announcement ribbons ----------
-const ribbonQueue = [];
-let ribbonBusy = false;
-function ribbon(title, sub, color) {
-  ribbonQueue.push({ title, sub, color });
-  if (ribbonQueue.length > 3) ribbonQueue.splice(0, ribbonQueue.length - 3);
-  if (!ribbonBusy) nextRibbon();
-}
-function nextRibbon() {
-  const r = ribbonQueue.shift();
-  if (!r) { ribbonBusy = false; $ribbon.innerHTML = ''; return; }
-  ribbonBusy = true;
-  $ribbon.innerHTML = `<div class="ribbon-inner" style="--rc:${r.color}"><div class="ribbon-title">${esc(r.title)}</div>${r.sub ? `<div class="ribbon-sub">${esc(r.sub)}</div>` : ''}</div>`;
-  $ribbon.classList.remove('show'); void $ribbon.offsetWidth; $ribbon.classList.add('show');
-  setTimeout(nextRibbon, 1900);
-}
+// (ribbon(), moneyPop() and the moments director live further down, after the pop-up column.)
 // Turn new log lines into big moments.
 // ---------- BUSTED! ----------
 function busted(pid) {
@@ -76,7 +61,7 @@ function busted(pid) {
   el.className = 'strobe';
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 2600);
-  ribbon('🚨 BUSTED!', me ? 'You\'re going to The Don Jail!' : `${nameOf(pid)} is going to The Don Jail!`, '#e5484d');
+  ribbon('🚨 BUSTED!', me ? 'You\'re going to The Don Jail!' : `${nameOf(pid)} is going to The Don Jail!`, '#e5484d', { now: true });
   sfx.busted();
   if (me && navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 500]);
 }
@@ -92,49 +77,121 @@ $popstack.appendChild(document.getElementById('ribbon'));
 const $money = document.createElement('div');
 $money.id = 'moneypop';
 $popstack.appendChild($money);
-const moneyQueue = [];
-let moneyBusy = false;
-function moneyPop(e) {
-  moneyQueue.push(e);
-  if (moneyQueue.length > 4) moneyQueue.splice(0, moneyQueue.length - 4);
-  if (!moneyBusy) nextMoney();
-}
-function nextMoney() {
-  const e = moneyQueue.shift();
-  if (!e) { moneyBusy = false; $money.innerHTML = ''; return; }
-  moneyBusy = true;
-  const dur = moneyQueue.length ? 1800 : 2600;
+// ---------- moments: what just happened, told one thing at a time in one place ----------
+// Premium-feel rules: one card at a time; a banner and the money it moved are ONE card; a burst of the
+// same thing (three houses in a row) is one card with a count; the queue speeds up when it grows or
+// someone throws the dice; and it waits while you're using a card or menu, so it never covers it.
+const momentQ = [];
+let momentCur = null;
+const overlayOpen = () => state.selected != null || !!state.tradeWith || !!state.cardPause;
+function moneyOf(e) {
   const mine = e.from === state.me || e.to === state.me;
-  // Red when money leaves the person named first (you, or whoever paid); green when it arrives.
   const cls = e.from === state.me ? 'loss' : e.to === state.me ? 'gain' : e.from ? 'loss' : 'gain';
-  const why = e.why.replace(/^(a|the) /, '');
   const label = e.from === state.me ? (e.to ? `You paid ${nameOf(e.to)}` : 'You paid')
     : e.to === state.me ? (e.from ? `${nameOf(e.from)} paid you` : 'You collected')
       : e.from ? `${nameOf(e.from)} paid${e.to ? ` ${nameOf(e.to)}` : ''}` : `${nameOf(e.to)} collected`;
-  $money.innerHTML = `<div class="money-pop ${cls} ${mine ? '' : 'other'}" style="--d:${dur}ms">
-    <div class="mp-icon">${e.icon || '💵'}</div><div class="mp-body"><div class="mp-label">${esc(label)}</div>
-    <div class="mp-amount">${cls === 'loss' ? '−' : '+'}${$m(e.amount)}</div>
-    <div class="mp-why">${esc(why.charAt(0).toUpperCase() + why.slice(1))}</div></div></div>`;
-  setTimeout(nextMoney, dur);
+  const why = e.why.replace(/^(a|the) /, '');
+  return { amount: e.amount, cls, label, mine, why: why.charAt(0).toUpperCase() + why.slice(1), icon: e.icon || '💵' };
 }
-
-function ribbonsFor(entries) {
-  const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
-  const picks = [];
-  for (const { text } of entries) {
-    if (text.startsWith('🏠')) picks.push(['SOLD!', strip(text), '#18b46b']);
-    else if (text.startsWith('🔨 Sold!')) picks.push(['GOING, GOING, GONE!', strip(text).replace('Sold! ', ''), '#ff9f1c']);
-    else if (text.startsWith('🔨') && text.includes('auction')) picks.push(['AUCTION!', strip(text), '#ff9f1c']);
-    else if (text.startsWith('💸') && text.includes('rent')) picks.push(['RENT PAID', strip(text), '#ef233c']);
-    else if (text.startsWith('🏗️')) picks.push(['NEW BUILDING!', strip(text), '#06d6a0']);
-    else if (text.startsWith('☕')) picks.push(['JACKPOT!', strip(text), '#ffb703']);
-    else if (text.startsWith('⏱️')) picks.push(['OVERTIME!', strip(text).replace(/^OVERTIME! Nobody has gone broke in a long time: /, ''), '#e5484d']);
-    else if (text.startsWith('💀')) picks.push(['BANKRUPT!', strip(text), '#6b7280']);
-    else if (text.startsWith('🤝')) picks.push(['DEAL!', strip(text), '#8f6bff']);
-    else if (text.startsWith('🏆')) picks.push(['WINNER!', strip(text), '#ffb703']);
+function momentHtml(m) {
+  const n = m.count > 1 ? `<span class="m-count">×${m.count}</span>` : '';
+  if (m.title) {
+    const amt = m.money ? `<div class="m-amt ${m.money.cls}">${m.money.cls === 'loss' ? '−' : '+'}${$m(m.money.amount)}</div>` : '';
+    return `<div class="ribbon-inner moment" style="--rc:${m.color}"><div class="ribbon-title">${esc(m.title)}${n}</div>${m.sub ? `<div class="ribbon-sub">${esc(m.sub)}</div>` : ''}${amt}</div>`;
   }
-  const SOUND = { 'SOLD!': 'cash', 'GOING, GOING, GONE!': 'gavel', 'AUCTION!': 'gavel', 'BUSTED!': 'jail', 'NEW BUILDING!': 'build', 'JACKPOT!': 'fanfare', 'WINNER!': 'fanfare', 'DEAL!': 'cash', 'DOUBLES!': 'reveal' };
-  picks.slice(-3).forEach(([t, s, c], k) => { ribbon(t, s, c); if (SOUND[t]) setTimeout(() => sfx[SOUND[t]](), k * 1900); });
+  const mo = m.money;
+  return `<div class="money-pop moment ${mo.cls} ${mo.mine ? '' : 'other'}">
+    <div class="mp-icon">${mo.icon}</div><div class="mp-body"><div class="mp-label">${esc(mo.label)}${n}</div>
+    <div class="mp-amount">${mo.cls === 'loss' ? '−' : '+'}${$m(mo.amount)}</div>
+    <div class="mp-why">${esc(mo.why)}</div></div></div>`;
+}
+const holdFor = () => (momentQ.length >= 3 ? 950 : momentQ.length >= 1 ? 1350 : m0Hold());
+const m0Hold = () => 2000;
+function moment(m) {
+  m.count = m.count || 1;
+  // same thing again while it's still on screen: count it up instead of queueing another card
+  if (m.key && momentCur && momentCur.m.key === m.key && !momentCur.leaving) {
+    mergeInto(momentCur.m, m);
+    $ribbon.firstElementChild.outerHTML = momentHtml(momentCur.m);
+    $ribbon.firstElementChild.classList.add('bump');
+    holdMoment(1400);
+    return;
+  }
+  const same = m.key && momentQ.find((x) => x.key === m.key);
+  if (same) { mergeInto(same, m); return; }
+  if (m.now) { momentQ.unshift(m); hurryMoments(); } else momentQ.push(m);
+  // never let a backlog build: drop the least important waiting cards first
+  while (momentQ.length > 5) { const k = momentQ.findIndex((x) => x.low || !x.money); momentQ.splice(k >= 0 ? k : 0, 1); }
+  if (!momentCur) nextMoment();
+}
+function mergeInto(a, b) {
+  a.count += b.count;
+  if (a.money && b.money && a.money.cls === b.money.cls) a.money.amount += b.money.amount;
+  if (b.sub) a.sub = a.countSub ? a.countSub(a.count) : b.sub;
+}
+function holdMoment(ms) {
+  if (!momentCur) return;
+  clearTimeout(momentCur.timer);
+  momentCur.timer = setTimeout(leaveMoment, ms);
+}
+function leaveMoment() {
+  if (!momentCur) return;
+  momentCur.leaving = true;
+  const el = $ribbon.firstElementChild;
+  if (el) el.classList.add('out');
+  setTimeout(() => { momentCur = null; $ribbon.innerHTML = ''; nextMoment(); }, 240);
+}
+function nextMoment() {
+  if (momentCur) return;
+  if (!momentQ.length) return;
+  // wait while a card or menu is open (it's what you're looking at); the money counters still update
+  if (overlayOpen()) { setTimeout(nextMoment, 300); return; }
+  const m = momentQ.shift();
+  if (m.low && momentQ.length) { nextMoment(); return; }
+  momentCur = { m, leaving: false, timer: null };
+  $ribbon.innerHTML = momentHtml(m);
+  if (m.sound) sfx[m.sound]?.();
+  holdMoment(holdFor());
+}
+// A new throw: whatever is being told wraps up quickly so the dice have the stage.
+function hurryMoments() {
+  momentQ.forEach((x) => { x.low = x.low || !x.money; });
+  if (momentCur && !momentCur.leaving) holdMoment(250);
+}
+function ribbon(title, sub, color, extra = {}) { moment({ title, sub, color, ...extra }); }
+function moneyPop(e) { const mo = moneyOf(e); moment({ money: mo, key: `cash|${e.why.split(' ')[0]}|${e.from}|${e.to}` }); }
+
+// Log lines that deserve a card, and the money each one moved: told together, once.
+const PICKS = [
+  [(t) => t.startsWith('🏠'), 'SOLD!', '#18b46b', /^buying /, 'cash'],
+  [(t) => t.startsWith('🔨 Sold!'), 'GOING, GOING, GONE!', '#ff9f1c', /^winning /, 'gavel'],
+  [(t) => t.startsWith('🔨') && t.includes('auction'), 'AUCTION!', '#ff9f1c', null, 'gavel'],
+  [(t) => t.startsWith('💸') && t.includes('rent'), 'RENT PAID', '#ef233c', /rent/, null],
+  [(t) => t.startsWith('🏗️'), 'NEW BUILDING!', '#06d6a0', /^building on /, 'build'],
+  [(t) => t.startsWith('☕'), 'JACKPOT!', '#ffb703', /Tims Run pot/, 'fanfare'],
+  [(t) => t.startsWith('⏱️'), 'OVERTIME!', '#e5484d', null, null],
+  [(t) => t.startsWith('💀'), 'BANKRUPT!', '#6b7280', null, null],
+  [(t) => t.startsWith('🤝'), 'DEAL!', '#8f6bff', /^a trade$/, 'cash'],
+  [(t) => t.startsWith('🏆'), 'WINNER!', '#ffb703', null, 'fanfare'],
+];
+function momentsFor(entries, cash) {
+  const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
+  const used = new Set();
+  for (const { text } of entries) {
+    const pick = PICKS.find(([test]) => test(text));
+    if (!pick) continue;
+    const [, title, color, re, sound] = pick;
+    let sub = strip(text).replace(/^Sold! /, '').replace(/^OVERTIME! Nobody has gone broke in a long time: /, '');
+    const e = re && cash.find((c) => !used.has(c) && re.test(c.why));
+    if (title === 'DEAL!') cash.filter((c) => c.why === 'a trade').forEach((c) => used.add(c));
+    if (e) used.add(e);
+    const pid = e ? e.from || e.to : null;
+    const m = { title, sub, color, sound, money: e && title !== 'DEAL!' ? moneyOf(e) : null };
+    if (title === 'NEW BUILDING!' && pid) { m.key = `build|${pid}`; m.countSub = (n) => `${nameOf(pid)} put up ${n} buildings`; }
+    if (title === 'SOLD!' && pid) m.key = `sold|${pid}`;
+    moment(m);
+  }
+  cash.filter((c) => !used.has(c)).forEach(moneyPop);
 }
 
 // ---------- socket ----------
@@ -359,6 +416,7 @@ async function applyView(v, instant = false) {
   }
   // 1) The throw: dice fly with the thrower's power, then the result card pops up.
   if (v.rollSeq !== prev.rollSeq && v.turn && v.turn.dice) {
+    hurryMoments();
     state.animating = 'roll';
     state.result = null;
     render();
@@ -380,6 +438,7 @@ async function applyView(v, instant = false) {
     state.animating = false;
   }
   // 2) GO pressed: the piece hops space by space with a countdown, then lands.
+  let landing = null;
   if (v.moveSeq !== prev.moveSeq && v.trace && v.trace.seq === v.moveSeq) {
     state.animating = 'move';
     state.result = null;
@@ -439,7 +498,7 @@ async function applyView(v, instant = false) {
       const sp = v.board[p.pos];
       const owner = v.owner[p.pos];
       const sub = sp.price ? (owner ? (owner === pid ? 'Your own street' : `Owned by ${nameOf(owner)}`) : `For sale · ${$m(sp.price)}`) : '';
-      ribbon(sp.name.toUpperCase(), sub, sp.color || '#5b6af5');
+      landing = { pid, title: sp.name.toUpperCase(), sub, color: sp.color || '#5b6af5', forSaleMine: pid === state.me && sp.price && !owner };
     }
     state.animating = false;
   }
@@ -454,9 +513,12 @@ async function applyView(v, instant = false) {
     if (p.id === state.me && delta < 0) sfx.pay();
   }
   const lastCash = prev.cash && prev.cash.length ? prev.cash[prev.cash.length - 1].n : 0;
-  (v.cash || []).filter((e) => e.n > lastCash).forEach((e) => { moneyPop(e); scene.cashFlow(e.from, e.to, e.amount); });
+  const cashNew = (v.cash || []).filter((e) => e.n > lastCash);
+  cashNew.forEach((e) => scene.cashFlow(e.from, e.to, e.amount));
   const lastN = prev.log.length ? prev.log[prev.log.length - 1].n : 0;
-  ribbonsFor(v.log.filter((l) => l.n > lastN));
+  // where you landed only gets its own card when nothing else tells the story (rent, tax, your buy card)
+  if (landing && !landing.forSaleMine && !cashNew.some((e) => e.from === landing.pid)) ribbon(landing.title, landing.sub, landing.color);
+  momentsFor(v.log.filter((l) => l.n > lastN), cashNew);
   if (v.lastCard && (!prev.lastCard || v.lastCard.n !== prev.lastCard.n) && v.lastCard.n !== state.cardN) {
     const c = v.lastCard;
     state.card = c;
@@ -467,8 +529,13 @@ async function applyView(v, instant = false) {
     await scene.sleep(700);
     if (scene.follow) scene.overview();
     const nextP = v.players.find((x) => x.id === v.turn.pid);
-    if (v.turn.pid === state.me) { ribbon('YOUR TURN!', 'Hold ROLL to power up your throw', nextP.color); sfx.fanfare(); }
-    else ribbon(`${nameOf(v.turn.pid).toUpperCase()}'S TURN`, 'Wait for them to roll', nextP.color);
+    if (v.turn.pid === state.me) ribbon('YOUR TURN!', 'Hold ROLL to power up your throw', nextP.color, { key: 'turn', sound: 'fanfare' });
+    else ribbon(`${nameOf(v.turn.pid).toUpperCase()}'S TURN`, 'Wait for them to roll', nextP.color, { key: 'turn', low: true });
+  }
+  // your buy/auction decision: frame the street above the card so it isn't hidden behind it
+  if (v.turn && v.turn.pid === state.me && v.turn.stage === 'buy' && !(prev.turn && prev.turn.stage === 'buy')) {
+    const meP = v.players.find((x) => x.id === state.me);
+    if (meP) scene.frameForCard(meP.pos);
   }
   state.shown = v;
   render();
@@ -619,10 +686,35 @@ function topButtons() {
     ${v && v.overtime ? `<span class="chip overtime">⏱️ OVERTIME ×${v.overtimeRent || 2}</span>` : ''}
     ${v && !v.over && v.overtimeIn != null && v.overtimeIn <= 5 ? `<span class="chip warn-chip">⏱️ Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'}</span>` : ''}
     <div class="spacer"></div>
+    ${netSignal()}
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>`;
 }
+// Connection quality: bars and a colour, with the round-trip time on hover/tap.
+const net = { rtt: null, state: 'off' };
+function netSignal() {
+  const bars = net.state === 'good' ? 3 : net.state === 'ok' ? 2 : net.state === 'bad' ? 1 : 0;
+  const tip = net.state === 'off' ? 'Offline: reconnecting…' : `Connected · ${net.rtt} ms`;
+  return `<span class="net-sig ${net.state}" id="netsig" title="${tip}" aria-label="${tip}">${[1, 2, 3].map((k) => `<i class="${k <= bars ? 'on' : ''}"></i>`).join('')}</span>`;
+}
+function setNet(stateName, rtt) {
+  net.state = stateName; net.rtt = rtt;
+  const el = document.getElementById('netsig');
+  if (el) el.outerHTML = netSignal();
+}
+async function pingNet() {
+  if (!socket.connected) { setNet('off', null); return; }
+  const t0 = performance.now();
+  socket.timeout(4000).emit('net:ping', (err) => {
+    if (err) { setNet('bad', 4000); return; }
+    const rtt = Math.round(performance.now() - t0);
+    setNet(rtt < 160 ? 'good' : rtt < 450 ? 'ok' : 'bad', rtt);
+  });
+}
+setInterval(pingNet, 5000);
+socket.on('connect', () => setTimeout(pingNet, 300));
+socket.on('disconnect', () => setNet('off', null));
 function renderTopButtons() { if (patch('top', topButtons())) return; const tb = document.querySelector('.topbar'); if (tb) tb.outerHTML = topButtons(); }
 
 // Bottom player panels: piece, name, money, and a strip of the colour sets they own.
@@ -643,8 +735,10 @@ function playersBar(v) {
       }).join('')}</span>`;
     }).join('');
     const turn = v.turn.pid === p.id && !v.over;
-    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''}" style="--c:${p.color}" data-cmd="drawer" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}">
-      ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}
+    const rp = state.room && state.room.players.find((x) => x.id === p.id);
+    const offline = rp && !rp.bot && !rp.connected && !p.bankrupt;
+    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''} ${offline ? 'offline' : ''}" style="--c:${p.color}" data-cmd="drawer" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}">
+      ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}${offline ? '<div class="off-tag">📡 RECONNECTING</div>' : ''}
       <div class="avatar">${TOKEN_EMOJI[kindOf(p.id)]}</div>
       <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>
         <div class="pmoney" data-money="${p.id}">${p.bankrupt ? '💀 OUT' : $m(state.money[p.id] ?? p.money)}</div>
@@ -921,10 +1015,32 @@ const regionHtml = {};
 function patch(name, html) {
   const el = document.getElementById(`r-${name}`);
   if (!el) return false;
-  if (regionHtml[name] !== html) { regionHtml[name] = html; el.innerHTML = html; }
+  if (regionHtml[name] === html) return true;
+  regionHtml[name] = html;
+  if (name === 'pbar' && morphChildren(el, html)) return true;
+  el.innerHTML = html;
+  return true;
+}
+// The player bar is updated in place (same elements, new contents), so the turn highlight glides from
+// one player to the next instead of the whole bar being swapped out.
+function morphChildren(el, html) {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const nb = tmp.firstElementChild;
+  const ob = el.firstElementChild;
+  if (!nb || !ob || ob.tagName !== nb.tagName || ob.children.length !== nb.children.length) return false;
+  ob.className = nb.className;
+  [...nb.children].forEach((n, k) => {
+    const o = ob.children[k];
+    if (o.isEqualNode(n)) return;
+    [...o.attributes].forEach((a) => { if (!n.hasAttribute(a.name)) o.removeAttribute(a.name); });
+    [...n.attributes].forEach((a) => { if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value); });
+    if (o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
+  });
   return true;
 }
 function renderGame() {
+  if (overlayOpen() && momentCur && !momentCur.leaving) holdMoment(0);
   const v = state.view;
   const typing = document.activeElement && document.activeElement.id === 'chat-input' ? document.activeElement.value : null;
   const saved = {};
@@ -967,7 +1083,11 @@ document.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-act]');
   if (a && !a.disabled) {
     if (a.dataset.confirm && !confirm(a.dataset.confirm)) return;
-    act(JSON.parse(a.dataset.act));
+    if (a.classList.contains('sending')) return;
+    // the button shows it's on its way (and can't be pressed twice) until the server answers
+    a.classList.add('sending');
+    const slow = setTimeout(() => a.classList.add('slow'), 450);
+    act(JSON.parse(a.dataset.act)).finally(() => { clearTimeout(slow); a.classList.remove('sending', 'slow'); });
     return;
   }
   const c = e.target.closest('[data-cmd]');
@@ -1085,6 +1205,13 @@ window.addEventListener('pointerup', releaseCharge);
 window.addEventListener('pointercancel', releaseCharge);
 document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold-roll]')) e.preventDefault(); });
 document.addEventListener('keydown', (e) => {
+  // Escape closes whatever is on top: a street card or trade, then the Surprise card, then a side panel
+  if (e.key === 'Escape') {
+    if (state.selected != null || state.tradeWith) { state.selected = null; state.tradeWith = null; render(); return; }
+    if (state.card && !state.cardPause) { state.card = null; render(); return; }
+    if (state.drawer) { state.drawer = null; renderDrawer(); return; }
+    return;
+  }
   if (e.code !== 'Space' || e.repeat || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
   const v = state.view;
   if (v && v.turn.pid === state.me && v.turn.stage === 'rolled' && !state.animating) { e.preventDefault(); act({ type: 'go' }); return; }
