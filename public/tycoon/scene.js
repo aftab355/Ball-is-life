@@ -1544,7 +1544,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // ---------- post-processing: the "miniature board game" look ----------
   // high: smooth edges (MSAA), tilt-shift depth of field, soft bloom, vignette.
   // balanced (phones): tilt-shift, vignette, FXAA. fast: plain rendering.
-  let quality = localStorage.getItem('cf_gfx') || (light ? 'balanced' : 'high');
+  // The player's own choice wins. Otherwise start high on PC and step down if this machine can't keep up
+  // (remembered per device, so a slow laptop starts at the right level next time).
+  let pickedQuality = !!localStorage.getItem('cf_gfx');
+  let quality = localStorage.getItem('cf_gfx') || localStorage.getItem('cf_gfx_auto') || (light ? 'balanced' : 'high');
+  const perf = { from: performance.now() + 4000, frames: 0, sum: 0 };
   let composer = null;
   let tilt = null;
   let fxaa = null;
@@ -1669,6 +1673,17 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
+    if (!pickedQuality && quality !== 'fast' && !document.hidden && now > perf.from) {
+      perf.frames++; perf.sum += now - last;
+      if (perf.frames >= 90) {
+        if (perf.sum / perf.frames > 45) {
+          quality = quality === 'high' ? 'balanced' : 'fast';
+          localStorage.setItem('cf_gfx_auto', quality);
+          buildComposer();
+        }
+        perf.frames = 0; perf.sum = 0; perf.from = now + 2500;
+      }
+    }
     last = now;
     for (let k = anims.length - 1; k >= 0; k--) {
       const a = anims[k];
@@ -1843,7 +1858,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     },
     get camMode() { return camMode; },
     get quality() { return quality; },
-    setQuality(q) { quality = q; localStorage.setItem('cf_gfx', q); buildComposer(); },
+    setQuality(q) { quality = q; pickedQuality = true; localStorage.setItem('cf_gfx', q); localStorage.removeItem('cf_gfx_auto'); buildComposer(); },
     setCamMode(m) { camMode = m; localStorage.setItem('cf_cam', m); goal = m === 'top' ? topPose() : m === 'follow' ? goal : null; if (m !== 'free') overview(); },
     get follow() { return camMode === 'follow'; },
     focusPlayer(pid) { const pw = pawns.get(pid); if (pw) focusTile(pw.pos, true); },
