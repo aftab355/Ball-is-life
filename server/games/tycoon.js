@@ -1,5 +1,5 @@
 'use strict';
-const { shuffle, assert, GameError } = require('./util');
+const { d6, shuffle, assert, GameError } = require('./util');
 
 // The 6ix Tycoon: an original property-trading board game set in Toronto, with streets named after the crew. Roll, buy, collect rent, build,
 // trade and auction; the website is the bank. Knockout: last player standing wins
@@ -404,8 +404,8 @@ function afterLanding(s) {
 function rollDice(s, pid, power, now) {
   const t = s.turn;
   const p = P(s, pid);
-  const d1 = 1 + Math.floor(Math.random() * 6);
-  const d2 = 1 + Math.floor(Math.random() * 6);
+  const d1 = d6();
+  const d2 = d6();
   t.dice = [d1, d2];
   t.power = Math.max(0, Math.min(1, Number(power) || 0.5));
   s.rollSeq += 1;

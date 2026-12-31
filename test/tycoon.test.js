@@ -8,11 +8,10 @@ const mkPlayers = (n) => Array.from({ length: n }, (_, i) => ({ id: 'p' + i, nam
 const ctxFor = (players, extra = {}) => ({ hostId: 'p0', now: Date.now(), present: new Set(players.map((p) => p.id)), name: (id) => id, ...extra });
 const idx = (name) => g.SPACES.findIndex((sp) => sp.name === name);
 const P = (s, id) => s.players.find((p) => p.id === id);
+const { d6 } = require('../server/games/util');
 function withDice(values, fn) {
-  const orig = Math.random;
-  const queue = values.map((v) => (v - 1) / 6 + 0.01);
-  Math.random = () => (queue.length ? queue.shift() : orig());
-  try { return fn(); } finally { Math.random = orig; }
+  d6.rig(values);
+  try { return fn(); } finally { d6.rig([]); }
 }
 // Roll, then press GO (rolling and moving are separate steps).
 function roll(s, pid, ctx) {
