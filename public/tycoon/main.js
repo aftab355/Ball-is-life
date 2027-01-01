@@ -5,6 +5,28 @@ import { sfx } from './audio.js';
 const $ui = document.getElementById('ui');
 const $ribbon = document.getElementById('ribbon');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Icons: drop an icon file in /tycoon/icons/<name>.svg and add its name here, and every place that uses it
+// switches from the emoji stand-in to the real icon.
+const ICON_FILES = new Set([]);
+const ICON_EMOJI = { cash: '💵', worth: '📈', streets: '🏙️', house: '🏠', hotel: '🏨', market: '📈', bank: '🏦', shark: '🦈', guide: '📘', shares: '📊', loan: '💳', frozen: '🏛️', trade: '🤝', close: '✕' };
+const ic = (name) => (ICON_FILES.has(name) ? `<img class="ico" src="/tycoon/icons/${name}.svg" alt="">` : (ICON_EMOJI[name] || ''));
+// chance a piece at "from" lands exactly on "to" on its next turn (doubles give a second roll)
+function landChance(from, to, inJail) {
+  const d = (to - from + 32) % 32;
+  const two = (k) => (k >= 2 && k <= 12 ? (6 - Math.abs(k - 7)) / 36 : 0);
+  if (inJail) return d >= 2 && d <= 12 && d % 2 === 0 ? 1 / 36 : 0;
+  let pr = two(d);
+  for (let v = 2; v <= 12; v += 2) if (v < d) pr += (1 / 36) * two(d - v);
+  return pr;
+}
+// the Finance Bro edition has its own look: monochrome city, graphite UI, money-green accents
+let editionNow = null;
+function applyEdition(ed) {
+  if (ed === editionNow) return;
+  editionNow = ed;
+  document.body.classList.toggle('fin', ed === 'finance');
+  try { scene.setEdition(ed); } catch { editionNow = null; } // the 3D scene may not exist yet: try again on the next render
+}
 const $m = (n) => '$' + Math.round(Number(n || 0)).toLocaleString('en-US');
 const store = {
   get token() { return localStorage.getItem('pl_token'); },
@@ -83,7 +105,7 @@ $popstack.appendChild($money);
 // someone throws the dice; and it waits while you're using a card or menu, so it never covers it.
 const momentQ = [];
 let momentCur = null;
-const overlayOpen = () => state.selected != null || !!state.tradeWith || !!state.cardPause || state.drawer === 'props' || (state.drawer || '').startsWith('player:');
+const overlayOpen = () => !!state.guide || state.selected != null || !!state.tradeWith || !!state.cardPause || state.drawer === 'props' || (state.drawer || '').startsWith('player:');
 function moneyOf(e) {
   const mine = e.from === state.me || e.to === state.me;
   const cls = e.from === state.me ? 'loss' : e.to === state.me ? 'gain' : e.from ? 'loss' : 'gain';
@@ -175,6 +197,13 @@ const PICKS = [
   [(t) => t.startsWith('🙅'), 'TRADE DECLINED', '#6b7280', null, 'pay'],
   [(t) => /withdrew a trade offer/.test(t), 'OFFER WITHDRAWN', '#6b7280', null, null],
   [(t) => t.startsWith('🏆'), 'WINNER!', '#ffb703', null, 'fanfare'],
+  [(t) => t.startsWith('📈') && t.includes('in dividends'), 'DIVIDENDS!', '#18b46b', /^dividends/, 'cash'],
+  [(t) => t.startsWith('🦈') && t.includes("couldn't repay"), 'THE SHARK CAME TO COLLECT', '#e5484d', null, 'busted'],
+  [(t) => t.startsWith('🏦') && t.includes("couldn't repay"), 'FORECLOSED!', '#6b7280', null, 'pay'],
+  [(t) => t.startsWith('🏛️ The CRA froze'), 'FROZEN BY THE CRA', '#5b6af5', null, null],
+  [(t) => /^📉 Every share price fell/.test(t), 'MARKET CRASH!', '#e5484d', null, 'pay'],
+  [(t) => /^📈 Every share price rose/.test(t), 'BULL RUN!', '#18b46b', null, 'fanfare'],
+  [(t) => t.startsWith('🏛️') && t.includes('bailout'), 'BAILOUT!', '#5b6af5', /bailout/, 'cash'],
 ];
 function momentsFor(entries, cash) {
   const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
@@ -571,13 +600,14 @@ const P = (id) => state.view && state.view.players.find((p) => p.id === id);
 const pieceOf = (id) => { const rp = state.room && state.room.players.find((p) => p.id === id); return rp && rp.piece; };
 const kindOf = (id) => { const i = state.view ? state.view.players.findIndex((p) => p.id === id) : 0; return pieceOf(id) || TOKEN_KINDS[Math.max(0, i) % TOKEN_KINDS.length]; };
 const btn = (label, payload, cls = '', extra = '') => `<button class="btn ${cls}" data-act='${esc(JSON.stringify(payload))}' ${extra}>${label}</button>`;
-const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">🍁 Tycoon</span><span class="logo-main">THE 6IX</span></div>`;
+const logo = (size = '') => `<div class="logo ${size}"><span class="logo-top">${editionNow === 'finance' ? 'Finance Bro Edition' : '🍁 Tycoon'}</span><span class="logo-main">THE 6IX</span></div>`;
 
 function render() {
   const code = codeFromPath();
   if (!code) return renderLanding();
   if (!store.name) return renderNamePrompt(code);
   if (!state.room) { $ui.innerHTML = `<div class="center-card glass">${logo()}<p class="muted">Joining…</p></div>`; return; }
+  applyEdition(state.room.state === 'lobby' || !state.view ? (state.room.options && state.room.options.edition) || 'classic' : state.view.edition || 'classic');
   if (state.room.state === 'lobby' || !state.view) return renderWaiting();
   renderGame();
 }
@@ -619,6 +649,14 @@ function optionsHtml(r, isHost) {
         : (count || val === '(set)' ? `<div class="small"><span class="muted">${esc(o.label)}:</span> <b>${val === '(set)' ? 'added by the host' : `${count} card${count === 1 ? '' : 's'}`}</b></div>` : '');
     }
     const cur = o.choices.find((c) => String(c.value) === String(r.options[o.key])) || o.choices[0];
+    if (o.key === 'edition') {
+      const fin = cur.value === 'finance';
+      return `<div class="edition-pick">${isHost ? `
+        <button class="ed-card ${fin ? '' : 'on'}" data-cmd="edition" data-value="classic"><b>Classic</b><small>Buy, build, bankrupt your friends.</small></button>
+        <button class="ed-card fin ${fin ? 'on' : ''}" data-cmd="edition" data-value="finance"><b>Finance Bro</b><small>Stocks, loans, a loan shark and brutal market cards.</small></button>`
+        : `<div class="ed-card ${fin ? 'fin' : ''} on"><b>${fin ? 'Finance Bro Edition' : 'Classic'}</b><small>${fin ? 'Stocks, loans, a loan shark and brutal market cards.' : 'Buy, build, bankrupt your friends.'}</small></div>`}
+        ${fin ? `<button class="btn small" data-cmd="guide">${ic('guide')} How the market works</button>` : ''}</div>`;
+    }
     return isHost
       ? `<label class="field"><span>${esc(o.label)}</span><select data-option="${o.key}">${o.choices.map((c) => `<option value="${esc(c.value)}" ${c === cur ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>`
       : `<div class="small"><span class="muted">${esc(o.label)}:</span> <b>${esc(cur.label)}</b></div>`;
@@ -655,7 +693,7 @@ function renderWaiting() {
         <button class="btn gold big" data-cmd="start" ${n < 2 ? 'disabled' : ''}>▶ START GAME</button>
         ${n < 2 ? '<div class="small muted center">Waiting for at least one more tycoon. Share the invite link!</div>' : ''}`
         : '<div class="muted center">Waiting for the host to start…</div>'}
-    </div></div>${renderDrawerHtml()}`;
+    </div></div>${renderDrawerHtml()}${state.guide ? guideHtml() : ''}`;
   mountLobbyCards(r);
 }
 
@@ -691,9 +729,82 @@ function topButtons() {
     ${v && !v.over && v.overtimeIn != null && v.overtimeIn <= 5 ? `<span class="chip warn-chip">⏱️ Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'}</span>` : ''}
     <div class="spacer"></div>
     ${netSignal()}
+    ${v && v.fin ? `<button class="btn icon ${state.drawer === 'market' ? 'on' : ''}" data-cmd="drawer" data-value="market" title="Market: shares and loans">${ic('market')}</button>` : ''}
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
-  </div>`;
+  </div>${v && v.fin ? tickerHtml(v) : ''}`;
+}
+// a slim stock ticker under the top bar (tap it for the market)
+function tickerHtml(v) {
+  return `<div class="ticker" data-cmd="drawer" data-value="market">${v.fin.stocks.map((st) => {
+    const prev = st.hist.length > 1 ? st.hist[st.hist.length - 2] : st.start;
+    const up = st.price >= prev;
+    const sym = v.board[st.i].name.replace(/^(The|Billy|Lake|Toronto) /, '').split(/\s/)[0].slice(0, 6).toUpperCase();
+    return `<span class="tk ${up ? 'up' : 'down'}"><b>${esc(sym)}</b> $${Math.round(st.price)} <i>${up ? '▲' : '▼'}</i></span>`;
+  }).join('')}</div>`;
+}
+const pct = (x) => `${Math.round(x * 100)}%`;
+function sparkline(hist) {
+  const h = hist.length > 1 ? hist : [hist[0], hist[0]];
+  const lo = Math.min(...h); const hi = Math.max(...h); const span = hi - lo || 1;
+  const pts = h.map((y, k) => `${(k / (h.length - 1)) * 100},${28 - ((y - lo) / span) * 24 - 2}`).join(' ');
+  return `<svg class="spark ${h[h.length - 1] >= h[0] ? 'up' : 'down'}" viewBox="0 0 100 28" preserveAspectRatio="none"><polyline points="${pts}"/></svg>`;
+}
+// The market: company shares (with the odds of a landing next round) and the two kinds of loan.
+function marketHtml(v) {
+  const f = v.fin; const R = f.rules; const me = P(state.me);
+  const live = me && !me.bankrupt && !v.over;
+  const owing = v.debts.some((d) => d.pid === state.me);
+  const others = v.players.filter((p) => p.id !== state.me && !p.bankrupt);
+  const chance = (i) => 1 - others.reduce((a, q) => a * (1 - landChance(q.pos, i, !!q.jail)), 1);
+  const stocks = f.stocks.map((st) => {
+    const sp = v.board[st.i];
+    const mine = st.holders[state.me] || 0;
+    const prev = st.hist.length > 1 ? st.hist[st.hist.length - 2] : st.start;
+    const ch = (st.price - prev) / prev;
+    const c = chance(st.i);
+    const owner = v.owner[st.i] && P(v.owner[st.i]);
+    const left = R.maxShares - st.out;
+    const buy = Math.ceil(st.price);
+    const holders = Object.entries(st.holders).filter(([, n]) => n > 0).map(([id, n]) => `<i style="--c:${(P(id) || {}).color || '#888'}" title="${esc(nameOf(id))}: ${n}">${n}</i>`).join('');
+    return `<div class="stock">
+      <div class="st-top"><span class="st-ic">${esc(sp.icon || '')}</span>
+        <div class="st-name"><b>${esc(sp.name)}</b><small>${owner ? `Owner: ${esc(nameOf(owner.id))}` : 'No owner yet'} · ${left} of ${R.maxShares} shares left</small></div>
+        <div class="st-price"><b>$${Math.round(st.price)}</b><small class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch * 100))}%</small></div></div>
+      <div class="st-mid">${sparkline(st.hist)}
+        <div class="st-stats"><span>Dividend <b>$${st.div}</b> a share</span><span title="Chance at least one other player lands here on their next turn">Landing chance <b class="${c >= 0.3 ? 'hot' : c < 0.08 ? 'cold' : ''}">${pct(c)}</b></span>
+          <span>You own <b>${mine}</b>${mine ? ` (${$m(mine * st.sell)})` : ''}</span>${holders ? `<span class="st-holders">${holders}</span>` : ''}</div></div>
+      ${live ? `<div class="row st-btns">${btn(`BUY · $${buy}`, { type: 'buyShares', space: st.i, n: 1 }, 'green small', owing || !left || me.money < buy ? 'disabled' : '')}${btn(`SELL · $${st.sell}`, { type: 'sellShares', space: st.i, n: 1 }, 'small', mine ? '' : 'disabled')}${mine > 1 ? btn('SELL ALL', { type: 'sellShares', space: st.i, n: Math.min(5, mine) }, 'small') : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+  const L = f.loans[state.me] || {};
+  const bank = L.bank; const shark = L.shark;
+  const borrow = [100, 250, 500].filter((a) => a <= f.maxBank);
+  const loans = `<div class="loan bank"><div class="loan-head">${ic('bank')} <b>Bank loan</b><small>${pct(R.bankRate)} interest each Payday · due in ${R.bankTurns} turns · up to half your net worth</small></div>
+      ${bank ? `<div class="loan-owe">You owe <b>${$m(bank.owed)}</b> · due in <b>${bank.dueIn}</b> turn${bank.dueIn === 1 ? '' : 's'}</div>` : ''}
+      ${live ? `<div class="row">${borrow.map((a) => btn(`BORROW ${$m(a)}`, { type: 'loan', kind: 'bank', amount: a }, 'small')).join('')}${f.maxBank >= 50 && !borrow.includes(f.maxBank) ? btn(`MAX ${$m(f.maxBank)}`, { type: 'loan', kind: 'bank', amount: f.maxBank }, 'small') : ''}${!borrow.length && f.maxBank < 50 && !bank ? '<span class="small muted">The bank won\'t lend you anything right now.</span>' : ''}${bank ? btn(`REPAY ${$m(bank.owed)}`, { type: 'repay', kind: 'bank' }, 'green small', me.money < bank.owed ? 'disabled' : '') : ''}</div>` : ''}</div>
+    <div class="loan shark"><div class="loan-head">${ic('shark')} <b>Loan shark</b><small>Cash now, no questions. ${pct(R.sharkRate)} interest each Payday, due in ${R.sharkTurns} turns. Miss it: he takes your best street and you go to Jail.</small></div>
+      ${shark ? `<div class="loan-owe danger">You owe <b>${$m(shark.owed)}</b> · due in <b>${shark.dueIn}</b> turn${shark.dueIn === 1 ? '' : 's'}</div>` : ''}
+      ${live ? `<div class="row">${shark ? btn(`REPAY ${$m(shark.owed)}`, { type: 'repay', kind: 'shark' }, 'green small', me.money < shark.owed ? 'disabled' : '') : R.sharkAmounts.map((a) => btn(`TAKE ${$m(a)}`, { type: 'loan', kind: 'shark', amount: a }, 'danger small', `data-confirm="Take ${$m(a)} from the loan shark? You'll owe ${pct(R.sharkRate)} more every Payday."`)).join('')}</div>` : ''}</div>`;
+  const debtors = v.players.filter((p) => f.loans[p.id] && p.id !== state.me).map((p) => { const x = f.loans[p.id]; const owed = (x.bank ? x.bank.owed : 0) + (x.shark ? x.shark.owed : 0); return `<span class="who-owes" style="--c:${p.color}">${esc(nameOf(p.id))} owes ${$m(owed)}${x.shark ? ' 🦈' : ''}</span>`; }).join('');
+  return `<div class="pc-title">${ic('market')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>
+    <div class="section-title">COMPANIES</div><div class="stocks">${stocks}</div>
+    <div class="section-title">LOANS</div>${loans}
+    ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
+}
+function guideHtml() {
+  const R = (state.view && state.view.fin && state.view.fin.rules) || { maxShares: 10, bankRate: 0.1, bankTurns: 12, sharkRate: 0.3, sharkTurns: 8, dividend: 0.5, spread: 0.9 };
+  return `<div class="modal-bg" data-cmd="guide"></div><div class="modal glass guide">
+    <div class="pc-title">💼 FINANCE BRO EDITION</div>
+    <p class="small muted">Same board, same streets. Now you can invest and borrow your way back into the game.</p>
+    <div class="g-sec"><b>${ic('shares')} Company shares</b><p>The 4 transit stops and 2 utilities are companies. Anyone can buy shares, at any time, even on other players' turns (up to ${R.maxShares} shares per company).</p></div>
+    <div class="g-sec"><b>${ic('cash')} Dividends</b><p>Whoever lands on a company pays every other shareholder half the share price, per share. Each landing also pushes the price up 15%. A round with no landings lets it slip 5%.</p></div>
+    <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The market shows each company's <i>landing chance</i>: the odds that someone lands there next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price).</p></div>
+    <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Borrow up to half your net worth. ${Math.round(R.bankRate * 100)}% interest each time you pass Payday, due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
+    <div class="g-sec"><b>${ic('shark')} Loan shark</b><p>Instant cash, no checks, ${Math.round(R.sharkRate * 100)}% interest each Payday, due in ${R.sharkTurns} turns. Miss it and he takes your best street <i>and</i> you go to Jail.</p></div>
+    <div class="g-sec"><b>${ic('house')} Mortgages</b><p>A mortgaged street still charges rent. The bank collects it into the Tims Run pot.</p></div>
+    <div class="g-sec"><b>${ic('frozen')} Market cards</b><p>The Surprise deck adds a CRA freeze on the richest player's best street, tax audits, market crashes, bull runs, bailouts and dividend days.</p></div>
+    <button class="btn gold" data-cmd="guide" style="align-self:center">GOT IT</button></div>`;
 }
 // Connection quality: bars and a colour, with the round-trip time on hover/tap.
 const net = { rtt: null, state: 'off' };
@@ -878,6 +989,10 @@ function propertyModal(v, i) {
     + `<tr class="note"><td colspan="2">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td>${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
   if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${$m(r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(sp.price / 2)}</td></tr>`;
   if (sp.type === 'utility') table = '<tr><td>One utility owned</td><td>dice × 4</td></tr><tr><td>Both utilities owned</td><td>dice × 10</td></tr>';
+  const stock = v.fin && v.fin.stocks.find((x) => x.i === i);
+  if (stock) table += `<tr class="note"><td colspan="2">${ic('shares')} Shares: $${Math.round(stock.price)} each · dividend $${stock.div} a share · ${v.fin.rules.maxShares - stock.out} left · you own ${stock.holders[state.me] || 0}</td></tr>`;
+  if (v.fin && v.mortgaged[i]) table += '<tr class="note"><td colspan="2">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>';
+  if (v.fin && v.fin.seized && v.fin.seized.i === i) table += '<tr class="note"><td colspan="2">🏛️ Frozen by the CRA: rent goes to the pot this round.</td></tr>';
   // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
   const why = mine ? manageRules(v, i) : {};
   const b = (label, act, cls, reason) => btn(label, act, cls, reason ? 'disabled' : '');
@@ -935,8 +1050,20 @@ function overModal(v) {
     ${isHost ? `<div class="row center"><button class="btn gold" data-cmd="start">🔁 PLAY AGAIN</button><button class="btn" data-cmd="to-lobby">LOBBY</button></div>` : '<p class="small muted">Waiting for the host…</p>'}</div>`;
 }
 
-// ---------- your estate: a blurred overlay with a simplified board map, your list and the deed ----------
-function boardCell(v, i) {
+// ---------- the estate overlay: a clean board map where ownership reads at a glance, the player's sets
+// (with what's missing and who holds it), and the selected deed ----------
+function rentNow(v, i) {
+  const sp = v.board[i]; const o = v.owner[i];
+  if (!o) return null;
+  const count = (type) => v.board.filter((b, j) => b.type === type && v.owner[j] === o).length;
+  if (sp.type === 'transit') return $m(25 * 2 ** (count('transit') - 1));
+  if (sp.type === 'utility') return count('utility') === 2 ? 'dice ×10' : 'dice ×4';
+  const h = v.houses[i] || 0;
+  if (h) return $m(sp.rents[h]);
+  const full = v.board.every((b, j) => b.group !== sp.group || v.owner[j] === o);
+  return $m(full ? sp.rents[0] * 2 : sp.rents[0]);
+}
+function boardCell(v, i, who) {
   const t = tileInfo(i);
   const col = Math.abs(t.x) > 4 ? (t.x > 0 ? 9 : 1) : 5 + Math.round(t.x);
   const row = Math.abs(t.z) > 4 ? (t.z > 0 ? 9 : 1) : 5 + Math.round(t.z);
@@ -945,34 +1072,74 @@ function boardCell(v, i) {
   const h = v.houses[i] || 0;
   const here = v.players.filter((p) => !p.bankrupt && p.pos === i);
   const side = Math.floor(i / 8);
-  const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', owner ? 'owned' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', state.estateSel === i ? 'sel' : ''].join(' ');
-  const short = sp.name.replace(/^The /, '').split(/[\s-]/).slice(0, 2).join(' ');
-  return `<button class="${cls}" style="grid-column:${col};grid-row:${row};--g:${sp.color || 'transparent'};--o:${owner ? owner.color : 'transparent'}" data-cmd="estate-sel" data-value="${i}" title="${esc(sp.name)}">
+  const focus = owner && owner.id === who;
+  const frozen = v.fin && v.fin.seized && v.fin.seized.i === i;
+  const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', sp.price ? 'buyable' : 'special', owner ? 'owned' : '', focus ? 'focus' : owner ? 'other' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', frozen ? 'frozen' : '', state.estateSel === i ? 'sel' : ''].filter(Boolean).join(' ');
+  const short = sp.name.replace(/^The /, '').replace('Boulevard', 'Blvd').replace('Crescent', 'Cres').replace('Avenue', 'Ave').split(/[\s-]/).slice(0, 2).join(' ');
+  return `<button class="${cls}" style="grid-column:${col};grid-row:${row};--g:${sp.color || '#9aa3b8'};--o:${owner ? owner.color : 'transparent'}" data-cmd="estate-sel" data-value="${i}" title="${esc(sp.name)}${owner ? ` · ${esc(nameOf(owner.id))}` : sp.price ? ' · for sale' : ''}">
     ${sp.color ? '<i class="band"></i>' : `<span class="ic">${sp.icon || ''}</span>`}<span class="nm">${esc(short)}</span>
-    ${h ? `<span class="bld">${h === 5 ? '🏨' : '■'.repeat(h)}</span>` : ''}
+    ${h ? `<span class="bld">${h === 5 ? '<i class="hotel"></i>' : '<i></i>'.repeat(h)}</span>` : ''}
+    ${v.mortgaged[i] ? '<span class="tag-m">M</span>' : ''}
     ${here.length ? `<span class="who">${here.map((p) => `<b style="--c:${p.color}">${TOKEN_EMOJI[kindOf(p.id)]}</b>`).join('')}</span>` : ''}</button>`;
+}
+function estateSets(v, who) {
+  const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === who);
+  const groups = [];
+  const seen = new Set();
+  const order = [...GROUP_ORDER.map((g) => ({ key: g, ids: v.board.map((b, j) => (b.group === g ? j : -1)).filter((j) => j >= 0) })),
+    { key: 'transit', ids: v.board.map((b, j) => (b.type === 'transit' ? j : -1)).filter((j) => j >= 0) },
+    { key: 'utility', ids: v.board.map((b, j) => (b.type === 'utility' ? j : -1)).filter((j) => j >= 0) }];
+  for (const g of order) {
+    const have = g.ids.filter((j) => mine.includes(j));
+    if (!have.length) continue;
+    have.forEach((j) => seen.add(j));
+    groups.push({ ...g, have });
+  }
+  return groups;
 }
 function estateHtml(v, who = state.me) {
   const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === who).sort((a, b) => a - b);
   if (state.estateWho !== who) { state.estateWho = who; state.estateSel = null; }
   if (state.estateSel == null && mine.length) state.estateSel = mine[0];
   const sel = state.estateSel;
-  const list = mine.length ? mine.map((i) => { const sp = v.board[i]; const h = v.houses[i] || 0;
-    return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''} ${sel === i ? 'on' : ''}" data-cmd="estate-sel" data-value="${i}" style="--c:${sp.color || '#5b6478'}"><span class="sw"></span>${esc(sp.name)}<span class="spacer"></span>${h ? (h === 5 ? '🏨' : '🏠'.repeat(h)) : ''}${v.mortgaged[i] ? ' (M)' : ''}</button>`; }).join('')
-    : '<p class="muted">Nothing yet. Land on a street and buy it!</p>';
   const me = P(who);
   const isMe = who === state.me;
+  const sets = estateSets(v, who).map((g) => {
+    const first = v.board[g.ids[0]];
+    const color = first.color || (g.key === 'transit' ? '#cfd6e6' : '#7fe3ff');
+    const label = first.group ? `${g.key.toUpperCase()}` : g.key === 'transit' ? 'TRANSIT' : 'UTILITIES';
+    const full = g.have.length === g.ids.length;
+    const pips = g.ids.map((j) => { const o = v.owner[j] && P(v.owner[j]); return `<i class="${o ? 'own' : ''}" style="${o ? `--c:${o.color}` : ''}" title="${esc(v.board[j].name)}${o ? ` · ${esc(nameOf(o.id))}` : ' · for sale'}"></i>`; }).join('');
+    const rows = g.have.map((i) => {
+      const sp = v.board[i]; const h = v.houses[i] || 0;
+      return `<button class="prop-row ${v.mortgaged[i] ? 'mort' : ''} ${sel === i ? 'on' : ''}" data-cmd="estate-sel" data-value="${i}">
+        <span class="pr-name">${esc(sp.name)}</span>
+        <span class="pr-meta">${h ? (h === 5 ? '<i class="b hotel"></i>' : '<i class="b"></i>'.repeat(h)) : ''}${v.mortgaged[i] ? '<em>MORTGAGED</em>' : `<em>rent ${rentNow(v, i)}</em>`}</span></button>`;
+    }).join('');
+    return `<div class="set-block ${full ? 'full' : ''}" style="--g:${color}"><div class="set-head"><span class="set-name">${label}</span><span class="set-pips">${pips}</span><span class="set-count">${full ? 'FULL SET' : `${g.have.length}/${g.ids.length}`}</span></div>${rows}</div>`;
+  }).join('') || `<p class="muted empty">${isMe ? 'Nothing yet. Land on a street and buy it!' : 'No properties yet.'}</p>`;
   const canTrade = !isMe && me && !me.bankrupt && !v.over && P(state.me) && !P(state.me).bankrupt;
-  const title = isMe ? '🏠 YOUR PROPERTIES' : `${TOKEN_EMOJI[kindOf(who)]} ${esc(nameOf(who).toUpperCase())}`;
-  const deed = sel != null ? propertyModal(v, sel).replace(/^<div class="modal-bg"[^>]*><\/div><div class="modal deed"/, '<div class="deed estate-deed-card"').replace(/<button class="btn small" data-cmd="close"[^>]*>CLOSE<\/button>/, '') : '<p class="muted center">Pick a space on the map or a street from your list.</p>';
+  const shares = v.fin ? v.fin.stocks.reduce((n, st) => n + (st.holders[who] || 0) * st.sell, 0) : 0;
+  const L = v.fin && v.fin.loans[who];
+  const owed = L ? (L.bank ? L.bank.owed : 0) + (L.shark ? L.shark.owed : 0) : 0;
+  const stat = (k, val, cls = '') => `<div class="stat ${cls}"><small>${k}</small><b>${val}</b></div>`;
+  const title = isMe ? 'YOUR EMPIRE' : esc(nameOf(who).toUpperCase());
+  const deed = sel != null ? propertyModal(v, sel).replace(/^<div class="modal-bg"[^>]*><\/div><div class="modal deed"/, '<div class="deed estate-deed-card"').replace(/<button class="btn small" data-cmd="close"[^>]*>CLOSE<\/button>/, '') : '<p class="muted center pick-hint">Pick a space on the map or a street from the list.</p>';
+  const legend = v.players.map((p) => `<button class="lg ${p.id === who ? 'on' : ''} ${p.bankrupt ? 'out' : ''}" data-cmd="estate-who" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}" style="--c:${p.color}"><i></i>${esc(nameOf(p.id))}<small>${Object.values(v.owner).filter((o) => o === p.id).length}</small></button>`).join('');
   return `<div class="estate">
     <div class="estate-bg" data-cmd="drawer" data-value=""></div>
     <div class="estate-wrap">
-      <section class="estate-list glass" style="--c:${me ? me.color : '#5b6af5'}"><div class="pc-title">${title}</div>
-        <div class="estate-stats"><span>💵 ${me && me.bankrupt ? '💀 OUT' : $m(me ? me.money : 0)}</span>${me && me.worth != null ? `<span>📈 worth ${$m(me.worth)}</span>` : ''}<span>🏙️ ${mine.length} owned</span>${v.supply ? `<span>🏠 ${v.supply.houses} left</span><span>🏨 ${v.supply.hotels} left</span>` : ''}</div>
-        <div class="estate-rows">${list.replace('Nothing yet. Land on a street and buy it!', isMe ? 'Nothing yet. Land on a street and buy it!' : 'No properties yet.')}</div>
-        ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">🤝 TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
-      <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i)).join('')}<div class="map-center"><div class="map-logo">THE 6IX</div><div class="small">Tap any space</div></div></div></section>
+      <section class="estate-list glass" style="--c:${me ? me.color : '#5b6af5'}">
+        <div class="est-head"><span class="est-avatar">${TOKEN_EMOJI[kindOf(who)]}</span><div><div class="est-title">${title}</div><div class="est-sub">${isMe ? 'Tap a street to manage it' : `${esc(nameOf(who))}'s streets`}</div></div></div>
+        <div class="estate-stats">${stat('CASH', me && me.bankrupt ? 'OUT' : $m(me ? me.money : 0))}${me && me.worth != null ? stat('NET WORTH', $m(me.worth)) : ''}${stat('STREETS', mine.length)}
+          ${v.fin ? `${stat('SHARES', $m(shares))}${stat('LOANS', owed ? $m(owed) : '—', owed ? 'neg' : '')}` : ''}</div>
+        <div class="estate-rows">${sets}</div>
+        ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">${ic('trade')} TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
+      <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i, who)).join('')}
+        <div class="map-center"><div class="map-logo">THE 6IX</div>${v.fin ? '<div class="map-ed">FINANCE BRO EDITION</div>' : ''}
+          <div class="legend">${legend}</div>
+          <div class="map-key"><span><i class="k-own" style="--o:${me ? me.color : '#5b6af5'}"></i>${isMe ? 'yours' : 'theirs'}</span><span><i class="k-other"></i>someone else's</span><span><i class="k-free"></i>for sale</span><span><i class="k-mort"></i>mortgaged</span></div>
+          ${v.supply ? `<div class="small muted">Bank: ${v.supply.houses} houses · ${v.supply.hotels} hotels left</div>` : ''}</div></div></section>
       <section class="estate-deed">${deed}</section>
       <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">✕</button>
     </div></div>`;
@@ -984,7 +1151,9 @@ function renderDrawerHtml() {
   // any player's panel opens the same overlay for that player (with a trade button)
   if (state.drawer && state.drawer.startsWith('player:') && v && P(state.drawer.slice(7))) return estateHtml(v, state.drawer.slice(7));
   let body = '';
-  if (state.drawer === 'chat') {
+  if (state.drawer === 'market' && v && v.fin) {
+    body = marketHtml(v);
+  } else if (state.drawer === 'chat') {
     body = `<div class="pc-title">💬 CHAT</div><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
       <form class="row" data-form="chat"><input id="chat-input" maxlength="300" placeholder="Say something…" autocomplete="off" style="flex:1"><button class="btn">SEND</button></form>`;
   } else if (state.drawer === 'log' && v) {
@@ -1031,6 +1200,7 @@ function renderDrawerHtml() {
       <div class="row menu-quick">${v ? '<button class="btn small" data-cmd="drawer" data-value="props">🏠 My properties</button>' : ''}
         <button class="btn small" data-cmd="sound">${sfx.muted ? '🔇 Sound off' : '🔊 Sound on'}</button>
         ${state.room ? `<button class="btn small" data-cmd="copy-invite">🔗 Invite · ${state.room.code}</button>` : ''}
+        ${v && v.fin ? `<button class="btn small" data-cmd="guide">${ic('guide')} Market guide</button>` : ''}
         <button class="btn small danger" data-cmd="leave">⬅ Leave</button></div>
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
       <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
@@ -1074,6 +1244,18 @@ function patch(name, html) {
 }
 // The estate overlay updates in place: it animates in once, then only what changed is swapped (the
 // highlights move, the deed crossfades), so picking another street never looks like a reload.
+// In-place DOM update: same elements, new attributes/text (keeps scroll positions and avoids replaying
+// entrance animations).
+function morphNode(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b.cloneNode(true)); return; }
+  if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  if (a.nodeType !== 1) return;
+  [...a.attributes].forEach((x) => { if (!b.hasAttribute(x.name)) a.removeAttribute(x.name); });
+  [...b.attributes].forEach((x) => { if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value); });
+  const ac = [...a.childNodes]; const bc = [...b.childNodes];
+  bc.forEach((n, k) => { if (k < ac.length) morphNode(ac[k], n); else a.appendChild(n.cloneNode(true)); });
+  for (let k = bc.length; k < ac.length; k++) ac[k].remove();
+}
 function morphEstate(el, html) {
   const cur = el.querySelector(':scope > .estate');
   if (!cur || !html.startsWith('<div class="estate">')) return false;
@@ -1081,25 +1263,13 @@ function morphEstate(el, html) {
   tmp.innerHTML = html;
   const next = tmp.firstElementChild;
   cur.classList.add('live');
-  ['.estate-list', '.estate-deed'].forEach((sel) => {
-    const a = cur.querySelector(sel); const b = next.querySelector(sel);
-    if (!a || !b || a.innerHTML === b.innerHTML) return;
-    const deedChanged = sel === '.estate-deed' && (a.querySelector('.deed-name') || {}).textContent !== (b.querySelector('.deed-name') || {}).textContent;
-    if (sel === '.estate-list') {
-      const rowsA = a.querySelector('.estate-rows'); const rowsB = b.querySelector('.estate-rows');
-      // same rows? just move the highlight and refresh stats; otherwise swap the contents
-      if (rowsA && rowsB && rowsA.children.length === rowsB.children.length && [...rowsA.children].every((r, k) => r.dataset.value === rowsB.children[k].dataset.value)) {
-        [...rowsB.children].forEach((r, k) => { const o = rowsA.children[k]; if (o.outerHTML !== r.outerHTML) { o.className = r.className; o.innerHTML = r.innerHTML; } });
-        [...b.children].forEach((ch, k) => { const o = a.children[k]; if (o && ch.className !== 'estate-rows' && o.outerHTML !== ch.outerHTML) o.outerHTML = ch.outerHTML; });
-        return;
-      }
-    }
-    a.innerHTML = b.innerHTML;
-    if (deedChanged) { const card = a.firstElementChild; if (card) { card.classList.add('swap'); } }
-  });
-  // map: per cell, so only the cells that changed are touched
-  const ca = cur.querySelectorAll('.map-grid > .cell'); const cb = next.querySelectorAll('.map-grid > .cell');
-  if (ca.length === cb.length) cb.forEach((c, k) => { const o = ca[k]; if (o.outerHTML !== c.outerHTML) { o.className = c.className; o.setAttribute('style', c.getAttribute('style')); if (o.innerHTML !== c.innerHTML) o.innerHTML = c.innerHTML; } });
+  const da = cur.querySelector('.estate-deed'); const db = next.querySelector('.estate-deed');
+  if (da && db && da.innerHTML !== db.innerHTML) {
+    const changed = (da.querySelector('.deed-name') || {}).textContent !== (db.querySelector('.deed-name') || {}).textContent;
+    da.innerHTML = db.innerHTML;
+    if (changed && da.firstElementChild) da.firstElementChild.classList.add('swap');
+  }
+  ['.estate-list', '.estate-map'].forEach((sel) => { const a = cur.querySelector(sel); const b = next.querySelector(sel); if (a && b && a.innerHTML !== b.innerHTML) morphNode(a, b); });
   document.body.classList.add('estate-open');
   return true;
 }
@@ -1159,7 +1329,7 @@ function renderGame() {
   patch('dock', actionDock(v));
   patch('pbar', playersBar(v));
   patch('drawer', renderDrawerHtml());
-  patch('modal', state.selected != null ? propertyModal(v, state.selected) : '');
+  patch('modal', state.guide ? guideHtml() : state.selected != null ? propertyModal(v, state.selected) : '');
   patch('trade', state.tradeWith && P(state.tradeWith) ? tradeModal(v, state.tradeWith) : '');
   patch('result', state.result && !state.animating ? resultCard(state.result) : '');
   patch('card', state.card && (!state.animating || state.cardPause) ? cardModal(state.card) : '');
@@ -1242,7 +1412,10 @@ document.addEventListener('click', async (e) => {
     case 'drawer': state.drawer = val && state.drawer !== val ? val : null; if (state.drawer === 'chat') state.unread = 0; render(); break;
     case 'select': state.selected = Number(val); render(); break;
     case 'estate-sel': state.estateSel = Number(val); renderDrawer(); break;
-    case 'close': state.selected = null; state.tradeWith = null; render(); break;
+    case 'estate-who': state.drawer = val; renderDrawer(); break;
+    case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
+    case 'guide': state.guide = !state.guide; render(); break;
+    case 'edition': call('room:settings', { option: { key: 'edition', value: val } }); break;
     case 'close-card': state.card = null; render(); break;
     case 'trade': state.tradeWith = val; state.drawer = null; render(); break;
     case 'send-trade': {

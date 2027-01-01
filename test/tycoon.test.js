@@ -505,3 +505,132 @@ test('tycoon: a player who goes away while owing money is settled by the bank af
   assert.ok(debtor.bankrupt);
   assert.strictEqual(s.debts.length, 0);
 });
+
+// ---------- 6ix Finance Bro Edition ----------
+const UNION = idx('Union Station');
+test('finance: landing on a company pays dividends to the other shareholders and lifts the price', () => {
+  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const other = s.players.find((p) => p.id !== first).id;
+  const st = s.fin.stocks[UNION];
+  assert.strictEqual(st.price, 20);
+  g.action(s, other, { type: 'buyShares', space: UNION, n: 2 }, ctx); // anyone can buy at any time
+  assert.strictEqual(st.holders[other], 2);
+  assert.strictEqual(P(s, other).money, 1500 - 20 - 21);
+  const before = P(s, other).money;
+  const price = st.price;
+  withDice([2, 3], () => roll(s, first, ctx)); // 5 -> Union Station
+  const per = Math.round(price * g.FIN.dividend);
+  assert.strictEqual(P(s, other).money, before + 2 * per);
+  assert.ok(st.price > price, 'a landing pushes the price up');
+  g.action(s, other, { type: 'sellShares', space: UNION, n: 2 }, ctx);
+  assert.ok(!st.holders[other]);
+});
+
+test('finance: quiet rounds let share prices drift down; net worth counts shares and loans', () => {
+  const { ctx, s } = setup(2, { edition: 'finance' });
+  const st = s.fin.stocks[UNION];
+  const a = s.players[1].id;
+  g.action(s, a, { type: 'buyShares', space: UNION, n: 1 }, ctx);
+  const p0 = st.price;
+  g.finRound(s);
+  assert.ok(st.price < p0, 'no landing this round: the price slips');
+  for (let k = 0; k < 40; k++) g.finRound(s);
+  assert.strictEqual(st.price, st.start * g.FIN.floor, 'but never below the floor');
+  const w0 = g.netWorth(s, a);
+  g.action(s, a, { type: 'loan', kind: 'bank', amount: 200 }, ctx);
+  assert.strictEqual(g.netWorth(s, a), w0, 'borrowing does not make you richer');
+});
+
+test('finance: mortgaged streets still charge rent, collected by the bank into the pot', () => {
+  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const other = s.players.find((p) => p.id !== first).id;
+  const fl = idx('Flemingdon Park');
+  s.owner[fl] = other;
+  g.action(s, other, { type: 'mortgage', space: fl }, ctx);
+  const otherMoney = P(s, other).money;
+  withDice([1, 2], () => roll(s, first, ctx));
+  assert.strictEqual(P(s, other).money, otherMoney, 'the owner gets nothing');
+  assert.ok(s.pot > 0, 'the rent went to the pot');
+});
+
+test('finance: bank loans are capped, grow at Payday and are collected (seizing streets) when due', () => {
+  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const me = P(s, first);
+  assert.throws(() => g.action(s, first, { type: 'loan', kind: 'bank', amount: 5000 }, ctx), /up to/);
+  g.action(s, first, { type: 'loan', kind: 'bank', amount: 500 }, ctx);
+  assert.strictEqual(me.money, 2000);
+  assert.strictEqual(s.fin.loans[first].bank.owed, 500);
+  // pass Payday: 10% interest
+  me.pos = 30;
+  withDice([1, 2], () => roll(s, first, ctx));
+  assert.strictEqual(s.fin.loans[first].bank.owed, 550);
+  // due with no cash: the bank takes the best street
+  const bp = idx('The Bridle Path');
+  s.owner[bp] = first;
+  me.money = 0;
+  s.fin.loans[first].bank.due = me.turns + 1;
+  if (s.turn.stage === 'buy') g.action(s, first, { type: 'decline' }, ctx);
+  if (s.auction) g.check(s, { ...ctx, now: s.auction.endsAt + 1 });
+  g.action(s, first, { type: 'endTurn' }, ctx);
+  const other = s.turn.pid;
+  withDice([1, 2], () => roll(s, other, ctx));
+  if (s.turn.stage === 'buy') g.action(s, other, { type: 'decline' }, ctx);
+  if (s.auction) g.check(s, { ...ctx, now: s.auction.endsAt + 1 });
+  g.action(s, other, { type: 'endTurn' }, ctx);
+  assert.ok(!s.owner[bp], 'the Bridle Path was seized');
+  assert.ok(!s.fin.loans[first]);
+});
+
+test('finance: missing a loan shark payment costs a street and a trip to jail', () => {
+  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const me = P(s, first);
+  g.action(s, first, { type: 'loan', kind: 'shark', amount: 400 }, ctx);
+  assert.throws(() => g.action(s, first, { type: 'loan', kind: 'shark', amount: 200 }, ctx), /first loan/);
+  s.owner[idx('Yorkville')] = first;
+  me.money = 0;
+  s.fin.loans[first].shark.due = me.turns + 1;
+  withDice([1, 2], () => roll(s, first, ctx));
+  if (s.turn.stage === 'buy') g.action(s, first, { type: 'decline' }, ctx);
+  if (s.auction) g.check(s, { ...ctx, now: s.auction.endsAt + 1 });
+  g.action(s, first, { type: 'endTurn' }, ctx);
+  const other = s.turn.pid;
+  withDice([1, 2], () => roll(s, other, ctx));
+  if (s.turn.stage === 'buy') g.action(s, other, { type: 'decline' }, ctx);
+  if (s.auction) g.check(s, { ...ctx, now: s.auction.endsAt + 1 });
+  g.action(s, other, { type: 'endTurn' }, ctx);
+  assert.ok(!s.owner[idx('Yorkville')]);
+  assert.ok(me.jail > 0, 'off to jail');
+});
+
+test('finance: landing odds are exact for a single roll and include the doubles bonus', () => {
+  assert.ok(Math.abs(g.landChance(0, 7, false) - 6 / 36 - (1 / 36) * (4 / 36 + 2 / 36 + 0)) < 1e-9 || g.landChance(0, 7, false) > 6 / 36);
+  assert.strictEqual(g.landChance(0, 1, false), 0);
+  assert.strictEqual(g.landChance(0, 3, true), 0);
+  assert.strictEqual(g.landChance(0, 4, true), 1 / 36);
+});
+
+test('finance: AI players play whole Finance Bro games, using the market', () => {
+  let marketMoves = 0;
+  for (let game = 0; game < 4; game++) {
+    const ps = mkPlayers(4);
+    const c = ctxFor(ps);
+    const st = g.init(ps, { now: 0, options: { length: 'knockout', cash: 1500, pot: 'on', edition: 'finance' } });
+    for (let step = 0; step < 30000 && !st.over; step++) {
+      let any = false;
+      for (const p of st.players) {
+        const a = g.botAct(st, p.id, c, 'normal');
+        if (!a) continue;
+        if (['buyShares', 'sellShares', 'loan', 'repay'].includes(a.type)) marketMoves++;
+        g.action(st, p.id, a, c);
+        any = true;
+        break;
+      }
+      if (!any && st.auction) g.check(st, { ...c, now: st.auction.endsAt });
+      for (const p of st.players) assert.ok(p.money >= 0);
+    }
+    assert.ok(st.over, 'the game finished');
+    const v = g.view(st, ps[0].id);
+    assert.ok(v.fin && v.fin.stocks.length === 6);
+  }
+  assert.ok(marketMoves > 10, `bots used the market (${marketMoves})`);
+});

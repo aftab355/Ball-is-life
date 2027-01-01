@@ -12,3 +12,6 @@ This is a non-commercial game. If a creator asks for a model to be removed or cr
   reduced to ~9k and 6k triangles.
 - `helicopter.glb`: Sketchfab helicopter supplied by the game's owner as free; split into body, main rotor
   and tail rotor (so the rotors spin) and reduced from 291k to ~20k triangles.
+- `financebro.glb`: "Young professional in a grey suit with briefcase" supplied by the game's owner as free;
+  reduced from 288k to 3k triangles with its texture baked into vertex colours, and split into body, legs
+  and briefcase arm so it can walk (Finance Bro Edition sidewalks).

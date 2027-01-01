@@ -787,6 +787,29 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     scene.add(c);
     cars.push(c);
   }
+  // Finance Bro Edition: suits with briefcases walk the sidewalks instead of cars on the road. The model is
+  // a static scan split into body, legs and briefcase arm (see models/pieces/CREDITS.md), so the walk is
+  // done here: legs and arm swing from the hip and elbow, with a little bob.
+  const walkers = [];
+  let walkersOn = false;
+  let broScene = null;
+  const broMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 });
+  new GLTFLoader().load('/tycoon/models/pieces/financebro.glb', (gl) => { broScene = gl.scene; if (walkersOn) spawnWalkers(); });
+  function spawnWalkers() {
+    if (walkers.length || !broScene) return;
+    for (let k = 0; k < 14; k++) {
+      const w = broScene.clone(true);
+      w.traverse((o) => { if (o.isMesh) { o.material = broMat; o.castShadow = true; o.userData.sharedGeo = true; } });
+      const dir = (k >> 1) % 2 ? -1 : 1;
+      w.userData = { u: (k / 14) * 4 + Math.random() * 0.12, speed: rand(0.0042, 0.0062) * dir, R: k % 2 ? 5.42 : 7.25, phase: Math.random() * 6,
+        legL: w.getObjectByName('legL'), legR: w.getObjectByName('legR'), bag: w.getObjectByName('bag') };
+      w.scale.setScalar(rand(0.29, 0.33));
+      w.visible = walkersOn;
+      scene.add(w);
+      walkers.push(w);
+    }
+    renderer.shadowMap.needsUpdate = true;
+  }
   function squareRoute(R, u) {
     const t = ((u % 4) + 4) % 4;
     const side = Math.floor(t);
@@ -2018,9 +2041,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     sizePost(w, h);
   }
   let look = { bloom: [0.3, 0.45, 0.85], grade: [1.12, 1.08] };
+  let finLook = false; // Finance Bro Edition: a near-monochrome city
   function applyLook() {
     if (bloom) { [bloom.strength, bloom.radius, bloom.threshold] = look.bloom; if (quality !== 'high') bloom.strength *= 0.6; }
-    if (grade) { grade.uniforms.sat.value = look.grade[0]; grade.uniforms.contrast.value = look.grade[1]; }
+    if (grade) { grade.uniforms.sat.value = look.grade[0] * (finLook ? 0.26 : 1); grade.uniforms.contrast.value = look.grade[1] * (finLook ? 1.12 : 1); }
   }
   // Image-based lighting from the city itself: a 360° snapshot from above the board, so shiny things
   // reflect the actual skyline, sky and lights, and ambient light takes on their colours.
@@ -2124,6 +2148,20 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const [x, z, r] = squareRoute(c.userData.R, c.userData.u);
       c.position.set(x, -0.282, z);
       c.rotation.y = -r + (c.userData.speed < 0 ? Math.PI : 0);
+    }
+    if (walkersOn) for (const w of walkers) {
+      const d = w.userData;
+      const du = d.speed * dt * 4;
+      d.u += du;
+      const [x, z, r] = squareRoute(d.R, d.u);
+      // one stride every ~0.11 of distance travelled
+      d.phase += (Math.abs(du) * 2 * d.R / 0.11) * Math.PI;
+      const sw = Math.sin(d.phase);
+      w.position.set(x, -0.276 + Math.abs(Math.cos(d.phase)) * 0.008, z);
+      w.rotation.y = -r + Math.PI / 2 + (d.speed < 0 ? Math.PI : 0);
+      if (d.legL) d.legL.rotation.x = sw * 0.5;
+      if (d.legR) d.legR.rotation.x = -sw * 0.5;
+      if (d.bag) d.bag.rotation.x = -sw * 0.28;
     }
     wheel.rotation.z = time * 0.25;
     for (const cab of cabins) cab.rotation.z = -wheel.rotation.z; // cabins hang level
@@ -2311,6 +2349,15 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (on) goal = { pos: new THREE.Vector3(0, 9, 17), target: new THREE.Vector3(0, 0.5, 0) };
     },
     get camMode() { return camMode; },
+    setEdition(ed) {
+      walkersOn = ed === 'finance';
+      finLook = walkersOn;
+      if (walkersOn) spawnWalkers();
+      walkers.forEach((w) => { w.visible = walkersOn; });
+      cars.forEach((c) => { c.visible = !walkersOn; });
+      applyLook();
+      renderer.shadowMap.needsUpdate = true;
+    },
     get quality() { return quality; },
     setQuality(q) { quality = q; pickedQuality = true; localStorage.setItem('cf_gfx', q); localStorage.removeItem('cf_gfx_auto'); buildComposer(); },
     setCamMode(m) { camMode = m; localStorage.setItem('cf_cam', m); goal = m === 'top' ? topPose() : m === 'follow' ? goal : null; if (m !== 'free') overview(); },
