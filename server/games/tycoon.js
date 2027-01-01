@@ -157,44 +157,65 @@ const P = (s, id) => s.players.find((p) => p.id === id);
 const nm = (s, id) => s.names[id] || 'Someone';
 const money = (n) => `$${n.toLocaleString('en-US')}`;
 
-// ---------- 6ix Finance Bro Edition ----------
-// The stations and utilities are companies anyone can buy shares in. Whoever lands on one pays every
-// other shareholder a dividend; landings push the share price up, quiet rounds let it drift down.
-// Players can borrow from the bank (fair) or the loan shark (fast, brutal), and fully mortgaged streets
-// still charge rent: the bank collects it into the Tims Run pot.
-const COMPANIES = SPACES.map((sp, i) => (sp.type === 'transit' || sp.type === 'utility' ? i : -1)).filter((i) => i >= 0);
+// ---------- 6ix Finance Bro Edition: market rent ----------
+// Every colour set, the transit lines and the utilities are markets. Each has a demand index (x0.5 to x2.0)
+// that multiplies its rent and moves the value of its streets. Demand follows what players do (buying and
+// selling shares), where the pieces are heading (forecast traffic, so a crowded Jail heats up the sets just
+// past it), and how built-up a set is; every round it drifts back towards normal. Anyone can buy shares in
+// any market: each share takes a cut of every rent paid there, out of the owner's pocket, so investing in a
+// leader's set is a real way to catch up. Players can also borrow from the bank (fair) or the loan shark
+// (fast, brutal), and fully mortgaged streets still charge rent: the bank collects it into the pot.
+const MARKETS = [...Object.keys(GROUPS), 'transit', 'utility'];
+const marketOf = (i) => SPACES[i].group || (SPACES[i].type === 'transit' || SPACES[i].type === 'utility' ? SPACES[i].type : null);
+const marketSpaces = (k) => SPACES.map((sp, i) => (marketOf(i) === k ? i : -1)).filter((i) => i >= 0);
 const FIN = {
-  maxShares: 10, // per company, all players together
-  dividend: 0.5, // each landing pays every other shareholder half the share price, per share
-  hitUp: 1.15, idleDown: 0.95, floor: 0.5, cap: 3, spread: 0.9, nudge: 0.03,
+  maxShares: 5, // per market, all players together (investors can take at most 40% of a rent)
+  rentCut: 0.08, // each share takes 8% of every rent paid in its market, out of the owner's rent
+  minD: 0.6, maxD: 2.0,
+  rentPremium: 1.25, // higher stakes than Classic, so the money moving to investors doesn't stall the game
+  revert: 0.1, // each round demand moves 10% of the way back to x1.0
+  flowK: 0.03, // demand change per share bought (or sold) this round
+  trafficK: 0.03, // demand change per unit of above/below-average forecast traffic (steady state: about ±45% at most)
+  buildK: 0.002, // demand drag per building in the set (a hotel set settles about 30% lower)
+  nudge: 0.02, // instant demand move per share traded
+  spread: 0.9,
   bankRate: 0.1, bankTurns: 12, bankShare: 0.5,
   sharkRate: 0.3, sharkTurns: 8, sharkAmounts: [200, 400],
 };
 const FIN_CARDS = [
   { text: 'The CRA froze the richest player\'s best street. Its rent goes to the pot for a round.', fx: { seize: true } },
   { text: 'Tax audit! Pay 10% of your cash into the pot.', fx: { audit: 0.1 } },
-  { text: 'Market crash on Bay Street! Every share price drops 30%.', fx: { market: -0.3 } },
-  { text: 'Bull run! Every share price jumps 20%.', fx: { market: 0.2 } },
+  { text: 'Market crash on Bay Street! Demand drops 30% everywhere.', fx: { market: -0.3 } },
+  { text: 'Bull run! Demand jumps 20% everywhere.', fx: { market: 0.2 } },
   { text: 'Government bailout: the poorest player gets $150.', fx: { bailout: 150 } },
   { text: 'Dividend day: the bank pays every shareholder $10 a share.', fx: { dividendDay: 10 } },
 ];
 function initFin() {
   const stocks = {};
-  for (const i of COMPANIES) {
-    const start = Math.round(SPACES[i].price * 0.1);
-    stocks[i] = { start, price: start, holders: {}, hit: false, hist: [start] };
+  for (const k of MARKETS) {
+    const sp = marketSpaces(k);
+    const start = Math.round(sp.reduce((a, i) => a + SPACES[i].price, 0) / sp.length / 10);
+    stocks[k] = { start, price: start, demand: 1, flow: 0, holders: {}, hist: [1] };
   }
   return { stocks, loans: {}, seized: null, paid: {}, earned: {} };
 }
+const demandOf = (s, i) => (s.fin && marketOf(i) ? s.fin.stocks[marketOf(i)].demand : 1);
+// a street's value floats with demand; mortgages pay on today's value (within limits, so it can't be farmed)
+const valueOf = (s, i) => Math.round(SPACES[i].price * demandOf(s, i));
+const mortgageValue = (s, i) => Math.round((SPACES[i].price / 2) * Math.min(1.5, demandOf(s, i)));
+const unmortgageCost = (s, i) => Math.ceil(SPACES[i].price * 0.55 * Math.max(0.8, demandOf(s, i)));
 // what each player paid for the shares they still hold, and the dividends they've collected
-const addPaid = (s, pid, i, x) => { const m = s.fin.paid || (s.fin.paid = {}); const mine = m[pid] || (m[pid] = {}); mine[i] = Math.max(0, (mine[i] || 0) + x); };
+const addPaid = (s, pid, k, x) => { const m = s.fin.paid || (s.fin.paid = {}); const mine = m[pid] || (m[pid] = {}); mine[k] = Math.max(0, (mine[k] || 0) + x); };
 const addEarned = (s, pid, x) => { const m = s.fin.earned || (s.fin.earned = {}); m[pid] = (m[pid] || 0) + x; };
 const sharesOut = (st) => Object.values(st.holders).reduce((a, b) => a + b, 0);
 const sellValue = (st) => Math.floor(st.price * FIN.spread);
-const setPrice = (st, p) => { st.price = Math.round(Math.max(st.start * FIN.floor, Math.min(st.start * FIN.cap, p)) * 100) / 100; };
+function setDemand(st, d) {
+  st.demand = Math.round(Math.max(FIN.minD, Math.min(FIN.maxD, d)) * 1000) / 1000;
+  st.price = Math.round(st.start * st.demand * 100) / 100;
+}
 function portfolio(s, pid) {
   if (!s.fin) return 0;
-  return COMPANIES.reduce((n, i) => n + (s.fin.stocks[i].holders[pid] || 0) * sellValue(s.fin.stocks[i]), 0);
+  return MARKETS.reduce((n, k) => n + (s.fin.stocks[k].holders[pid] || 0) * sellValue(s.fin.stocks[k]), 0);
 }
 function loanOwed(s, pid) {
   const L = s.fin && s.fin.loans[pid];
@@ -209,34 +230,48 @@ function landChance(from, to, inJail) {
   for (let v = 2; v <= 12; v += 2) if (v < d) pr += (1 / 36) * two(d - v);
   return pr;
 }
+// expected landings in a market next round, from where every piece is now
+function forecast(s, k) {
+  const sp = marketSpaces(k);
+  return s.players.filter((q) => !q.bankrupt).reduce((a, q) => a + sp.reduce((b, i) => b + landChance(q.pos, i, !!q.jail), 0), 0);
+}
 function maxBankLoan(s, pid) {
   if (!s.fin) return 0;
   const L = s.fin.loans[pid] || {};
   const cap = Math.floor((netWorth(s, pid) * FIN.bankShare) / 50) * 50;
   return Math.max(0, cap - (L.bank ? L.bank.principal : 0));
 }
-function payDividends(s, p, i) {
-  const st = s.fin.stocks[i];
-  const per = Math.max(1, Math.round(st.price * FIN.dividend));
-  const owed = Object.entries(st.holders).filter(([id, n]) => id !== p.id && n > 0 && !P(s, id).bankrupt).map(([id, n]) => [id, n * per]);
-  const total = owed.reduce((a, [, x]) => a + x, 0);
-  if (total && p.money >= total) {
-    p.money -= total;
-    for (const [id, x] of owed) { P(s, id).money += x; addEarned(s, id, x); cashEv(s, p.id, id, x, `dividends on ${SPACES[i].name}`, '📈'); }
-    log(s, `📈 ${nm(s, p.id)} paid ${money(total)} in dividends on ${SPACES[i].name} to ${owed.map(([id]) => nm(s, id)).join(', ')}.`);
-  } else for (const [id, x] of owed) { addEarned(s, id, x); charge(s, p.id, id, x, `dividends on ${SPACES[i].name}`); }
-  setPrice(st, st.price * FIN.hitUp);
-  st.hit = true;
-  st.hist.push(st.price);
-  if (st.hist.length > 16) st.hist.shift();
+// shareholders take their cut of a rent that was just paid to the owner
+function payRentDividends(s, owner, i, rent) {
+  const st = s.fin.stocks[marketOf(i)];
+  const cuts = Object.entries(st.holders).filter(([id, n]) => id !== owner && n > 0 && !P(s, id).bankrupt).map(([id, n]) => [id, Math.floor(rent * FIN.rentCut * n)]).filter(([, x]) => x > 0);
+  if (!cuts.length) return;
+  const o = P(s, owner);
+  for (const [id, x] of cuts) {
+    const pay = Math.min(x, o.money);
+    if (pay <= 0) break;
+    o.money -= pay;
+    P(s, id).money += pay;
+    addEarned(s, id, pay);
+    cashEv(s, owner, id, pay, `dividends on ${SPACES[i].name}`, '📈');
+  }
+  log(s, `📈 Shareholders took ${money(cuts.reduce((a, [, x]) => a + x, 0))} in dividends out of ${nm(s, owner)}'s rent at ${SPACES[i].name}.`);
 }
 function finRound(s) {
   if (!s.fin) return;
-  for (const i of COMPANIES) {
-    const st = s.fin.stocks[i];
-    if (!st.hit) setPrice(st, st.price * FIN.idleDown);
-    st.hit = false;
-    st.hist.push(st.price);
+  const f = Object.fromEntries(MARKETS.map((k) => [k, forecast(s, k) / marketSpaces(k).length]));
+  const avg = MARKETS.reduce((a, k) => a + f[k], 0) / MARKETS.length || 1;
+  for (const k of MARKETS) {
+    const st = s.fin.stocks[k];
+    const built = marketSpaces(k).reduce((a, i) => a + (s.houses[i] || 0), 0);
+    let d = st.demand;
+    d += (1 - d) * FIN.revert;
+    d += st.flow * FIN.flowK;
+    d += (Math.min(2.5, f[k] / avg) - 1) * FIN.trafficK;
+    d -= built * FIN.buildK;
+    setDemand(st, d);
+    st.flow = 0;
+    st.hist.push(st.demand);
     if (st.hist.length > 16) st.hist.shift();
   }
   if (s.fin.seized && s.round >= s.fin.seized.until) { log(s, `🏛️ ${SPACES[s.fin.seized.i].name} is unfrozen.`); s.fin.seized = null; }
@@ -255,7 +290,7 @@ function accrueInterest(s, p) {
 function seizeBest(s, pid) {
   const mine = SPACES.map((_, i) => i).filter((i) => s.owner[i] === pid);
   if (!mine.length) return null;
-  const val = (i) => (s.mortgaged[i] ? SPACES[i].price / 2 : SPACES[i].price);
+  const val = (i) => (s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i));
   const i = mine.sort((a, b) => val(b) - val(a))[0];
   let v = val(i);
   const sp = SPACES[i];
@@ -292,31 +327,36 @@ function finAction(s, pid, act) {
   const me = P(s, pid);
   const owing = s.debts.some((d) => d.pid === pid);
   if (act.type === 'buyShares' || act.type === 'sellShares') {
-    const i = Number(act.space);
-    const st = s.fin.stocks[i];
-    assert(st, 'That isn\'t a company.');
-    const n = Math.max(1, Math.min(5, Math.floor(Number(act.n) || 1)));
+    const k = MARKETS.includes(act.market) ? act.market : marketOf(Number(act.space));
+    const st = k && s.fin.stocks[k];
+    assert(st, 'That isn\'t a market.');
+    const label = k === 'transit' ? 'Transit' : k === 'utility' ? 'Utilities' : `the ${k} set`;
+    const n = Math.max(1, Math.min(FIN.maxShares, Math.floor(Number(act.n) || 1)));
     const have = st.holders[pid] || 0;
     me.mktTurn = me.turns;
     if (act.type === 'buyShares') {
       assert(!owing, 'Settle your debt before buying shares.');
-      assert(sharesOut(st) + n <= FIN.maxShares, `Only ${FIN.maxShares - sharesOut(st)} share${FIN.maxShares - sharesOut(st) === 1 ? '' : 's'} left in ${SPACES[i].name}.`);
+      const left = FIN.maxShares - sharesOut(st);
+      assert(n <= left, left ? `Only ${left} share${left === 1 ? '' : 's'} left in ${label}.` : `${label} is sold out.`);
+      const d0 = st.demand;
       let cost = 0;
-      for (let k = 0; k < n; k++) { cost += Math.ceil(st.price); setPrice(st, st.price * (1 + FIN.nudge)); }
-      if (me.money < cost) { for (let k = 0; k < n; k++) setPrice(st, st.price / (1 + FIN.nudge)); assert(false, `That costs ${money(cost)}.`); }
+      for (let j = 0; j < n; j++) { cost += Math.ceil(st.price); setDemand(st, st.demand + FIN.nudge); }
+      if (me.money < cost) { setDemand(st, d0); assert(false, `That costs ${money(cost)}.`); }
       me.money -= cost;
-      addPaid(s, pid, i, cost);
+      st.flow += n;
+      addPaid(s, pid, k, cost);
       st.holders[pid] = have + n;
-      log(s, `📈 ${nm(s, pid)} bought ${n} share${n > 1 ? 's' : ''} of ${SPACES[i].name} for ${money(cost)}.`);
+      log(s, `📈 ${nm(s, pid)} bought ${n} share${n > 1 ? 's' : ''} of ${label} for ${money(cost)}.`);
     } else {
-      assert(have >= n, `You only have ${have} share${have === 1 ? '' : 's'} of ${SPACES[i].name}.`);
+      assert(have >= n, `You only have ${have} share${have === 1 ? '' : 's'} of ${label}.`);
       let got = 0;
-      for (let k = 0; k < n; k++) { got += sellValue(st); setPrice(st, st.price * (1 - FIN.nudge)); }
+      for (let j = 0; j < n; j++) { got += sellValue(st); setDemand(st, st.demand - FIN.nudge); }
       me.money += got;
-      const paid = ((s.fin.paid || {})[pid] || {})[i] || 0;
-      addPaid(s, pid, i, -(have === n ? paid : Math.round((paid * n) / have)));
+      st.flow -= n;
+      const paid = ((s.fin.paid || {})[pid] || {})[k] || 0;
+      addPaid(s, pid, k, -(have === n ? paid : Math.round((paid * n) / have)));
       if (have === n) delete st.holders[pid]; else st.holders[pid] = have - n;
-      log(s, `📉 ${nm(s, pid)} sold ${n} share${n > 1 ? 's' : ''} of ${SPACES[i].name} for ${money(got)}.`);
+      log(s, `📉 ${nm(s, pid)} sold ${n} share${n > 1 ? 's' : ''} of ${label} for ${money(got)}.`);
     }
     return;
   }
@@ -374,7 +414,7 @@ function ownsSet(s, pid, g) { return groupSpaces(g).every((i) => s.owner[i] === 
 const countOwned = (s, pid, type) => SPACES.reduce((n, sp, i) => n + (sp.type === type && s.owner[i] === pid ? 1 : 0), 0);
 
 function rentFor(s, i, dice) {
-  return Math.round(baseRent(s, i, dice) * (s.overtime ? overtimeRule(s, 'overtimeRent', 2) : 1));
+  return Math.round(baseRent(s, i, dice) * (s.fin ? demandOf(s, i) * FIN.rentPremium : 1) * (s.overtime ? overtimeRule(s, 'overtimeRent', 2) : 1));
 }
 function baseRent(s, i, dice) {
   const sp = SPACES[i];
@@ -392,7 +432,7 @@ function netWorth(s, pid) {
   let w = p.money;
   SPACES.forEach((sp, i) => {
     if (s.owner[i] !== pid) return;
-    w += s.mortgaged[i] ? sp.price / 2 : sp.price;
+    w += s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i);
     if (sp.group) w += (s.houses[i] || 0) * GROUPS[sp.group].house;
   });
   return Math.round(w + portfolio(s, pid) - loanOwed(s, pid));
@@ -404,7 +444,7 @@ function raisable(s, pid) {
   SPACES.forEach((sp, i) => {
     if (s.owner[i] !== pid) return;
     if (sp.group) r += ((s.houses[i] || 0) * GROUPS[sp.group].house) / 2;
-    if (!s.mortgaged[i]) r += sp.price / 2;
+    if (!s.mortgaged[i]) r += mortgageValue(s, i);
   });
   return Math.floor(r + portfolio(s, pid));
 }
@@ -539,7 +579,6 @@ function land(s, p, dice) {
   const sp = SPACES[i];
   if (buyable(i)) {
     const o = s.owner[i];
-    if (s.fin && s.fin.stocks[i]) payDividends(s, p, i);
     if (o == null) { s.turn.stage = 'buy'; return; }
     if (o === p.id) return;
     if (s.fin && (s.mortgaged[i] || (s.fin.seized && s.fin.seized.i === i))) {
@@ -549,7 +588,10 @@ function land(s, p, dice) {
     }
     if (s.mortgaged[i]) { log(s, `${sp.name} is mortgaged, so ${nm(s, p.id)} pays no rent.`); return; }
     if (s.rules && !s.rules.jailRent && P(s, o).jail) { log(s, `${nm(s, o)} is in Jail, so ${nm(s, p.id)} stays at ${sp.name} for free.`); return; }
-    charge(s, p.id, o, rentFor(s, i, dice), `rent at ${sp.name}`);
+    const rent = rentFor(s, i, dice);
+    const debts = s.debts.length;
+    charge(s, p.id, o, rent, `rent at ${sp.name}`);
+    if (s.fin && s.debts.length === debts) payRentDividends(s, o, i, rent);
   } else if (sp.type === 'card') {
     drawCard(s, p, dice);
   } else if (sp.type === 'tax') {
@@ -597,14 +639,14 @@ function drawCard(s, p, dice) {
     const best = rich && SPACES.map((_, i) => i).filter((i) => s.owner[i] === rich.id && !s.mortgaged[i]).sort((a, b) => rentFor(s, b, 7) - rentFor(s, a, 7))[0];
     if (best != null && s.fin) { s.fin.seized = { i: best, until: (s.round || 1) + 1 }; log(s, `🏛️ The CRA froze ${SPACES[best].name} (${nm(s, rich.id)}): its rent goes to the pot until next round.`); } else log(s, 'Nothing to freeze this time.');
   } else if (fx.audit) charge(s, p.id, null, Math.floor(p.money * fx.audit), 'a tax audit', true);
-  else if (fx.market && s.fin) { COMPANIES.forEach((i) => setPrice(s.fin.stocks[i], s.fin.stocks[i].price * (1 + fx.market))); log(s, `${fx.market < 0 ? '📉' : '📈'} Every share price ${fx.market < 0 ? 'fell' : 'rose'} ${Math.abs(fx.market * 100)}%.`); }
+  else if (fx.market && s.fin) { MARKETS.forEach((k) => setDemand(s.fin.stocks[k], s.fin.stocks[k].demand * (1 + fx.market))); log(s, `${fx.market < 0 ? '📉' : '📈'} Every share price ${fx.market < 0 ? 'fell' : 'rose'} ${Math.abs(fx.market * 100)}%: demand and rents moved with it.`); }
   else if (fx.bailout) {
     const poor = s.players.filter((q) => !q.bankrupt).sort((a, b) => netWorth(s, a.id) - netWorth(s, b.id))[0];
     poor.money += fx.bailout; cashEv(s, null, poor.id, fx.bailout, 'a government bailout', '🏛️'); log(s, `🏛️ ${nm(s, poor.id)} got a ${money(fx.bailout)} bailout.`);
   } else if (fx.dividendDay && s.fin) {
     for (const q of s.players) {
       if (q.bankrupt) continue;
-      const n = COMPANIES.reduce((a, i) => a + (s.fin.stocks[i].holders[q.id] || 0), 0);
+      const n = MARKETS.reduce((a, k) => a + (s.fin.stocks[k].holders[q.id] || 0), 0);
       if (n) { q.money += n * fx.dividendDay; addEarned(s, q.id, n * fx.dividendDay); cashEv(s, null, q.id, n * fx.dividendDay, 'dividend day', '📈'); }
     }
   } else if (fx.repairs) {
@@ -779,7 +821,7 @@ function goBankrupt(s, pid, how = 'bankrupt') {
   const p = P(s, pid);
   if (s.fin) {
     p.money += portfolio(s, pid);
-    COMPANIES.forEach((i) => { delete s.fin.stocks[i].holders[pid]; });
+    MARKETS.forEach((k) => { delete s.fin.stocks[k].holders[pid]; });
     delete s.fin.loans[pid];
   }
   const debt = s.debts.find((d) => d.pid === pid);
@@ -861,17 +903,18 @@ function mortgage(s, pid, i) {
   const sp = SPACES[i];
   assert(!s.mortgaged[i], 'Already mortgaged.');
   if (sp.group) assert(groupSpaces(sp.group).every((j) => !s.houses[j]), 'Sell the buildings in this set first.');
+  const value = mortgageValue(s, i);
   s.mortgaged[i] = true;
-  P(s, pid).money += sp.price / 2;
-  cashEv(s, null, pid, sp.price / 2, `mortgaging ${sp.name}`, '🏦');
-  log(s, `🏦 ${nm(s, pid)} mortgaged ${sp.name} for ${money(sp.price / 2)}.`);
+  P(s, pid).money += value;
+  cashEv(s, null, pid, value, `mortgaging ${sp.name}`, '🏦');
+  log(s, `🏦 ${nm(s, pid)} mortgaged ${sp.name} for ${money(value)}.`);
 }
 
 function unmortgage(s, pid, i) {
   assertOwner(s, pid, i);
   const sp = SPACES[i];
   assert(s.mortgaged[i], "That isn't mortgaged.");
-  const cost = Math.ceil(sp.price * 0.55);
+  const cost = unmortgageCost(s, i);
   const p = P(s, pid);
   assert(p.money >= cost, `Unmortgaging costs ${money(cost)}.`);
   p.money -= cost;
@@ -1132,7 +1175,7 @@ function adminView(s) {
 function autoSettle(s, d) {
   const p = P(s, d.pid);
   const mine = () => SPACES.map((sp, i) => i).filter((i) => s.owner[i] === p.id);
-  if (s.fin) for (const i of COMPANIES) { const n = s.fin.stocks[i].holders[p.id] || 0; if (n && p.money < d.amount) finAction(s, p.id, { type: 'sellShares', space: i, n: Math.min(5, n) }); }
+  if (s.fin) for (const k of MARKETS) { const n = s.fin.stocks[k].holders[p.id] || 0; if (n && p.money < d.amount) finAction(s, p.id, { type: 'sellShares', market: k, n }); }
   for (let guard = 0; p.money < d.amount && guard < 200; guard++) {
     const built = mine().filter((i) => (s.houses[i] || 0) > 0).sort((a, b) => s.houses[b] - s.houses[a]);
     let sold = false;
@@ -1244,7 +1287,7 @@ function botAct(s, pid, ctx, level = 'normal') {
       if (s.houses[i] === 5 && s.rules && s.rules.limited && supply(s).houses < 4) continue;
       if (s.houses[i] >= Math.max(...set.map((j) => s.houses[j] || 0))) return { type: 'sell', space: i };
     }
-    if (s.fin) { const held = COMPANIES.find((i) => s.fin.stocks[i].holders[pid]); if (held != null) return { type: 'sellShares', space: held, n: Math.min(5, s.fin.stocks[held].holders[pid]) }; }
+    if (s.fin) { const held = MARKETS.find((k) => s.fin.stocks[k].holders[pid]); if (held) return { type: 'sellShares', market: held, n: s.fin.stocks[held].holders[pid] }; }
     const canMortgage = mineList.filter((i) => !s.mortgaged[i] && (!SPACES[i].group || groupSpaces(SPACES[i].group).every((j) => !s.houses[j])))
       .sort((a, b) => propValue(s, pid, a) - propValue(s, pid, b));
     if (canMortgage.length) return { type: 'mortgage', space: canMortgage[0] };
@@ -1316,17 +1359,24 @@ function botFinance(s, pid, me, cfg) {
   const L = s.fin.loans[pid];
   if (L) for (const kind of ['shark', 'bank']) if (L[kind] && me.money - L[kind].owed >= cfg.reserve * 2) return { type: 'repay', kind };
   if (me.mktTurn === me.turns) return null; // one trade per turn: no churning while everyone waits
-  const others = s.players.filter((q) => q.id !== pid && !q.bankrupt);
-  const chance = (i) => 1 - others.reduce((a, q) => a * (1 - landChance(q.pos, i, !!q.jail)), 1);
-  for (const i of COMPANIES) {
-    const st = s.fin.stocks[i];
+  const rentIn = (k) => marketSpaces(k).reduce((a, i) => a + (s.owner[i] && s.owner[i] !== pid && !s.mortgaged[i] ? rentFor(s, i, 7) : 0), 0);
+  for (const k of MARKETS) {
+    const st = s.fin.stocks[k];
     const have = st.holders[pid] || 0;
-    if (have && (st.price >= st.start * 1.8 || (chance(i) < 0.06 && st.price > st.start * 1.25))) return { type: 'sellShares', space: i, n: Math.min(5, have) };
+    if (have && (st.demand >= 1.55 || (st.demand > 1.15 && forecast(s, k) < 0.15))) return { type: 'sellShares', market: k, n: have };
   }
-  const pick = COMPANIES.map((i) => ({ i, c: chance(i), st: s.fin.stocks[i] }))
-    .filter((x) => x.c >= 0.22 && (x.st.holders[pid] || 0) < 4 && sharesOut(x.st) + 2 <= FIN.maxShares && me.money - x.st.price * 2.2 > cfg.reserve * 2.5)
-    .sort((a, b) => b.c - a.c)[0];
-  if (pick) return { type: 'buyShares', space: pick.i, n: 2 };
+  // defend: if others are skimming my own set, buy shares in it myself
+  for (const k of MARKETS) {
+    const st = s.fin.stocks[k];
+    const mine = marketSpaces(k).filter((i) => s.owner[i] === pid).length;
+    const others = sharesOut(st) - (st.holders[pid] || 0);
+    if (mine >= 2 && others >= 2 && sharesOut(st) < FIN.maxShares && me.money - st.price > cfg.reserve * 2) return { type: 'buyShares', market: k, n: 1 };
+  }
+  // invest where the traffic and the rent are: other people's built-up sets with pieces heading their way
+  const pick = MARKETS.map((k) => ({ k, st: s.fin.stocks[k], score: forecast(s, k) * rentIn(k) * FIN.rentCut }))
+    .filter((x) => x.score > x.st.price * 0.35 && x.st.demand < 1.5 && (x.st.holders[pid] || 0) < 3 && sharesOut(x.st) < FIN.maxShares && me.money - x.st.price * 2.2 > cfg.reserve * 2.5)
+    .sort((a, b) => b.score - a.score)[0];
+  if (pick) return { type: 'buyShares', market: pick.k, n: Math.min(2, FIN.maxShares - sharesOut(pick.st)) };
   return null;
 }
 
@@ -1379,13 +1429,14 @@ function view(s, pid) {
     round: s.round || 1,
     edition: s.fin ? 'finance' : 'classic',
     fin: s.fin ? {
-      stocks: COMPANIES.map((i) => { const st = s.fin.stocks[i]; return { i, price: st.price, start: st.start, sell: sellValue(st), out: sharesOut(st), holders: st.holders, hist: st.hist, div: Math.max(1, Math.round(st.price * FIN.dividend)) }; }),
+      stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; return { key: k, spaces: marketSpaces(k), price: st.price, start: st.start, demand: st.demand, sell: sellValue(st), out: sharesOut(st), holders: st.holders, hist: st.hist, forecast: Math.round(forecast(s, k) * 1000) / 1000 }; }),
       loans: Object.fromEntries(Object.entries(s.fin.loans).map(([id, L]) => [id, Object.fromEntries(Object.entries(L).map(([k, x]) => [k, { owed: x.owed, principal: x.principal, dueIn: Math.max(0, x.due - (P(s, id).turns || 0)) }]))])),
       seized: s.fin.seized,
       paid: (s.fin.paid || {})[pid] || {},
       earned: (s.fin.earned || {})[pid] || 0,
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
-      rules: { maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, dividend: FIN.dividend, spread: FIN.spread },
+      rules: { maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
+      values: s.fin ? Object.fromEntries(SPACES.map((sp, i) => (sp.price ? [i, { value: valueOf(s, i), mortgage: mortgageValue(s, i), unmortgage: unmortgageCost(s, i) }] : null)).filter(Boolean)) : null,
     } : null,
     over: s.over,
     winner: s.winner,
@@ -1409,5 +1460,5 @@ module.exports = {
   botAct,
   botPause,
   // exported for tests
-  SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, COMPANIES, FIN, landChance, finRound,
+  SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
 };

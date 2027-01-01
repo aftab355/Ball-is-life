@@ -508,37 +508,51 @@ test('tycoon: a player who goes away while owing money is settled by the bank af
 
 // ---------- 6ix Finance Bro Edition ----------
 const UNION = idx('Union Station');
-test('finance: landing on a company pays dividends to the other shareholders and lifts the price', () => {
+test('finance: shareholders take a cut of every rent, out of the owner\'s pocket', () => {
   const { ctx, s, first } = setup(3, { edition: 'finance' });
-  const other = s.players.find((p) => p.id !== first).id;
-  const st = s.fin.stocks[UNION];
-  assert.strictEqual(st.price, 20);
-  g.action(s, other, { type: 'buyShares', space: UNION, n: 2 }, ctx); // anyone can buy at any time
-  assert.strictEqual(st.holders[other], 2);
-  assert.strictEqual(P(s, other).money, 1500 - 20 - 21);
-  const before = P(s, other).money;
-  const price = st.price;
-  withDice([2, 3], () => roll(s, first, ctx)); // 5 -> Union Station
-  const per = Math.round(price * g.FIN.dividend);
-  assert.strictEqual(P(s, other).money, before + 2 * per);
-  assert.ok(st.price > price, 'a landing pushes the price up');
-  g.action(s, other, { type: 'sellShares', space: UNION, n: 2 }, ctx);
-  assert.ok(!st.holders[other]);
+  const [owner, investor] = s.players.filter((p) => p.id !== first).map((p) => p.id);
+  const fl = idx('Flemingdon Park');
+  s.owner[fl] = owner;
+  g.action(s, investor, { type: 'buyShares', market: 'brown', n: 2 }, ctx); // anyone can buy, any time
+  assert.strictEqual(s.fin.stocks.brown.holders[investor], 2);
+  const o0 = P(s, owner).money; const i0 = P(s, investor).money; const l0 = P(s, first).money;
+  const rent = g.rentFor(s, fl, 3);
+  withDice([1, 2], () => roll(s, first, ctx)); // 3 -> Flemingdon Park
+  const cut = Math.floor(rent * g.FIN.rentCut * 2);
+  assert.strictEqual(P(s, first).money, l0 - rent, 'the lander pays the normal rent, nothing extra');
+  assert.strictEqual(P(s, investor).money, i0 + cut, 'the investor gets 8% per share');
+  assert.strictEqual(P(s, owner).money, o0 + rent - cut, 'out of the owner\'s rent');
 });
 
-test('finance: quiet rounds let share prices drift down; net worth counts shares and loans', () => {
+test('finance: demand moves rent and street values, and drifts back to normal', () => {
   const { ctx, s } = setup(2, { edition: 'finance' });
-  const st = s.fin.stocks[UNION];
   const a = s.players[1].id;
-  g.action(s, a, { type: 'buyShares', space: UNION, n: 1 }, ctx);
-  const p0 = st.price;
+  const hp = idx('High Park');
+  s.owner[hp] = s.players[0].id;
+  const r0 = g.rentFor(s, hp, 7);
+  g.action(s, a, { type: 'buyShares', market: 'orange', n: 4 }, ctx);
   g.finRound(s);
-  assert.ok(st.price < p0, 'no landing this round: the price slips');
+  assert.ok(s.fin.stocks.orange.demand > 1.1, 'buying pushes demand up');
+  assert.ok(g.rentFor(s, hp, 7) > r0, 'and the rent with it');
+  const w = g.netWorth(s, s.players[0].id);
+  assert.ok(w > 1500 + 180, 'the owner\'s street is worth more');
   for (let k = 0; k < 40; k++) g.finRound(s);
-  assert.strictEqual(st.price, st.start * g.FIN.floor, 'but never below the floor');
+  assert.ok(s.fin.stocks.orange.demand < 1.142, 'but the buying wears off');
+  s.fin.stocks.navy.demand = 5; g.finRound(s);
+  assert.ok(s.fin.stocks.navy.demand <= g.FIN.maxD, 'and never leaves its band');
   const w0 = g.netWorth(s, a);
   g.action(s, a, { type: 'loan', kind: 'bank', amount: 200 }, ctx);
   assert.strictEqual(g.netWorth(s, a), w0, 'borrowing does not make you richer');
+});
+
+test('finance: mortgages pay on today\'s value, within limits', () => {
+  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const bp = idx('The Bridle Path');
+  s.owner[bp] = first;
+  s.fin.stocks.navy.demand = 2;
+  const m0 = P(s, first).money;
+  g.action(s, first, { type: 'mortgage', space: bp }, ctx);
+  assert.strictEqual(P(s, first).money - m0, 300, 'hot market: 50% of value, capped at x1.5');
 });
 
 test('finance: mortgaged streets still charge rent, collected by the bank into the pot', () => {
@@ -630,7 +644,7 @@ test('finance: AI players play whole Finance Bro games, using the market', () =>
     }
     assert.ok(st.over, 'the game finished');
     const v = g.view(st, ps[0].id);
-    assert.ok(v.fin && v.fin.stocks.length === 6);
+    assert.ok(v.fin && v.fin.stocks.length === 10);
   }
   assert.ok(marketMoves > 10, `bots used the market (${marketMoves})`);
 });
@@ -638,11 +652,13 @@ test('finance: AI players play whole Finance Bro games, using the market', () =>
 test('finance: the portfolio tracks what you paid and the dividends you collected', () => {
   const { ctx, s, first } = setup(3, { edition: 'finance' });
   const other = s.players.find((p) => p.id !== first).id;
-  g.action(s, other, { type: 'buyShares', space: UNION, n: 2 }, ctx);
-  assert.strictEqual(g.view(s, other).fin.paid[UNION], 41);
-  withDice([2, 3], () => roll(s, first, ctx));
+  const owner = s.players.find((p) => p.id !== first && p.id !== other).id;
+  s.owner[UNION] = owner;
+  g.action(s, other, { type: 'buyShares', market: 'transit', n: 2 }, ctx);
+  assert.strictEqual(g.view(s, other).fin.paid.transit, 41);
+  withDice([2, 3], () => roll(s, first, ctx)); // Union Station: rent, with a cut for the shareholder
   assert.ok(g.view(s, other).fin.earned > 0, 'dividends counted');
-  g.action(s, other, { type: 'sellShares', space: UNION, n: 1 }, ctx);
-  assert.strictEqual(g.view(s, other).fin.paid[UNION], 20, 'selling half removes half the cost (rounded)');
+  g.action(s, other, { type: 'sellShares', market: 'transit', n: 1 }, ctx);
+  assert.strictEqual(g.view(s, other).fin.paid.transit, 20, 'selling half removes half the cost (rounded)');
   assert.deepStrictEqual(g.view(s, first).fin.paid, {}, 'each player sees their own');
 });
