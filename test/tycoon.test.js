@@ -694,3 +694,14 @@ test('finance: the portfolio tracks what you paid and the dividends you collecte
   assert.strictEqual(g.view(s, other).fin.paid.transit, paid0 - Math.round(paid0 / 2), 'selling half removes half the cost');
   assert.deepStrictEqual(g.view(s, first).fin.paid, {}, 'each player sees their own');
 });
+
+test('finance: games saved by an older version are upgraded when loaded', () => {
+  const { s, first } = setup(2, { edition: 'finance' });
+  s.fin.stocks = { 5: { start: 20, price: 20, holders: { [first]: 2 }, hit: false, hist: [20] } }; // the old station-only format
+  s.fin.loans[first] = { bank: { principal: 100, owed: 110, due: 9 } };
+  g.restore(s, Date.now(), 0);
+  const v = g.view(s, first);
+  assert.strictEqual(v.fin.stocks.length, 10);
+  assert.ok(v.fin.stocks.every((st) => st.status));
+  assert.strictEqual(v.fin.loans[first].bank.owed, 110, 'loans carry over');
+});

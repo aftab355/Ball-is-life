@@ -207,6 +207,25 @@ function initFin() {
   }
   return { stocks, loans: {}, seized: null, paid: {}, earned: {}, ipo: null };
 }
+// Games saved by an older version (station-only shares, or markets without the public/private status)
+// are brought up to date when they're loaded: loans and cash carry over, the share market starts afresh.
+function upgradeFin(s) {
+  if (!s || !s.fin) return;
+  const fresh = initFin();
+  const old = s.fin.stocks || {};
+  const stocks = {};
+  for (const k of MARKETS) {
+    const o = old[k];
+    stocks[k] = o && o.status ? o : { ...fresh.stocks[k], holders: o && o.holders ? o.holders : {}, demand: o && o.demand ? o.demand : 1 };
+    if (!stocks[k].status) stocks[k].status = fresh.stocks[k].status;
+  }
+  // a colour set that was already complete counts as public, so its shares keep paying
+  for (const k of Object.keys(GROUPS)) if (!(old[k] && old[k].status) && marketSpaces(k).every((i) => s.owner[i] && s.owner[i] === s.owner[marketSpaces(k)[0]])) { stocks[k].status = 'public'; stocks[k].ipoOwner = s.owner[marketSpaces(k)[0]]; }
+  s.fin.stocks = stocks;
+  s.fin.paid = s.fin.paid || {}; s.fin.earned = s.fin.earned || {}; s.fin.loans = s.fin.loans || {};
+  if (s.fin.ipo === undefined) s.fin.ipo = null;
+  for (const k of MARKETS) if (s.fin.stocks[k].price == null) setDemand(s.fin.stocks[k], s.fin.stocks[k].demand || 1);
+}
 const demandOf = (s, i) => (s.fin && marketOf(i) ? s.fin.stocks[marketOf(i)].demand : 1);
 // a street's value floats with demand; mortgages pay on today's value (within limits, so it can't be farmed)
 const valueOf = (s, i) => Math.round(SPACES[i].price * demandOf(s, i));
@@ -1284,6 +1303,7 @@ function autoSettle(s, d) {
 
 // After a server restart: timers resume where they left off, with a little breathing room.
 function restore(s, now, gap) {
+  upgradeFin(s);
   if (s.endsAt) s.endsAt += gap;
   const t = s.turn;
   if (t) { if (t.goBy) t.goBy = Math.max(t.goBy + gap, now + 8000); t.awaySince = null; }
@@ -1292,6 +1312,7 @@ function restore(s, now, gap) {
 }
 
 function check(s, ctx) {
+  if (s.fin && !s.fin.stocks[MARKETS[0]]) upgradeFin(s);
   if (s.over) return;
   if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
   if (s.auction && (ctx.now >= s.auction.endsAt || auctionSettled(s, ctx))) closeAuction(s);
@@ -1493,6 +1514,7 @@ const BOARD = SPACES.map((sp, i) => ({
 }));
 
 function view(s, pid) {
+  if (s.fin && (!s.fin.stocks[MARKETS[0]] || !s.fin.stocks[MARKETS[0]].status)) upgradeFin(s);
   return {
     gameId: s.id,
     players: s.players.map((p) => ({ ...p, worth: netWorth(s, p.id) })),
