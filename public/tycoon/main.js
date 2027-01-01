@@ -1071,10 +1071,29 @@ function propertyModal(v, i) {
   const info = { start: 'Collect $200 every time you pass.', jail: 'Just visiting, unless you were sent here.', free: 'Land here to scoop the Tims Run pot of taxes and fines.',
     gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)} to the city.` }[sp.type];
   const labels = ['Rent', 'With 1 house', 'With 2 houses', 'With 3 houses', 'With 4 houses', 'With a HOTEL'];
+  // Finance: book rent (printed) next to market rent (today's demand and premium), and what the owner keeps
+  // after the shareholders' cut, which grows with the owner's risk
+  const mkKey = v.fin && marketKeyOf(v, i);
+  const mkSt = mkKey && v.fin.stocks.find((x) => x.key === mkKey);
+  const k = liveK(v, i);
+  let cutPct = 0; let cutNote = '';
+  if (mkSt && owner && mkSt.paying) {
+    const outside = Object.entries(mkSt.holders).filter(([id, n]) => id !== owner && n > 0);
+    const n = outside.reduce((a, [, x]) => a + x, 0);
+    const risk = (v.fin.risk && v.fin.risk[owner]) || 'safe';
+    const per = v.fin.rules.cuts[{ safe: 0, stretched: 1, distressed: 2 }[risk]];
+    cutPct = Math.min(0.5, n * per);
+    if (n) cutNote = `Shareholders take <b>${Math.round(cutPct * 100)}%</b> of each rent: ${n} share${n === 1 ? '' : 's'} × ${Math.round(per * 100)}%${risk !== 'safe' ? ` (owner looks ${risk})` : ''} · ${outside.map(([id, x]) => `${esc(nameOf(id))} ${x}`).join(', ')}`;
+  }
+  const cols = v.fin && k !== 1;
+  const keepCol = cols && cutPct > 0;
+  const cells = (r) => (cols ? `<td class="book">${$m(r)}</td><td class="mkt ${k >= 1 ? 'up' : 'down'}">${$m(Math.round(r * k))}</td>${keepCol ? `<td class="keep">${$m(Math.round(r * k * (1 - cutPct)))}</td>` : ''}` : `<td>${$m(r)}</td>`);
+  const head = cols ? `<tr class="cols"><td></td><td>Book</td><td>Market</td>${keepCol ? '<td>You keep</td>' : ''}</tr>` : '';
+  const span = cols ? (keepCol ? 4 : 3) : 2;
   let table = '';
-  if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}</td><td>${liveRent(v, i, r)}</td></tr>`).join('')
-    + `<tr class="note"><td colspan="2">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td>${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td>${$m(mortgageOf(v, i))}</td></tr>`;
-  if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${liveRent(v, i, r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(mortgageOf(v, i))}</td></tr>`;
+  if (sp.type === 'prop') table = head + sp.rents.map((r, n) => `<tr class="${owner && n === h ? 'cur' : ''}"><td>${labels[n]}</td>${cells(r)}</tr>`).join('')
+    + `<tr class="note"><td colspan="${span}">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td colspan="${span - 1}">${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td colspan="${span - 1}">${$m(mortgageOf(v, i))}</td></tr>`;
+  if (sp.type === 'transit') table = head + sp.rents.map((r, n) => `<tr><td>${n + 1} stop${n ? 's' : ''} owned</td>${cells(r)}</tr>`).join('') + `<tr><td>Mortgage value</td><td colspan="${span - 1}">${$m(mortgageOf(v, i))}</td></tr>`;
   if (sp.type === 'utility') { const k = liveK(v, i); table = `<tr><td>One utility owned</td><td>dice × ${Math.round(4 * k * 10) / 10}</td></tr><tr><td>Both utilities owned</td><td>dice × ${Math.round(10 * k * 10) / 10}</td></tr>`; }
   const mk = v.fin && marketKeyOf(v, i);
   const stock = mk && v.fin.stocks.find((x) => x.key === mk);
@@ -1082,10 +1101,11 @@ function propertyModal(v, i) {
     const prev = stock.hist.length > 1 ? stock.hist[stock.hist.length - 2] : 1;
     const up = stock.demand >= prev;
     const shares = stock.status === 'public' ? `${v.fin.rules.maxShares - stock.out} shares left` : stock.status === 'private' ? 'private' : 'not listed';
-    table = `<tr class="live-head"><td colspan="2"><span class="lh-d ${up ? 'up' : 'down'}">${ic('trend')} Demand ${xD(stock.demand)} ${up ? '▲' : '▼'}</span><span>Value ${$m(v.fin.values[i].value)}</span><span>${shares}</span></td></tr>` + table;
+    if (cutNote) table = `<tr class="cut-note"><td colspan="${span}">${cutNote}</td></tr>` + table;
+    table = `<tr class="live-head"><td colspan="${span}"><div class="lh"><span class="lh-d ${up ? 'up' : 'down'}">${ic('trend')} Demand ${xD(stock.demand)} ${up ? '▲' : '▼'}</span><span>Value ${$m(v.fin.values[i].value)}</span><span>${shares}</span></div></td></tr>` + table;
   }
-  if (v.fin && v.mortgaged[i]) table += '<tr class="note"><td colspan="2">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>';
-  if (v.fin && v.fin.seized && v.fin.seized.i === i) table += '<tr class="note"><td colspan="2">🏛️ Frozen by the CRA: rent goes to the pot this round.</td></tr>';
+  if (v.fin && v.mortgaged[i]) table += '<tr class="note"><td colspan="${span}">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>';
+  if (v.fin && v.fin.seized && v.fin.seized.i === i) table += '<tr class="note"><td colspan="${span}">🏛️ Frozen by the CRA: rent goes to the pot this round.</td></tr>';
   // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
   const why = mine ? manageRules(v, i) : {};
   const b = (label, act, cls, reason) => btn(label, act, cls, reason ? 'disabled' : '');

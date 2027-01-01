@@ -723,7 +723,8 @@ tr.note.mk td { color: #0f6e3c; }
 .live-rent { display: inline-flex; align-items: baseline; gap: 3px; font-variant-numeric: tabular-nums; transition: color .3s ease; }
 .live-rent i { font-style: normal; font-size: .7em; }
 .live-rent.up i { color: #18a05a; } .live-rent.down i { color: #d83a40; }
-tr.live-head td { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; font-size: 12px; color: #5a6380; padding: 6px 0; }
+tr.live-head td { padding: 6px 0; }
+tr.live-head .lh { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; font-size: 12px; color: #5a6380; }
 tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a; } tr.live-head .lh-d.down { color: #c2363c; }
 
 .ticker { align-items: center; }
@@ -748,3 +749,13 @@ tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a;
 .bill { position: fixed; left: 0; top: 0; width: 28px; height: 16px; border-radius: 3px; z-index: 6; pointer-events: none; will-change: transform;
   background: linear-gradient(135deg, #7fe0a0, #3fae6a 55%, #2f8f55); box-shadow: 0 3px 8px rgba(0,0,0,.35), inset 0 0 0 1.5px rgba(255,255,255,.55); }
 .bill::after { content: '$'; position: absolute; inset: 0; display: grid; place-items: center; font: 800 10px/1 Montserrat, sans-serif; color: rgba(12,60,32,.85); }
+
+/* book vs market rent columns */
+.deed-table tr.cols td { font-size: 10px; font-weight: 800; letter-spacing: .1em; color: #8a91a8; text-transform: uppercase; text-align: right; padding-bottom: 2px; }
+.deed-table td.book, .deed-table td.mkt, .deed-table td.keep { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 10px; }
+.deed-table td.book { color: #8a91a8; font-weight: 600; }
+.deed-table td.mkt { font-weight: 800; } .deed-table td.mkt.up { color: #128a4a; } .deed-table td.mkt.down { color: #c2363c; }
+.deed-table td.keep { font-weight: 800; color: #1f2440; }
+.deed-table tr.cut-note td { font-size: 12px; color: #7a5a10; background: #fff6dc; border-radius: 8px; padding: 6px 8px; text-align: center; }
+.deed-table tr.cur td.mkt, .deed-table tr.cur td.keep { text-decoration: underline; text-underline-offset: 3px; }
+.deed-table td:first-child { white-space: nowrap; }
