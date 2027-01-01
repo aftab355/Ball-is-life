@@ -7,9 +7,11 @@ const $ribbon = document.getElementById('ribbon');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Icons: drop an icon file in /tycoon/icons/<name>.svg and add its name here, and every place that uses it
 // switches from the emoji stand-in to the real icon.
-const ICON_FILES = new Set([]);
+// 'ink' icons are black artwork (shown white on the dark UI), 'line' icons are white outlines
+const ICON_SRC = { market: 'market.svg', shares: 'shares.svg', trade: 'trade.svg', bank: 'bank.svg', guide: 'guide.svg', streets: 'streets.svg',
+  menu: 'menu.png', close: 'close.png', sound: 'sound.png', mute: 'mute.png', location: 'location.png', home: 'home.png', expand: 'expand.png', settings: 'settings.png', camera: 'camera.png', trend: 'trend.png', refresh: 'refresh.png' };
 const ICON_EMOJI = { cash: '💵', worth: '📈', streets: '🏙️', house: '🏠', hotel: '🏨', market: '📈', bank: '🏦', shark: '🦈', guide: '📘', shares: '📊', loan: '💳', frozen: '🏛️', trade: '🤝', close: '✕' };
-const ic = (name) => (ICON_FILES.has(name) ? `<img class="ico" src="/tycoon/icons/${name}.svg" alt="">` : (ICON_EMOJI[name] || ''));
+const ic = (name) => (ICON_SRC[name] ? `<img class="ico ${ICON_SRC[name].endsWith('.svg') ? 'ink' : 'line'}" src="/tycoon/icons/${ICON_SRC[name]}" alt="" draggable="false">` : (ICON_EMOJI[name] || ''));
 // chance a piece at "from" lands exactly on "to" on its next turn (doubles give a second roll)
 function landChance(from, to, inJail) {
   const d = (to - from + 32) % 32;
@@ -721,7 +723,7 @@ function topButtons() {
   const v = state.view;
   // Kept to one row: everything else (leave, properties, sound, room code) lives in the ☰ menu.
   return `<div class="topbar">
-    <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">☰</button>
+    <button class="btn icon" data-cmd="drawer" data-value="menu" title="Menu">${ic('menu')}</button>
     ${v ? logo('mini') : `<button class="btn icon" data-cmd="leave" title="Leave">⬅</button>`}
     ${v && v.endsAt && !v.over ? `<span class="chip">⏱️ <span class="timer" data-countdown="${v.endsAt}">--</span></span>` : ''}
     ${v && v.pot != null ? `<span class="chip pot-chip" title="Tims Run pot: land on Tims Run to scoop it">☕ ${$m(v.pot)}</span>` : ''}
@@ -730,7 +732,7 @@ function topButtons() {
     <div class="spacer"></div>
     ${netSignal()}
     ${v && v.fin ? `<button class="btn icon ${state.drawer === 'market' ? 'on' : ''}" data-cmd="drawer" data-value="market" title="Market: shares and loans">${ic('market')}</button>` : ''}
-    ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">🤝${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
+    ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">${ic('trade')}${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>${v && v.fin ? tickerHtml(v) : ''}`;
 }
@@ -858,7 +860,7 @@ function playersBar(v) {
       <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>
         <div class="pmoney" data-money="${p.id}">${p.bankrupt ? '💀 OUT' : $m(state.money[p.id] ?? p.money)}</div>
         <div class="pgrid">${grid}</div></div>
-      ${!p.bankrupt && p.id !== state.me && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn tiny trade-btn" data-cmd="trade" data-value="${p.id}" title="Trade">🤝</button>` : ''}
+      ${!p.bankrupt && p.id !== state.me && !v.over && P(state.me) && !P(state.me).bankrupt ? `<button class="btn tiny trade-btn" data-cmd="trade" data-value="${p.id}" title="Trade">${ic('trade')}</button>` : ''}
     </div>`;
   }).join('')}</div>`;
 }
@@ -1021,7 +1023,7 @@ function tradeModal(v, pid) {
     .filter((i) => { const g = v.board[i].group; return !g || v.board.every((b, j) => b.group !== g || !(v.houses[j] > 0)); });
   const list = (owner, side) => tradable(owner).map((i) => `<label class="check"><input type="checkbox" data-tt="${side}" value="${i}"><span class="sw" style="background:${v.board[i].color || '#5b6478'}"></span>${esc(v.board[i].name)}${v.mortgaged[i] ? ' <span class="muted">(M)</span>' : ''}</label>`).join('') || '<div class="muted small">Nothing tradable</div>';
   return `<div class="modal-bg" data-cmd="close"></div><div class="modal glass">
-    <div class="pc-title">🤝 TRADE WITH ${esc(nameOf(pid).toUpperCase())}</div>
+    <div class="pc-title">${ic('trade')} TRADE WITH ${esc(nameOf(pid).toUpperCase())}</div>
     <div class="trade-cols">
       <div><div class="section-title">YOU GIVE</div>${list(state.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input id="give-money" inputmode="numeric" placeholder="0"></label></div>
       <div><div class="section-title">YOU GET</div>${list(pid, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input id="get-money" inputmode="numeric" placeholder="0"></label></div>
@@ -1063,6 +1065,12 @@ function rentNow(v, i) {
   const full = v.board.every((b, j) => b.group !== sp.group || v.owner[j] === o);
   return $m(full ? sp.rents[0] * 2 : sp.rents[0]);
 }
+// short names for the small map cells (full names stay everywhere else)
+const MAP_LABEL = { 'Thorncliffe Park': 'Thorncliffe', 'Flemingdon Park': 'Flemingdon', 'Land Transfer Tax': 'Land Tax', 'Union Station': 'Union', 'Kensington Market': 'Kensington',
+  'Danforth Avenue': 'Danforth', 'The Don Jail': 'Don Jail', 'Aakif Avenue': 'Aakif Ave', 'Toronto Hydro': 'Hydro', 'Kabir Crescent': 'Kabir Cres', 'Aziz Boulevard': 'Aziz Blvd',
+  'The M4 Express': 'M4', 'Queen Street West': 'Queen St W', 'Distillery District': 'Distillery', 'Yonge-Dundas Square': 'Yonge Dundas', 'Billy Bishop Airport': 'Billy Bishop',
+  'Eaton Centre': 'Eaton Centre', '401 Speed Trap': '401 Trap', 'Aftab Tower': 'Aftab Tower', 'Lake Ontario Water': 'Lake Water', 'Pearson Airport': 'Pearson',
+  'FGTA Centre Court': 'FGTA Court', 'The Bridle Path': 'Bridle Path', 'Harbourfront': 'Harbour front' };
 function boardCell(v, i, who) {
   const t = tileInfo(i);
   const col = Math.abs(t.x) > 4 ? (t.x > 0 ? 9 : 1) : 5 + Math.round(t.x);
@@ -1075,8 +1083,11 @@ function boardCell(v, i, who) {
   const focus = owner && owner.id === who;
   const frozen = v.fin && v.fin.seized && v.fin.seized.i === i;
   const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', sp.price ? 'buyable' : 'special', owner ? 'owned' : '', focus ? 'focus' : owner ? 'other' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', frozen ? 'frozen' : '', state.estateSel === i ? 'sel' : ''].filter(Boolean).join(' ');
-  const short = sp.name.replace(/^The /, '').replace('Boulevard', 'Blvd').replace('Crescent', 'Cres').replace('Avenue', 'Ave').split(/[\s-]/).slice(0, 2).join(' ');
-  return `<button class="${cls}" style="grid-column:${col};grid-row:${row};--g:${sp.color || '#9aa3b8'};--o:${owner ? owner.color : 'transparent'}" data-cmd="estate-sel" data-value="${i}" title="${esc(sp.name)}${owner ? ` · ${esc(nameOf(owner.id))}` : sp.price ? ' · for sale' : ''}">
+  const short = MAP_LABEL[sp.name] || sp.name.replace(/^The /, '');
+  // the longest word decides the size, so every label fits its cell without being cut off
+  const longest = Math.max(...short.split(/\s+/).map((w) => w.length));
+  const fit = Math.min(1, (i % 8 === 0 ? 9 : 7.5) / longest);
+  return `<button class="${cls}" style="grid-column:${col};grid-row:${row};--g:${sp.color || '#9aa3b8'};--o:${owner ? owner.color : 'transparent'};--fit:${fit.toFixed(2)}" data-cmd="estate-sel" data-value="${i}" title="${esc(sp.name)}${owner ? ` · ${esc(nameOf(owner.id))}` : sp.price ? ' · for sale' : ''}">
     ${sp.color ? '<i class="band"></i>' : `<span class="ic">${sp.icon || ''}</span>`}<span class="nm">${esc(short)}</span>
     ${h ? `<span class="bld">${h === 5 ? '<i class="hotel"></i>' : '<i></i>'.repeat(h)}</span>` : ''}
     ${v.mortgaged[i] ? '<span class="tag-m">M</span>' : ''}
@@ -1141,7 +1152,7 @@ function estateHtml(v, who = state.me) {
           <div class="map-key"><span><i class="k-own" style="--o:${me ? me.color : '#5b6af5'}"></i>${isMe ? 'yours' : 'theirs'}</span><span><i class="k-other"></i>someone else's</span><span><i class="k-free"></i>for sale</span><span><i class="k-mort"></i>mortgaged</span></div>
           ${v.supply ? `<div class="small muted">Bank: ${v.supply.houses} houses · ${v.supply.hotels} hotels left</div>` : ''}</div></div></section>
       <section class="estate-deed">${deed}</section>
-      <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">✕</button>
+      <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">${ic('close')}</button>
     </div></div>`;
 }
 function renderDrawerHtml() {
@@ -1187,7 +1198,7 @@ function renderDrawerHtml() {
       if ([...t.give.props, ...t.get.props].some(builtSet)) return 'A set in this deal has buildings now.';
       return null;
     };
-    body = `<div class="pc-title">🤝 TRADES</div>${inc.map((t) => { const pr = problem(t); return `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
+    body = `<div class="pc-title">${ic('trade')} TRADES</div>${inc.map((t) => { const pr = problem(t); return `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
         <div class="row">${btn('✅ ACCEPT', { type: 'acceptTrade', id: t.id }, 'green small', pr ? 'disabled' : '')}${btn('DECLINE', { type: 'declineTrade', id: t.id }, 'small')}</div>${pr ? `<div class="small muted">ⓘ ${esc(pr)}</div>` : ''}</div>`; }).join('')}
       ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('WITHDRAW', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
       ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 on a player panel at the bottom to make one.</p>' : ''}`;
@@ -1196,23 +1207,23 @@ function renderDrawerHtml() {
     const cam = scene.camMode;
     const time = localStorage.getItem('cf_time') || 'day';
     const seg = (cmd, opts, cur) => `<div class="seg">${opts.map(([val, label]) => `<button class="btn small ${cur === val ? 'gold' : ''}" data-cmd="${cmd}" data-value="${val}">${label}</button>`).join('')}</div>`;
-    body = `<div class="pc-title">☰ MENU</div>
+    body = `<div class="pc-title">${ic('settings')} MENU</div>
       <div class="row menu-quick">${v ? '<button class="btn small" data-cmd="drawer" data-value="props">🏠 My properties</button>' : ''}
-        <button class="btn small" data-cmd="sound">${sfx.muted ? '🔇 Sound off' : '🔊 Sound on'}</button>
+        <button class="btn small" data-cmd="sound">${sfx.muted ? `${ic('mute')} Sound off` : `${ic('sound')} Sound on`}</button>
         ${state.room ? `<button class="btn small" data-cmd="copy-invite">🔗 Invite · ${state.room.code}</button>` : ''}
         ${v && v.fin ? `<button class="btn small" data-cmd="guide">${ic('guide')} Market guide</button>` : ''}
         <button class="btn small danger" data-cmd="leave">⬅ Leave</button></div>
       ${v ? `<div class="section-title">CAMERA</div>${seg('cam', [['follow', '🎥 Follow'], ['free', '🖐️ Free'], ['top', '🗺️ Top-down']], cam)}
-      <div class="row"><button class="btn small" data-cmd="findme">📍 Find my piece</button><button class="btn small" data-cmd="overview">🏙️ Whole city</button></div>` : ''}
+      <div class="row"><button class="btn small" data-cmd="findme">${ic('location')} Find my piece</button><button class="btn small" data-cmd="overview">${ic('home')} Whole city</button></div>` : ''}
       ${v ? `<div class="small muted">Round ${v.round || 1}${v.overtime ? ' · ⏱️ OVERTIME is on' : v.overtimeIn != null ? ` · Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'} if nobody goes broke` : v.endsAt ? ' · Timed game (no overtime)' : ' · Overtime is off'}</div>` : ''}
       <div class="section-title">TIME OF DAY</div>${seg('time', [['day', '☀️ Day'], ['sunset', '🌅 Sunset'], ['night', '🌙 Night']], time)}
       <div class="section-title">GRAPHICS</div>${seg('gfx', [['high', '✨ High'], ['balanced', '⚖️ Balanced'], ['fast', '⚡ Fast']], scene.quality)}
-      <div class="row"><button class="btn small" data-cmd="fullscreen">⛶ Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
+      <div class="row"><button class="btn small" data-cmd="fullscreen">${ic('expand')} Full screen</button>${v ? '<button class="btn small" data-cmd="drawer" data-value="log">📜 What happened</button>' : ''}</div>
       ${isHost && v ? `<div class="section-title">HOST</div><div class="stack"><button class="btn small" data-cmd="advance">⏭ Force next step (if someone is stuck)</button>
         ${state.room.players.filter((p) => !p.connected && !p.bot && p.inGame && P(p.id) && !P(p.id).bankrupt).map((p) => `<div class="row"><span class="small">😴 ${esc(p.name)} is away</span><span class="spacer"></span><button class="btn small danger" data-cmd="remove-player" data-value="${p.id}">Remove from game</button></div>`).join('')}
         <button class="btn small danger" data-cmd="to-lobby">⏹ End game for everyone</button></div>` : ''}`;
   }
-  return `<div class="drawer glass"><button class="btn tiny close-x" data-cmd="drawer" data-value="">✕</button>${body}</div>`;
+  return `<div class="drawer glass"><button class="btn tiny close-x" data-cmd="drawer" data-value="" title="Close">${ic('close')}</button>${body}</div>`;
 }
 function renderDrawer() {
   const html = renderDrawerHtml();

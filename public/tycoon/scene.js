@@ -594,6 +594,29 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const slab = new THREE.Mesh(new RoundedBoxGeometry(10.3, 0.34, 10.3, 3, 0.08), std('#f7f4ee', { roughness: 0.6, metalness: 0 }));
   slab.position.y = -0.17; slab.receiveShadow = true; slab.castShadow = true;
   scene.add(slab);
+  // Hand-trowelled plaster (see textures/CREDITS.md) on the board's base and the tiles: a tactile, premium
+  // surface instead of flat plastic. Loaded in the background; the board just looks smooth until it arrives.
+  const plaster = { color: null, normal: null, mats: [] };
+  const texLoader = new THREE.TextureLoader();
+  const plasterTex = (file, srgb) => texLoader.load(`/tycoon/textures/${file}`, (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; applyPlaster(); });
+  plaster.color = plasterTex('plaster-color.jpg', true);
+  plaster.normal = plasterTex('plaster-normal.jpg', false);
+  function plasterOn(mat, repeat, strength) { plaster.mats.push({ mat, repeat, strength }); applyPlaster(); }
+  function applyPlaster() {
+    if (!plaster.color.image || !plaster.normal.image) return;
+    for (const p of plaster.mats) {
+      if (p.done) continue;
+      p.done = true;
+      const c = plaster.color.clone(); c.repeat.set(p.repeat, p.repeat); c.needsUpdate = true;
+      const n = plaster.normal.clone(); n.repeat.set(p.repeat, p.repeat); n.needsUpdate = true;
+      if (p.strength.color) p.mat.map = c;
+      p.mat.normalMap = n;
+      p.mat.normalScale.set(p.strength.normal, p.strength.normal);
+      p.mat.needsUpdate = true;
+    }
+    renderer.shadowMap.needsUpdate = true;
+  }
+  plasterOn(slab.material, 5, { color: true, normal: 0.8 });
   const plaza = new THREE.Mesh(new THREE.PlaneGeometry(7.0, 7.0), new THREE.MeshStandardMaterial({ map: plazaTexture(renderer), roughness: 0.9 }));
   plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.01; plaza.receiveShadow = true;
   Object.assign(plaza.material, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
@@ -669,6 +692,68 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     towers.setColorAt(k, new THREE.Color(palette[k % palette.length]));
   });
   scene.add(towers);
+
+  // Finance Bro Edition: a financial district instead of the box towers: photo-textured glass towers along
+  // the back and mid-rise blocks down the left side (see models/finance/CREDITS.md). Loaded on first use.
+  const finCity = new THREE.Group();
+  finCity.visible = false;
+  scene.add(finCity);
+  let finCityLoading = false;
+  // each mesh (towers) or each "Building_NN" group (blocks) becomes a prototype standing on y = 0
+  function prototypes(root, groupBy) {
+    root.updateMatrixWorld(true);
+    const meshes = [];
+    root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    // parts whose boxes touch belong to the same building
+    const boxes = meshes.map((m) => new THREE.Box3().setFromObject(m).expandByScalar(groupBy ? 0.02 : 0));
+    const parent = meshes.map((_, k) => k);
+    const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+    if (groupBy) for (let a2 = 0; a2 < meshes.length; a2++) for (let b2 = a2 + 1; b2 < meshes.length; b2++) if (boxes[a2].intersectsBox(boxes[b2])) parent[find(a2)] = find(b2);
+    const groups = new Map();
+    meshes.forEach((m, k) => { const r = find(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(m); });
+    return [...groups.values()].map((meshes) => {
+      const g = new THREE.Group();
+      for (const m of meshes) { const c = new THREE.Mesh(m.geometry.clone().applyMatrix4(m.matrixWorld), m.material); c.castShadow = true; c.receiveShadow = true; g.add(c); }
+      const bb = new THREE.Box3().setFromObject(g);
+      const size = bb.getSize(new THREE.Vector3());
+      const c = bb.getCenter(new THREE.Vector3());
+      g.children.forEach((m) => m.geometry.translate(-c.x, -bb.min.y, -c.z));
+      return { g, h: size.y, w: Math.max(size.x, size.z) };
+    }).filter((p) => p.h > 0 && p.w > 0);
+  }
+  function loadFinCity() {
+    if (finCityLoading) return;
+    finCityLoading = true;
+    const loader = new GLTFLoader();
+    loader.load('/tycoon/models/finance/towers.glb', (gl) => {
+      const protos = prototypes(gl.scene).sort((a, b) => b.h - a.h);
+      const spots = towerSpots.filter(([, z]) => z < -8.5).sort((a, b) => b[2] - a[2]).slice(0, light ? 18 : 30);
+      spots.forEach(([x, z, h], k) => {
+        const p = protos[k % protos.length];
+        const sc = Math.min((h * 1.3) / p.h, 1.7 / p.w);
+        const b = p.g.clone();
+        b.scale.setScalar(sc);
+        b.position.set(x, -0.3, z);
+        b.rotation.y = (k % 4) * (Math.PI / 2);
+        finCity.add(b);
+      });
+      renderer.shadowMap.needsUpdate = true;
+    });
+    loader.load('/tycoon/models/finance/blocks.glb', (gl) => {
+      const protos = prototypes(gl.scene, true).filter((p) => p.h > p.w * 0.3).sort((a, b) => b.w - a.w);
+      const n = light ? 7 : 11;
+      for (let k = 0; k < n; k++) {
+        const p = protos[k % protos.length];
+        const sc = 1.9 / p.w;
+        const b = p.g.clone();
+        b.scale.setScalar(sc);
+        b.position.set(-10.2 - (k % 2) * 1.9, -0.3, -7.5 + k * (16.5 / n));
+        b.rotation.y = Math.PI / 2;
+        finCity.add(b);
+      }
+      renderer.shadowMap.needsUpdate = true;
+    });
+  }
 
   // Lighthouse on the beach
   const lighthouse = new THREE.Group();
@@ -842,6 +927,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const base = new THREE.Mesh(new RoundedBoxGeometry(info.w - 0.04, TILE_H, info.d - 0.04, 2, 0.03), std('#ffffff', { roughness: 0.5, metalness: 0 }));
       base.castShadow = true; base.receiveShadow = true;
       const topMat = new THREE.MeshStandardMaterial({ map: tileTexture(sp, info, renderer), roughness: 0.55 });
+      plasterOn(topMat, 0.7, { normal: 0.35 });
+      plasterOn(base.material, 1, { color: true, normal: 0.5 });
       const top = new THREE.Mesh(new THREE.PlaneGeometry(info.w - 0.07, info.d - 0.07).rotateX(-Math.PI / 2), topMat);
       top.position.y = TILE_H / 2 + 0.002;
       top.receiveShadow = true;
@@ -2355,6 +2442,9 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       if (walkersOn) spawnWalkers();
       walkers.forEach((w) => { w.visible = walkersOn; });
       cars.forEach((c) => { c.visible = !walkersOn; });
+      if (walkersOn) loadFinCity();
+      finCity.visible = walkersOn;
+      towers.visible = !walkersOn;
       applyLook();
       renderer.shadowMap.needsUpdate = true;
     },

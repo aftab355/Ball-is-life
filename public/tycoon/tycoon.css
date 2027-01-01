@@ -550,7 +550,10 @@ input:focus, select:focus { border-color: var(--gold2); }
 .cell.frozen { box-shadow: 0 0 0 2px #7aa2ff inset; }
 .cell.sel { outline: 3px solid #ffd23f; outline-offset: 1px; z-index: 3; transform: scale(1.08); }
 .cell .ic { font-size: 1.5em; line-height: 1; }
-.cell .nm { position: relative; max-width: 100%; overflow-wrap: normal; -webkit-hyphens: auto; hyphens: auto; }
+.cell .nm { position: relative; max-width: 100%; font-size: calc(1em * var(--fit, 1)); line-height: 1.05; overflow-wrap: normal; word-break: keep-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* keep the label clear of the colour band */
+.cell.s0 { padding-top: 24%; } .cell.s2 { padding-bottom: 24%; } .cell.s1 { padding-right: 24%; } .cell.s3 { padding-left: 24%; }
+.cell.corner, .cell.special { padding: 3px; }
 .cell.corner .nm { font-size: 1.1em; }
 .cell .bld { position: relative; display: flex; gap: 1px; }
 .cell .bld i { width: .55em; height: .55em; border-radius: 1px; background: #3ccf7a; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
@@ -606,7 +609,13 @@ input:focus, select:focus { border-color: var(--gold2); }
 @keyframes deedSwap { from { opacity: .35; transform: translateX(10px) scale(.985); } to { opacity: 1; transform: none; } }
 
 /* ---------- icons (real icon files replace the emoji stand-ins) ---------- */
-.ico { width: 1.15em; height: 1.15em; vertical-align: -.2em; object-fit: contain; }
+.ico { width: 1.2em; height: 1.2em; vertical-align: -.22em; object-fit: contain; pointer-events: none; }
+.ico.ink { filter: invert(1); }
+.btn.icon .ico { width: 22px; height: 22px; vertical-align: middle; }
+.btn.tiny .ico { width: 14px; height: 14px; }
+/* light surfaces: black artwork stays black, white outlines turn dark */
+.estate-deed-card .ico.ink, .modal.deed .ico.ink, .btn.gold .ico.ink, .btn.green .ico.ink { filter: none; }
+.estate-deed-card .ico.line, .modal.deed .ico.line { filter: invert(1); }
 
 /* ---------- lobby: edition picker ---------- */
 .edition-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
