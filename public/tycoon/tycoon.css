@@ -769,3 +769,60 @@ tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a;
   .deed-table td.book, .deed-table td.mkt, .deed-table td.keep { padding-left: 6px; }
   .deed-table tr.cols td { font-size: 9px; letter-spacing: .04em; }
 }
+
+/* ================= phones: a simpler layout, same buttons =================
+   Portrait phones (narrow) and landscape phones (short) get one or two clean columns; the board map,
+   the ticker and the market sparklines stay on PC. */
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .ticker { display: none; }
+  .estate-map { display: none; }
+  .estate-list { padding: 12px; gap: 10px; }
+  .est-avatar { width: 34px; height: 34px; font-size: 17px; }
+  .est-title { font-size: 15px; }
+  .est-sub { display: none; }
+  .estate-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .estate-stats .stat { padding: 5px 7px; }
+  .estate-stats .stat small { font-size: 8.5px; letter-spacing: .06em; }
+  .estate-stats .stat b { font-size: 13px; }
+  .balance { padding: 6px 8px; }
+  .bs-none { display: none; }
+  .set-head { padding: 6px 9px; }
+  .estate-list .prop-row { padding: 8px 9px; font-size: 13px; }
+  .pick-hint { margin-top: 12px; }
+  /* deeds: compact header, always fit the screen height */
+  .deed-head { padding: 10px 10px 12px; border-width: 4px; }
+  .deed-icon { font-size: 26px; }
+  .deed-name { font-size: 20px; }
+  .deed-label { font-size: 10px; }
+  .deed-body { padding: 10px 12px 12px; gap: 8px; }
+  .modal { max-height: calc(100dvh - 16px); padding: 14px; }
+  .modal.deed { padding: 0; }
+  /* market: the essentials only */
+  .mk-intro, .spark, .st-holders { display: none; }
+  .st-mid { grid-template-columns: 1fr; }
+  .stock { padding: 8px; gap: 6px; }
+  .st-name small { font-size: 10.5px; }
+  .st-price b { font-size: 16px; }
+  .loan-head small { font-size: 11px; }
+  .btn.small { min-height: 36px; }
+}
+/* portrait phones: list first, then the deed of whatever you tap */
+@media (max-width: 720px) {
+  .estate-wrap { display: flex; flex-direction: column; }
+  .estate-list { order: 0; }
+  .estate-deed { order: 1; }
+}
+/* landscape phones: list on the left, deed on the right, both scroll */
+@media (max-height: 560px) and (orientation: landscape) {
+  .estate-wrap { inset: 46px 8px 8px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 10px; }
+  .estate-list, .estate-deed { min-height: 0; max-height: 100%; overflow-y: auto; }
+  .estate-rows { overflow: visible; }
+  .estate-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .estate-x { position: fixed; right: 8px; top: 6px; }
+  .drawer { max-height: calc(100dvh - 56px); }
+}
+@media (max-width: 720px) {
+  /* full height on phones: the player cards stay behind the blur while the overlay is open */
+  .estate-wrap { inset: calc(max(8px, env(safe-area-inset-top)) + 50px) 8px calc(8px + env(safe-area-inset-bottom)); overflow-y: auto; }
+  .estate { z-index: 9; }
+}
