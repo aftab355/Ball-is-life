@@ -731,7 +731,8 @@ function topButtons() {
     ${v && !v.over && v.overtimeIn != null && v.overtimeIn <= 5 ? `<span class="chip warn-chip">⏱️ Overtime in ${v.overtimeIn} round${v.overtimeIn === 1 ? '' : 's'}</span>` : ''}
     <div class="spacer"></div>
     ${netSignal()}
-    ${v && v.fin ? `<button class="btn icon ${state.drawer === 'market' ? 'on' : ''}" data-cmd="drawer" data-value="market" title="Market: shares and loans">${ic('market')}</button>` : ''}
+    ${v && v.fin ? `<button class="btn icon ${state.drawer === 'market' ? 'on' : ''}" data-cmd="drawer" data-value="market" title="Market: buy and sell shares">${ic('trend')}</button>
+      <button class="btn icon ${state.drawer === 'loans' ? 'on' : ''}" data-cmd="drawer" data-value="loans" title="Loans: the bank and the loan shark">${ic('bank')}${v.fin.loans[state.me] ? '<i class="badge-dot">$</i>' : ''}</button>` : ''}
     ${v ? `<button class="btn icon" data-cmd="drawer" data-value="trades" title="Trades">${ic('trade')}${v.trades.some((t) => t.to === state.me) ? '<i class="badge-dot">!</i>' : ''}</button>` : ''}
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>${v && v.fin ? tickerHtml(v) : ''}`;
@@ -753,7 +754,7 @@ function sparkline(hist) {
   return `<svg class="spark ${h[h.length - 1] >= h[0] ? 'up' : 'down'}" viewBox="0 0 100 28" preserveAspectRatio="none"><polyline points="${pts}"/></svg>`;
 }
 // The market: company shares (with the odds of a landing next round) and the two kinds of loan.
-function marketHtml(v) {
+function marketHtml(v, part = 'market') {
   const f = v.fin; const R = f.rules; const me = P(state.me);
   const live = me && !me.bankrupt && !v.over;
   const owing = v.debts.some((d) => d.pid === state.me);
@@ -789,10 +790,12 @@ function marketHtml(v) {
       ${shark ? `<div class="loan-owe danger">You owe <b>${$m(shark.owed)}</b> · due in <b>${shark.dueIn}</b> turn${shark.dueIn === 1 ? '' : 's'}</div>` : ''}
       ${live ? `<div class="row">${shark ? btn(`REPAY ${$m(shark.owed)}`, { type: 'repay', kind: 'shark' }, 'green small', me.money < shark.owed ? 'disabled' : '') : R.sharkAmounts.map((a) => btn(`TAKE ${$m(a)}`, { type: 'loan', kind: 'shark', amount: a }, 'danger small', `data-confirm="Take ${$m(a)} from the loan shark? You'll owe ${pct(R.sharkRate)} more every Payday."`)).join('')}</div>` : ''}</div>`;
   const debtors = v.players.filter((p) => f.loans[p.id] && p.id !== state.me).map((p) => { const x = f.loans[p.id]; const owed = (x.bank ? x.bank.owed : 0) + (x.shark ? x.shark.owed : 0); return `<span class="who-owes" style="--c:${p.color}">${esc(nameOf(p.id))} owes ${$m(owed)}${x.shark ? ' 🦈' : ''}</span>`; }).join('');
-  return `<div class="pc-title">${ic('market')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>
-    <div class="section-title">COMPANIES</div><div class="stocks">${stocks}</div>
-    <div class="section-title">LOANS</div>${loans}
-    ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
+  if (part === 'loans') {
+    return `<div class="pc-title">${ic('bank')} LOANS <button class="btn tiny" data-cmd="guide">How it works</button></div>${loans}
+      ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
+  }
+  return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>
+    <div class="section-title">COMPANIES</div><div class="stocks">${stocks}</div>`;
 }
 function guideHtml() {
   const R = (state.view && state.view.fin && state.view.fin.rules) || { maxShares: 10, bankRate: 0.1, bankTurns: 12, sharkRate: 0.3, sharkTurns: 8, dividend: 0.5, spread: 0.9 };
@@ -801,8 +804,8 @@ function guideHtml() {
     <p class="small muted">Same board, same streets. Now you can invest and borrow your way back into the game.</p>
     <div class="g-sec"><b>${ic('shares')} Company shares</b><p>The 4 transit stops and 2 utilities are companies. Anyone can buy shares, at any time, even on other players' turns (up to ${R.maxShares} shares per company).</p></div>
     <div class="g-sec"><b>${ic('cash')} Dividends</b><p>Whoever lands on a company pays every other shareholder half the share price, per share. Each landing also pushes the price up 15%. A round with no landings lets it slip 5%.</p></div>
-    <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The market shows each company's <i>landing chance</i>: the odds that someone lands there next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price).</p></div>
-    <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Borrow up to half your net worth. ${Math.round(R.bankRate * 100)}% interest each time you pass Payday, due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
+    <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The Market (chart button) shows each company's <i>landing chance</i>: the odds that someone lands there next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price).</p></div>
+    <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Open Loans (bank button). Borrow up to half your net worth. ${Math.round(R.bankRate * 100)}% interest each time you pass Payday, due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
     <div class="g-sec"><b>${ic('shark')} Loan shark</b><p>Instant cash, no checks, ${Math.round(R.sharkRate * 100)}% interest each Payday, due in ${R.sharkTurns} turns. Miss it and he takes your best street <i>and</i> you go to Jail.</p></div>
     <div class="g-sec"><b>${ic('house')} Mortgages</b><p>A mortgaged street still charges rent. The bank collects it into the Tims Run pot.</p></div>
     <div class="g-sec"><b>${ic('frozen')} Market cards</b><p>The Surprise deck adds a CRA freeze on the richest player's best street, tax audits, market crashes, bull runs, bailouts and dividend days.</p></div>
@@ -1162,8 +1165,8 @@ function renderDrawerHtml() {
   // any player's panel opens the same overlay for that player (with a trade button)
   if (state.drawer && state.drawer.startsWith('player:') && v && P(state.drawer.slice(7))) return estateHtml(v, state.drawer.slice(7));
   let body = '';
-  if (state.drawer === 'market' && v && v.fin) {
-    body = marketHtml(v);
+  if ((state.drawer === 'market' || state.drawer === 'loans') && v && v.fin) {
+    body = marketHtml(v, state.drawer);
   } else if (state.drawer === 'chat') {
     body = `<div class="pc-title">💬 CHAT</div><div class="chat-log">${state.chat.map((m) => (m.system ? `<div class="sys">${esc(m.text)}</div>` : `<div><b>${esc(m.name)}:</b> ${esc(m.text)}</div>`)).join('')}</div>
       <form class="row" data-form="chat"><input id="chat-input" maxlength="300" placeholder="Say something…" autocomplete="off" style="flex:1"><button class="btn">SEND</button></form>`;
