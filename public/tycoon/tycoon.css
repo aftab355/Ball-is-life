@@ -758,4 +758,14 @@ tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a;
 .deed-table td.keep { font-weight: 800; color: #1f2440; }
 .deed-table tr.cut-note td { font-size: 12px; color: #7a5a10; background: #fff6dc; border-radius: 8px; padding: 6px 8px; text-align: center; }
 .deed-table tr.cur td.mkt, .deed-table tr.cur td.keep { text-decoration: underline; text-underline-offset: 3px; }
-.deed-table td:first-child { white-space: nowrap; }
+/* only the rent rows keep their label on one line; full-width notes wrap */
+.deed-table { width: 100%; table-layout: auto; }
+.deed-table tr:not(.note):not(.cut-note):not(.live-head):not(.cols) td:first-child { white-space: nowrap; }
+.deed-table tr.note td, .deed-table tr.cut-note td, .deed-table tr.live-head td { white-space: normal; overflow-wrap: anywhere; }
+.modal.deed, .estate-deed-card { max-width: calc(100vw - 16px); }
+.deed-body { overflow-x: hidden; }
+@media (max-width: 480px) {
+  .deed-table td { font-size: 13px; }
+  .deed-table td.book, .deed-table td.mkt, .deed-table td.keep { padding-left: 6px; }
+  .deed-table tr.cols td { font-size: 9px; letter-spacing: .04em; }
+}
