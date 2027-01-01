@@ -767,7 +767,11 @@ function marketHtml(v, part = 'market') {
   const owing = v.debts.some((d) => d.pid === state.me);
   const others = v.players.filter((p) => p.id !== state.me && !p.bankrupt);
   const chance = (i) => 1 - others.reduce((a, q) => a * (1 - landChance(q.pos, i, !!q.jail)), 1);
-  const stocks = f.stocks.map((st) => {
+  const RISK = { safe: '🟢 safe', stretched: '🟡 stretched', distressed: '🔴 distressed' };
+  const myTurn = v.turn.pid === state.me;
+  const listed = f.stocks.filter((st) => st.status === 'public');
+  const closed = f.stocks.filter((st) => st.status !== 'public');
+  const stocks = listed.map((st) => {
     const mine = st.holders[state.me] || 0;
     const prev = st.hist.length > 1 ? st.hist[st.hist.length - 2] : 1;
     const ch = st.demand - prev;
@@ -783,9 +787,10 @@ function marketHtml(v, part = 'market') {
         <div class="st-name"><b>${esc(marketName(st.key))}</b><small><span class="set-pips">${owners}</span> ${rentNowTotal}/${st.spaces.length} renting · ${left} of ${R.maxShares} shares left</small></div>
         <div class="st-price"><b>${xD(st.demand)}</b><small class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch * 100))}%</small></div></div>
       <div class="st-mid">${sparkline(st.hist)}
-        <div class="st-stats"><span>Share <b>$${Math.round(st.price)}</b> · takes <b>${Math.round(R.rentCut * 100)}%</b> of every rent here</span><span title="Chance at least one other player lands in this market on their next turn">Landing chance <b class="${c >= 0.3 ? 'hot' : c < 0.08 ? 'cold' : ''}">${pct(c)}</b></span>
+        <div class="st-stats"><span>Share <b>$${Math.round(st.price)}</b> · takes <b>${Math.round(R.cuts[0] * 100)}–${Math.round(R.cuts[2] * 100)}%</b> of each rent</span><span title="Chance at least one other player lands in this market on their next turn">Landing chance <b class="${c >= 0.3 ? 'hot' : c < 0.08 ? 'cold' : ''}">${pct(c)}</b></span>
           <span>You own <b>${mine}</b>${mine ? ` (${$m(mine * st.sell)})` : ''}</span>${holders ? `<span class="st-holders">${holders}</span>` : ''}</div></div>
-      ${live ? `<div class="row st-btns">${btn(`BUY · $${buy}`, { type: 'buyShares', market: st.key, n: 1 }, 'green small', owing || !left || me.money < buy ? 'disabled' : '')}${btn(`SELL · $${st.sell}`, { type: 'sellShares', market: st.key, n: 1 }, 'small', mine ? '' : 'disabled')}${mine > 1 ? btn('SELL ALL', { type: 'sellShares', market: st.key, n: mine }, 'small') : ''}</div>` : ''}
+      ${(() => { const o = st.spaces.map((i) => v.owner[i]); const ow = o[0] && o.every((x) => x === o[0]) ? o[0] : null; return ow && f.risk && f.risk[ow] ? `<div class="st-risk">Owner ${esc(nameOf(ow))}: <b>${RISK[f.risk[ow]]}</b>${st.paying ? '' : ' · set broken: no dividends'}</div>` : (!st.paying ? '<div class="st-risk">Set broken up: no dividends until it is whole again</div>' : ''); })()}
+      ${live ? `<div class="row st-btns">${btn(`BUY · $${buy}`, { type: 'buyShares', market: st.key, n: 1 }, 'green small', owing || !left || me.money < buy || !myTurn || mine >= R.perPlayerSet || f.held >= R.perPlayerTotal ? 'disabled' : '')}${btn(`SELL · $${st.sell}`, { type: 'sellShares', market: st.key, n: 1 }, 'small', mine ? '' : 'disabled')}${mine > 1 ? btn('SELL ALL', { type: 'sellShares', market: st.key, n: mine }, 'small') : ''}</div>` : ''}
     </div>`;
   }).join('');
   const L = f.loans[state.me] || {};
@@ -818,8 +823,10 @@ function marketHtml(v, part = 'market') {
       ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
   }
   return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>
-    <p class="small muted mk-intro">Demand sets the rent. Buying shares pushes it up, selling pulls it down, and crowded boards (pieces heading somewhere, a full Jail) move it too. Every share takes a cut of the rent paid there, out of the owner's pocket.</p>
-    <div class="stocks">${stocks}</div>`;
+    <p class="small muted mk-intro">A colour set lists when its owner completes it and takes it public. Each share takes a cut of every rent there, out of the owner's pocket (more if the owner looks broke). Demand sets the rent for everyone.</p>
+    <div class="mk-limits small">You hold <b>${f.held}</b>/${R.perPlayerTotal} shares · max ${R.perPlayerSet} per set · ${myTurn ? '<b class="up">your turn: you can buy</b>' : 'buy on your turn, sell any time'}</div>
+    <div class="stocks">${stocks || '<p class="small muted">Nothing listed yet.</p>'}</div>
+    ${closed.length ? `<div class="section-title">NOT ON THE MARKET</div><div class="mk-closed">${closed.map((st) => `<span class="mk-chip" style="--g:${marketColor(v, st.key)}">${esc(marketName(st.key))} <small>${st.status === 'private' ? '🔒 private' : 'lists when completed'}</small> <b>${xD(st.demand)}</b></span>`).join('')}</div>` : ''}`;
 }
 function guideHtml() {
   const R = (state.view && state.view.fin && state.view.fin.rules) || { maxShares: 10, bankRate: 0.1, bankTurns: 12, sharkRate: 0.3, sharkTurns: 8, dividend: 0.5, spread: 0.9 };
@@ -827,7 +834,8 @@ function guideHtml() {
     <div class="pc-title">💼 FINANCE BRO EDITION</div>
     <p class="small muted">Same board, same streets. Now you can invest and borrow your way back into the game.</p>
     <div class="g-sec"><b>${ic('trend')} Market rent</b><p>Every colour set, the transit lines and the utilities have a <i>demand</i> (from ×0.6 to ×2.0) that multiplies their rent and the value of their streets. Buying shares pushes demand up, selling pulls it down. Pieces heading towards a set (or a full Jail next to it) heat it up, lots of buildings cool it slightly, and every round it drifts back towards normal. Finance rents carry a +25% premium.</p></div>
-    <div class="g-sec"><b>${ic('shares')} Shares</b><p>Anyone can buy shares in any set, at any time, even on other players' turns (${R.maxShares} per set). Each share takes <b>${Math.round((R.rentCut || 0.08) * 100)}%</b> of every rent paid there, out of the <i>owner's</i> pocket. Invest in the leader's hotels and their rent pays you. Owners can buy their own shares to keep it.</p></div>
+    <div class="g-sec"><b>🔔 Public or private</b><p>Complete a colour set and you choose: <b>go public</b> (free; ${R.maxShares || 5} shares are listed and you get the money for the first ${R.ipoShares || 3}) or <b>go private</b> (${Math.round((R.privateCost || 1.05) * 100)}% of the set's value; no shares ever). Transit and utility shares trade from the start.</p></div>
+    <div class="g-sec"><b>${ic('shares')} Shares</b><p>Buy on your own turn, sell any time: at most ${R.perPlayerSet || 3} per set and ${R.perPlayerTotal || 10} in all. Each share takes <b>8%</b> of every rent paid there, out of the owner's pocket: <b>10%</b> if the owner looks stretched, <b>12%</b> if distressed (cash short of the worst rent ahead). A broken-up set pays nothing, and neither does a mortgaged street: lenders come first. Prices follow what a share earns, and each sold share makes the next dearer.</p></div>
     <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The Market shows each set's <i>landing chance</i> for next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price). Mortgages pay on today's value: mortgage while a set is hot.</p></div>
     <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Open Loans (bank button). Borrow up to half your net worth. ${Math.round(R.bankRate * 100)}% interest each time you pass Payday, due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
     <div class="g-sec"><b>${ic('shark')} Loan shark</b><p>Instant cash, no checks, ${Math.round(R.sharkRate * 100)}% interest each Payday, due in ${R.sharkTurns} turns. Miss it and he takes your best street <i>and</i> you go to Jail.</p></div>
@@ -936,6 +944,15 @@ function actionDock(v) {
       <div class="row center">${btn(`PAY ${$m(myDebt.amount)}`, { type: 'payDebt' }, 'green', me.money < myDebt.amount ? 'disabled' : '')}${btn('💀 BANKRUPT', { type: 'bankrupt' }, 'danger', `data-confirm="${me.money + v.myRaise >= myDebt.amount ? 'You could still raise enough. Really give up?' : 'Declare bankruptcy?'}"`)}</div></div></div>`;
   }
   if (v.debts.length) return `<div class="dock"><div class="pill">⏳ Waiting for ${esc(nameOf(v.debts[0].pid))} to raise ${$m(v.debts[0].amount)}…</div></div>`;
+  if (v.fin && v.fin.ipo) {
+    const d = v.fin.ipo; const R = v.fin.rules;
+    if (d.pid !== state.me) return `<div class="dock"><div class="pill">🔔 ${esc(nameOf(d.pid))} completed the ${esc(d.k)} set and is deciding: public or private · <span data-countdown="${d.by}">--</span></div></div>`;
+    return `<div class="dock"><div class="panel-card glass ipo" style="--g:${marketColor(v, d.k)}"><div class="pc-title">🔔 YOU OWN THE WHOLE ${esc(d.k.toUpperCase())} SET</div>
+      <div class="ipo-opts">
+        <div class="ipo-opt"><b>📣 Go public</b><small>Free. Full-set rent and building. ${R.maxShares} shares go on the market; you get the money for the first ${R.ipoShares}. Shareholders take ${Math.round(R.cuts[0] * 100)}% of each rent per share (${Math.round(R.cuts[2] * 100)}% if you look broke).</small>${btn('GO PUBLIC', { type: 'goPublic' }, 'green')}</div>
+        <div class="ipo-opt"><b>🔒 Go private</b><small>All the rent stays yours, no shares ever. Costs ${Math.round(R.privateCost * 100)}% of the set's value.</small>${btn(`GO PRIVATE · ${$m(d.cost)}`, { type: 'goPrivate' }, 'gold', me.money < d.cost ? 'disabled' : '')}</div>
+      </div><div class="small muted center">Goes public by itself in <span data-countdown="${d.by}">--</span></div></div></div>`;
+  }
   if (v.auction) {
     const a = v.auction;
     const asp = v.board[a.space];

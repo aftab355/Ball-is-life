@@ -508,20 +508,53 @@ test('tycoon: a player who goes away while owing money is settled by the bank af
 
 // ---------- 6ix Finance Bro Edition ----------
 const UNION = idx('Union Station');
-test('finance: shareholders take a cut of every rent, out of the owner\'s pocket', () => {
+// helpers: give a player a whole colour set and take it public/private; let someone act on their turn
+const giveSet = (s, pid, g) => { Object.keys(g === 'brown' ? {} : {}); s.players; for (const i of [...Array(32).keys()].filter((j) => (games.byId.tycoon.SPACES[j].group === g))) s.owner[i] = pid; };
+const asTurn = (s, pid, fn) => { const t = s.turn; s.turn = { ...t, pid }; try { return fn(); } finally { s.turn = t; } };
+
+test('finance: completing a colour set means choosing public (free, shares listed) or private (105% of value)', () => {
   const { ctx, s, first } = setup(3, { edition: 'finance' });
   const [owner, investor] = s.players.filter((p) => p.id !== first).map((p) => p.id);
+  assert.throws(() => asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 1 }, ctx)), /listed/, 'no colour shares before a set is complete');
+  giveSet(s, owner, 'orange');
+  g.check(s, ctx);
+  assert.strictEqual(s.fin.ipo.pid, owner);
+  assert.ok(!g.view(s, owner).fin.stocks.find((x) => x.key === 'orange').status.startsWith('p'));
+  assert.throws(() => g.action(s, first, { type: 'roll' }, ctx), /debts|Settle/, 'the game waits for the decision');
+  assert.strictEqual(s.fin.ipo.cost, Math.ceil((180 + 200) * 1.05));
+  g.action(s, owner, { type: 'goPublic' }, ctx);
+  assert.strictEqual(s.fin.stocks.orange.status, 'public');
+  // the first shares pay the owner (IPO)
+  const o0 = P(s, owner).money;
+  asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 2 }, ctx));
+  assert.ok(P(s, owner).money > o0, 'IPO money goes to the owner');
+  assert.throws(() => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 1 }, ctx), /own turn/, 'buying only on your own turn');
+  assert.throws(() => asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 2 }, ctx)), /at most 3/);
+  // private: no shares ever
+  giveSet(s, first, 'brown');
+  g.check(s, ctx);
+  g.action(s, first, { type: 'goPrivate' }, ctx);
+  assert.strictEqual(s.fin.stocks.brown.status, 'private');
+  assert.throws(() => asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'brown', n: 1 }, ctx)), /private/);
+});
+
+test('finance: shareholders take a cut of every rent out of the owner\'s pocket, more when the owner looks shaky', () => {
+  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const [owner, investor] = s.players.filter((p) => p.id !== first).map((p) => p.id);
+  giveSet(s, owner, 'brown'); g.check(s, ctx); g.action(s, owner, { type: 'goPublic' }, ctx);
+  asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'brown', n: 2 }, ctx));
   const fl = idx('Flemingdon Park');
-  s.owner[fl] = owner;
-  g.action(s, investor, { type: 'buyShares', market: 'brown', n: 2 }, ctx); // anyone can buy, any time
-  assert.strictEqual(s.fin.stocks.brown.holders[investor], 2);
   const o0 = P(s, owner).money; const i0 = P(s, investor).money; const l0 = P(s, first).money;
   const rent = g.rentFor(s, fl, 3);
-  withDice([1, 2], () => roll(s, first, ctx)); // 3 -> Flemingdon Park
-  const cut = Math.floor(rent * g.FIN.rentCut * 2);
-  assert.strictEqual(P(s, first).money, l0 - rent, 'the lander pays the normal rent, nothing extra');
-  assert.strictEqual(P(s, investor).money, i0 + cut, 'the investor gets 8% per share');
+  withDice([1, 2], () => roll(s, first, ctx));
+  const cut = Math.floor(rent * 0.08 * 2);
+  assert.strictEqual(P(s, first).money, l0 - rent, 'the lander pays the normal rent');
+  assert.strictEqual(P(s, investor).money, i0 + cut, '8% a share for a safe owner');
   assert.strictEqual(P(s, owner).money, o0 + rent - cut, 'out of the owner\'s rent');
+  // a broke owner facing a big rent pays the distressed rate
+  const bp = idx('The Bridle Path'); s.owner[bp] = first; s.houses[bp] = 5;
+  P(s, owner).pos = (bp - 6 + 32) % 32; P(s, owner).money = 10;
+  assert.strictEqual(g.view(s, owner).fin.risk[owner], 'distressed');
 });
 
 test('finance: demand moves rent and street values, and drifts back to normal', () => {
@@ -530,14 +563,12 @@ test('finance: demand moves rent and street values, and drifts back to normal', 
   const hp = idx('High Park');
   s.owner[hp] = s.players[0].id;
   const r0 = g.rentFor(s, hp, 7);
-  g.action(s, a, { type: 'buyShares', market: 'orange', n: 4 }, ctx);
+  s.fin.stocks.orange.flow = 4;
   g.finRound(s);
-  assert.ok(s.fin.stocks.orange.demand > 1.1, 'buying pushes demand up');
+  assert.ok(s.fin.stocks.orange.demand > 1.1, 'buying pressure pushes demand up');
   assert.ok(g.rentFor(s, hp, 7) > r0, 'and the rent with it');
-  const w = g.netWorth(s, s.players[0].id);
-  assert.ok(w > 1500 + 180, 'the owner\'s street is worth more');
   for (let k = 0; k < 40; k++) g.finRound(s);
-  assert.ok(s.fin.stocks.orange.demand < 1.142, 'but the buying wears off');
+  assert.ok(s.fin.stocks.orange.demand < 1.142, 'but it wears off');
   s.fin.stocks.navy.demand = 5; g.finRound(s);
   assert.ok(s.fin.stocks.navy.demand <= g.FIN.maxD, 'and never leaves its band');
   const w0 = g.netWorth(s, a);
@@ -654,11 +685,12 @@ test('finance: the portfolio tracks what you paid and the dividends you collecte
   const other = s.players.find((p) => p.id !== first).id;
   const owner = s.players.find((p) => p.id !== first && p.id !== other).id;
   s.owner[UNION] = owner;
-  g.action(s, other, { type: 'buyShares', market: 'transit', n: 2 }, ctx);
-  assert.strictEqual(g.view(s, other).fin.paid.transit, 41);
+  asTurn(s, other, () => g.action(s, other, { type: 'buyShares', market: 'transit', n: 2 }, ctx));
+  const paid0 = g.view(s, other).fin.paid.transit;
+  assert.ok(paid0 > 0);
   withDice([2, 3], () => roll(s, first, ctx)); // Union Station: rent, with a cut for the shareholder
   assert.ok(g.view(s, other).fin.earned > 0, 'dividends counted');
   g.action(s, other, { type: 'sellShares', market: 'transit', n: 1 }, ctx);
-  assert.strictEqual(g.view(s, other).fin.paid.transit, 20, 'selling half removes half the cost (rounded)');
+  assert.strictEqual(g.view(s, other).fin.paid.transit, paid0 - Math.round(paid0 / 2), 'selling half removes half the cost');
   assert.deepStrictEqual(g.view(s, first).fin.paid, {}, 'each player sees their own');
 });

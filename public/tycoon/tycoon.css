@@ -706,3 +706,15 @@ body.estate-open #popstack { opacity: 0; visibility: hidden; transition: opacity
 .ticker .tk b { border-bottom: 2px solid var(--g); }
 .pf-sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--g); margin-right: 6px; }
 tr.note.mk td { color: #0f6e3c; }
+
+/* public or private */
+.panel-card.ipo { max-width: 560px; border-top: 4px solid var(--g); }
+.ipo-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ipo-opt { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); }
+.ipo-opt small { color: var(--muted); line-height: 1.35; flex: 1; }
+@media (max-width: 560px) { .ipo-opts { grid-template-columns: 1fr; } }
+.st-risk { font-size: 11.5px; color: var(--muted); }
+.mk-limits { padding: 6px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.mk-closed { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.06); border-left: 4px solid var(--g); }
+.mk-chip small { color: var(--muted); } .mk-chip b { font-family: ui-monospace, monospace; font-size: 11px; }
