@@ -207,7 +207,38 @@ const PICKS = [
   [(t) => /^📈 Every share price rose/.test(t), 'BULL RUN!', '#18b46b', null, 'fanfare'],
   [(t) => t.startsWith('🏛️') && t.includes('bailout'), 'BAILOUT!', '#5b6af5', /bailout/, 'cash'],
 ];
+// Banknotes fly between the player cards (or to and from the bank at the top) for every payment,
+// so it's obvious where money went. More money, more notes (up to 7).
+function billFlow(e) {
+  const card = (pid) => pid && document.querySelector(`.pcard[data-pid="${pid}"]`);
+  const bank = () => document.querySelector('.pot-chip') || null;
+  const at = (el, fallbackY) => { if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.42 }; } return { x: innerWidth / 2, y: fallbackY }; };
+  const fromEl = card(e.from); const toEl = card(e.to);
+  if (!fromEl && !toEl) return;
+  const a = at(fromEl || bank(), 64); const b = at(toEl || bank(), 64);
+  if (Math.hypot(b.x - a.x, b.y - a.y) < 30) return;
+  const n = Math.max(2, Math.min(7, Math.round(Math.log10(Math.max(10, e.amount)) * 2.2)));
+  const lift = Math.min(160, 60 + Math.abs(b.x - a.x) * 0.25);
+  for (let k = 0; k < n; k++) {
+    const note = document.createElement('div');
+    note.className = 'bill';
+    document.body.appendChild(note);
+    const jx = (Math.random() - 0.5) * 26; const jy = (Math.random() - 0.5) * 14;
+    const mid = { x: (a.x + b.x) / 2 + jx, y: Math.min(a.y, b.y) - lift + jy };
+    const spin = (Math.random() - 0.5) * 50;
+    const frames = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+      const x = (1 - t) ** 2 * a.x + 2 * (1 - t) * t * mid.x + t * t * b.x;
+      const y = (1 - t) ** 2 * a.y + 2 * (1 - t) * t * mid.y + t * t * b.y;
+      return { transform: `translate(${x - 14}px, ${y - 8}px) rotate(${spin * (t - 0.5) * 2}deg) scale(${t < 0.15 ? 0.6 + t * 2.6 : t > 0.85 ? 1 - (t - 0.85) * 3 : 1})`, opacity: t > 0.92 ? 0 : 1 };
+    });
+    note.animate(frames, { duration: 900, delay: k * 85, easing: 'cubic-bezier(.45,.05,.35,1)', fill: 'both' }).onfinish = () => note.remove();
+  }
+  // the card that pays dips, the card that's paid glows
+  if (fromEl) fromEl.animate([{ transform: 'none' }, { transform: 'translateY(3px) scale(.985)' }, { transform: 'none' }], { duration: 380 });
+  if (toEl) setTimeout(() => toEl.animate([{ boxShadow: '0 0 0 0 rgba(78,226,143,0)' }, { boxShadow: '0 0 0 3px rgba(78,226,143,.85), 0 0 24px rgba(78,226,143,.5)' }, { boxShadow: '0 0 0 0 rgba(78,226,143,0)' }], { duration: 650 }), 800 + (n - 1) * 85);
+}
 function momentsFor(entries, cash) {
+  cash.forEach((c) => { try { billFlow(c); } catch { /* cosmetic only */ } });
   const strip = (t) => t.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
   const used = new Set();
   for (const { text } of entries) {
@@ -803,12 +834,15 @@ function marketHtml(v, part = 'market') {
   const L = f.loans[state.me] || {};
   const bank = L.bank; const shark = L.shark;
   const borrow = [100, 250, 500].filter((a) => a <= f.maxBank);
+  // pay a loan down a bit at a time: payments clear the interest first, then shrink what the interest is charged on
+  const payDown = (kind, loan) => [50, 100, 250].filter((a) => a < loan.owed).map((a) => btn(`PAY ${$m(a)}`, { type: 'repay', kind, amount: a }, 'small', me.money < a ? 'disabled' : '')).join('')
+    + btn(`PAY ALL ${$m(loan.owed)}`, { type: 'repay', kind }, 'green small', me.money < loan.owed ? 'disabled' : '');
   const loans = `<div class="loan bank"><div class="loan-head">${ic('bank')} <b>Bank loan</b><small>${pct(R.bankRate)} interest each Payday · due in ${R.bankTurns} turns · up to half your net worth</small></div>
-      ${bank ? `<div class="loan-owe">You owe <b>${$m(bank.owed)}</b> · due in <b>${bank.dueIn}</b> turn${bank.dueIn === 1 ? '' : 's'}</div>` : ''}
-      ${live ? `<div class="row">${borrow.map((a) => btn(`BORROW ${$m(a)}`, { type: 'loan', kind: 'bank', amount: a }, 'small')).join('')}${f.maxBank >= 50 && !borrow.includes(f.maxBank) ? btn(`MAX ${$m(f.maxBank)}`, { type: 'loan', kind: 'bank', amount: f.maxBank }, 'small') : ''}${!borrow.length && f.maxBank < 50 && !bank ? '<span class="small muted">The bank won\'t lend you anything right now.</span>' : ''}${bank ? btn(`REPAY ${$m(bank.owed)}`, { type: 'repay', kind: 'bank' }, 'green small', me.money < bank.owed ? 'disabled' : '') : ''}</div>` : ''}</div>
+      ${bank ? `<div class="loan-owe">You owe <b>${$m(bank.owed)}</b> · due in <b>${bank.dueIn}</b> turn${bank.dueIn === 1 ? '' : 's'} · next interest <b>${$m(Math.round(bank.principal * R.bankRate))}</b></div>` : ''}
+      ${live ? `<div class="row">${borrow.map((a) => btn(`BORROW ${$m(a)}`, { type: 'loan', kind: 'bank', amount: a }, 'small')).join('')}${f.maxBank >= 50 && !borrow.includes(f.maxBank) ? btn(`MAX ${$m(f.maxBank)}`, { type: 'loan', kind: 'bank', amount: f.maxBank }, 'small') : ''}${!borrow.length && f.maxBank < 50 && !bank ? '<span class="small muted">The bank won\'t lend you anything right now.</span>' : ''}</div>${bank ? `<div class="row paydown">${payDown('bank', bank)}</div>` : ''}` : ''}</div>
     <div class="loan shark"><div class="loan-head">${ic('shark')} <b>Loan shark</b><small>Cash now, no questions. ${pct(R.sharkRate)} interest each Payday, due in ${R.sharkTurns} turns. Miss it: he takes your best street and you go to Jail.</small></div>
-      ${shark ? `<div class="loan-owe danger">You owe <b>${$m(shark.owed)}</b> · due in <b>${shark.dueIn}</b> turn${shark.dueIn === 1 ? '' : 's'}</div>` : ''}
-      ${live ? `<div class="row">${shark ? btn(`REPAY ${$m(shark.owed)}`, { type: 'repay', kind: 'shark' }, 'green small', me.money < shark.owed ? 'disabled' : '') : R.sharkAmounts.map((a) => btn(`TAKE ${$m(a)}`, { type: 'loan', kind: 'shark', amount: a }, 'danger small', `data-confirm="Take ${$m(a)} from the loan shark? You'll owe ${pct(R.sharkRate)} more every Payday."`)).join('')}</div>` : ''}</div>`;
+      ${shark ? `<div class="loan-owe danger">You owe <b>${$m(shark.owed)}</b> · due in <b>${shark.dueIn}</b> turn${shark.dueIn === 1 ? '' : 's'} · next interest <b>${$m(Math.round(shark.principal * R.sharkRate))}</b></div>` : ''}
+      ${live ? `<div class="row">${shark ? payDown('shark', shark) : R.sharkAmounts.map((a) => btn(`TAKE ${$m(a)}`, { type: 'loan', kind: 'shark', amount: a }, 'danger small', `data-confirm="Take ${$m(a)} from the loan shark? You'll owe ${pct(R.sharkRate)} more every Payday."`)).join('')}</div>` : ''}</div>`;
   const debtors = v.players.filter((p) => f.loans[p.id] && p.id !== state.me).map((p) => { const x = f.loans[p.id]; const owed = (x.bank ? x.bank.owed : 0) + (x.shark ? x.shark.owed : 0); return `<span class="who-owes" style="--c:${p.color}">${esc(nameOf(p.id))} owes ${$m(owed)}${x.shark ? ' 🦈' : ''}</span>`; }).join('');
   if (part === 'loans') {
     // your portfolio: what you hold, what you paid, what it's worth now
@@ -896,7 +930,7 @@ function playersBar(v) {
     const turn = v.turn.pid === p.id && !v.over;
     const rp = state.room && state.room.players.find((x) => x.id === p.id);
     const offline = rp && !rp.bot && !rp.connected && !p.bankrupt;
-    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''} ${offline ? 'offline' : ''}" style="--c:${p.color}" data-cmd="drawer" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}">
+    return `<div class="pcard ${turn ? 'turn' : ''} ${p.bankrupt ? 'out' : ''} ${p.id === state.me ? 'me' : ''} ${offline ? 'offline' : ''}" data-pid="${p.id}" style="--c:${p.color}" data-cmd="drawer" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}">
       ${turn ? '<div class="turn-tag">▶ TURN</div>' : ''}${offline ? '<div class="off-tag">📡 RECONNECTING</div>' : ''}
       <div class="avatar">${TOKEN_EMOJI[kindOf(p.id)]}</div>
       <div class="pinfo"><div class="pname">${esc(nameOf(p.id))}${p.jail ? ' 🚔' : ''}${p.jailCards ? ' 🔑' : ''}</div>

@@ -743,3 +743,8 @@ tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a;
 .bs-held { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .bs-held small { color: var(--muted); font-size: 11px; margin-right: 2px; }
 .bs-chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.07); border-left: 3px solid var(--g); }
+
+/* banknotes flying between player cards */
+.bill { position: fixed; left: 0; top: 0; width: 28px; height: 16px; border-radius: 3px; z-index: 6; pointer-events: none; will-change: transform;
+  background: linear-gradient(135deg, #7fe0a0, #3fae6a 55%, #2f8f55); box-shadow: 0 3px 8px rgba(0,0,0,.35), inset 0 0 0 1.5px rgba(255,255,255,.55); }
+.bill::after { content: '$'; position: absolute; inset: 0; display: grid; place-items: center; font: 800 10px/1 Montserrat, sans-serif; color: rgba(12,60,32,.85); }

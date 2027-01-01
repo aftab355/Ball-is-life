@@ -705,3 +705,14 @@ test('finance: games saved by an older version are upgraded when loaded', () => 
   assert.ok(v.fin.stocks.every((st) => st.status));
   assert.strictEqual(v.fin.loans[first].bank.owed, 110, 'loans carry over');
 });
+
+test('finance: loans can be paid down in parts; interest first, then the principal (so interest falls)', () => {
+  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  g.action(s, first, { type: 'loan', kind: 'bank', amount: 500 }, ctx);
+  s.fin.loans[first].bank.owed = 550; // one Payday of interest
+  g.action(s, first, { type: 'repay', kind: 'bank', amount: 100 }, ctx);
+  assert.strictEqual(s.fin.loans[first].bank.owed, 450);
+  assert.strictEqual(s.fin.loans[first].bank.principal, 450, '$50 interest cleared, $50 off the principal');
+  g.action(s, first, { type: 'repay', kind: 'bank' }, ctx);
+  assert.ok(!s.fin.loans[first], 'paid off');
+});
