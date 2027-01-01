@@ -687,3 +687,11 @@ body.fin .pcard { background: linear-gradient(180deg, rgba(30,32,37,.92), rgba(1
 
 /* pop-ups stay out of the way while the estate is open (event cards wait until it closes) */
 body.estate-open #popstack { opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s .2s; }
+
+/* portfolio (in the Loans panel) */
+.pf-rows { display: flex; flex-direction: column; gap: 4px; }
+.pf-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.pf-row span { color: var(--muted); white-space: nowrap; } .pf-row .pf-name { color: #fff; overflow: hidden; text-overflow: ellipsis; }
+.pf-row em, .pf-sum em { font-style: normal; font-weight: 700; font-size: 12px; }
+.pf-sum { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.pf-sum b { color: #fff; } .pf-sum b.up { color: #4ee28f; } .pf-sum b.down { color: #ff8a8f; }

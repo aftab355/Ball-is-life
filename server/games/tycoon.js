@@ -184,8 +184,11 @@ function initFin() {
     const start = Math.round(SPACES[i].price * 0.1);
     stocks[i] = { start, price: start, holders: {}, hit: false, hist: [start] };
   }
-  return { stocks, loans: {}, seized: null };
+  return { stocks, loans: {}, seized: null, paid: {}, earned: {} };
 }
+// what each player paid for the shares they still hold, and the dividends they've collected
+const addPaid = (s, pid, i, x) => { const m = s.fin.paid || (s.fin.paid = {}); const mine = m[pid] || (m[pid] = {}); mine[i] = Math.max(0, (mine[i] || 0) + x); };
+const addEarned = (s, pid, x) => { const m = s.fin.earned || (s.fin.earned = {}); m[pid] = (m[pid] || 0) + x; };
 const sharesOut = (st) => Object.values(st.holders).reduce((a, b) => a + b, 0);
 const sellValue = (st) => Math.floor(st.price * FIN.spread);
 const setPrice = (st, p) => { st.price = Math.round(Math.max(st.start * FIN.floor, Math.min(st.start * FIN.cap, p)) * 100) / 100; };
@@ -219,9 +222,9 @@ function payDividends(s, p, i) {
   const total = owed.reduce((a, [, x]) => a + x, 0);
   if (total && p.money >= total) {
     p.money -= total;
-    for (const [id, x] of owed) { P(s, id).money += x; cashEv(s, p.id, id, x, `dividends on ${SPACES[i].name}`, '📈'); }
+    for (const [id, x] of owed) { P(s, id).money += x; addEarned(s, id, x); cashEv(s, p.id, id, x, `dividends on ${SPACES[i].name}`, '📈'); }
     log(s, `📈 ${nm(s, p.id)} paid ${money(total)} in dividends on ${SPACES[i].name} to ${owed.map(([id]) => nm(s, id)).join(', ')}.`);
-  } else for (const [id, x] of owed) charge(s, p.id, id, x, `dividends on ${SPACES[i].name}`);
+  } else for (const [id, x] of owed) { addEarned(s, id, x); charge(s, p.id, id, x, `dividends on ${SPACES[i].name}`); }
   setPrice(st, st.price * FIN.hitUp);
   st.hit = true;
   st.hist.push(st.price);
@@ -302,6 +305,7 @@ function finAction(s, pid, act) {
       for (let k = 0; k < n; k++) { cost += Math.ceil(st.price); setPrice(st, st.price * (1 + FIN.nudge)); }
       if (me.money < cost) { for (let k = 0; k < n; k++) setPrice(st, st.price / (1 + FIN.nudge)); assert(false, `That costs ${money(cost)}.`); }
       me.money -= cost;
+      addPaid(s, pid, i, cost);
       st.holders[pid] = have + n;
       log(s, `📈 ${nm(s, pid)} bought ${n} share${n > 1 ? 's' : ''} of ${SPACES[i].name} for ${money(cost)}.`);
     } else {
@@ -309,6 +313,8 @@ function finAction(s, pid, act) {
       let got = 0;
       for (let k = 0; k < n; k++) { got += sellValue(st); setPrice(st, st.price * (1 - FIN.nudge)); }
       me.money += got;
+      const paid = ((s.fin.paid || {})[pid] || {})[i] || 0;
+      addPaid(s, pid, i, -(have === n ? paid : Math.round((paid * n) / have)));
       if (have === n) delete st.holders[pid]; else st.holders[pid] = have - n;
       log(s, `📉 ${nm(s, pid)} sold ${n} share${n > 1 ? 's' : ''} of ${SPACES[i].name} for ${money(got)}.`);
     }
@@ -599,7 +605,7 @@ function drawCard(s, p, dice) {
     for (const q of s.players) {
       if (q.bankrupt) continue;
       const n = COMPANIES.reduce((a, i) => a + (s.fin.stocks[i].holders[q.id] || 0), 0);
-      if (n) { q.money += n * fx.dividendDay; cashEv(s, null, q.id, n * fx.dividendDay, 'dividend day', '📈'); }
+      if (n) { q.money += n * fx.dividendDay; addEarned(s, q.id, n * fx.dividendDay); cashEv(s, null, q.id, n * fx.dividendDay, 'dividend day', '📈'); }
     }
   } else if (fx.repairs) {
     let cost = 0;
@@ -1376,6 +1382,8 @@ function view(s, pid) {
       stocks: COMPANIES.map((i) => { const st = s.fin.stocks[i]; return { i, price: st.price, start: st.start, sell: sellValue(st), out: sharesOut(st), holders: st.holders, hist: st.hist, div: Math.max(1, Math.round(st.price * FIN.dividend)) }; }),
       loans: Object.fromEntries(Object.entries(s.fin.loans).map(([id, L]) => [id, Object.fromEntries(Object.entries(L).map(([k, x]) => [k, { owed: x.owed, principal: x.principal, dueIn: Math.max(0, x.due - (P(s, id).turns || 0)) }]))])),
       seized: s.fin.seized,
+      paid: (s.fin.paid || {})[pid] || {},
+      earned: (s.fin.earned || {})[pid] || 0,
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
       rules: { maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, dividend: FIN.dividend, spread: FIN.spread },
     } : null,

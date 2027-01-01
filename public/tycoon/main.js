@@ -791,7 +791,22 @@ function marketHtml(v, part = 'market') {
       ${live ? `<div class="row">${shark ? btn(`REPAY ${$m(shark.owed)}`, { type: 'repay', kind: 'shark' }, 'green small', me.money < shark.owed ? 'disabled' : '') : R.sharkAmounts.map((a) => btn(`TAKE ${$m(a)}`, { type: 'loan', kind: 'shark', amount: a }, 'danger small', `data-confirm="Take ${$m(a)} from the loan shark? You'll owe ${pct(R.sharkRate)} more every Payday."`)).join('')}</div>` : ''}</div>`;
   const debtors = v.players.filter((p) => f.loans[p.id] && p.id !== state.me).map((p) => { const x = f.loans[p.id]; const owed = (x.bank ? x.bank.owed : 0) + (x.shark ? x.shark.owed : 0); return `<span class="who-owes" style="--c:${p.color}">${esc(nameOf(p.id))} owes ${$m(owed)}${x.shark ? ' 🦈' : ''}</span>`; }).join('');
   if (part === 'loans') {
-    return `<div class="pc-title">${ic('bank')} LOANS <button class="btn tiny" data-cmd="guide">How it works</button></div>${loans}
+    // your portfolio: what you hold, what you paid, what it's worth now
+    const held = f.stocks.filter((st) => st.holders[state.me] > 0);
+    let paidAll = 0; let worthAll = 0;
+    const signed = (x) => `${x >= 0 ? '+' : '-'}${$m(Math.abs(x))}`;
+    const rows = held.map((st) => {
+      const n = st.holders[state.me]; const worth = n * st.sell; const paid = (f.paid || {})[st.i] || 0;
+      paidAll += paid; worthAll += worth;
+      const pl = worth - paid;
+      return `<div class="pf-row"><span class="pf-name">${esc(v.board[st.i].icon || '')} ${esc(v.board[st.i].name)}</span><span>${n} x $${st.sell}</span><b>${$m(worth)}</b><em class="${pl >= 0 ? 'up' : 'down'}">${signed(pl)}</em></div>`;
+    }).join('');
+    const plAll = worthAll - paidAll;
+    const owedAll = (bank ? bank.owed : 0) + (shark ? shark.owed : 0);
+    const portfolio = `<div class="loan portfolio"><div class="loan-head">${ic('shares')} <b>Your portfolio</b><small>Value if you sold now (${Math.round(R.spread * 100)}% of the price), against what you paid.</small></div>
+      ${held.length ? `<div class="pf-rows">${rows}</div>` : '<div class="small muted">No shares yet. Buy some in the Market.</div>'}
+      <div class="pf-sum"><span>Shares <b>${$m(worthAll)}</b> <em class="${plAll >= 0 ? 'up' : 'down'}">${signed(plAll)}</em></span><span>Dividends earned <b class="up">${$m(f.earned || 0)}</b></span>${owedAll ? `<span>Owed <b class="down">${$m(owedAll)}</b></span>` : ''}</div></div>`;
+    return `<div class="pc-title">${ic('bank')} LOANS &amp; PORTFOLIO <button class="btn tiny" data-cmd="guide">How it works</button></div>${portfolio}${loans}
       ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
   }
   return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>

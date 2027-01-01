@@ -634,3 +634,15 @@ test('finance: AI players play whole Finance Bro games, using the market', () =>
   }
   assert.ok(marketMoves > 10, `bots used the market (${marketMoves})`);
 });
+
+test('finance: the portfolio tracks what you paid and the dividends you collected', () => {
+  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const other = s.players.find((p) => p.id !== first).id;
+  g.action(s, other, { type: 'buyShares', space: UNION, n: 2 }, ctx);
+  assert.strictEqual(g.view(s, other).fin.paid[UNION], 41);
+  withDice([2, 3], () => roll(s, first, ctx));
+  assert.ok(g.view(s, other).fin.earned > 0, 'dividends counted');
+  g.action(s, other, { type: 'sellShares', space: UNION, n: 1 }, ctx);
+  assert.strictEqual(g.view(s, other).fin.paid[UNION], 20, 'selling half removes half the cost (rounded)');
+  assert.deepStrictEqual(g.view(s, first).fin.paid, {}, 'each player sees their own');
+});
