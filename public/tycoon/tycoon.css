@@ -826,3 +826,65 @@ tr.live-head .lh-d { font-weight: 800; } tr.live-head .lh-d.up { color: #128a4a;
   .estate-wrap { inset: calc(max(8px, env(safe-area-inset-top)) + 50px) 8px calc(8px + env(safe-area-inset-bottom)); overflow-y: auto; }
   .estate { z-index: 9; }
 }
+
+/* ===== phones: deeds that fit without scrolling ===== */
+.rent-strip, .rs-foot { display: none; }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .rent-strip { display: grid; gap: 5px; }
+  .rent-strip.n6 { grid-template-columns: repeat(3, 1fr); }
+  .rent-strip.n4 { grid-template-columns: repeat(4, 1fr); }
+  .rs { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px; border-radius: 10px; background: #f2f4f9; color: #1f2440; min-width: 0; }
+  .rs small { font-size: 10.5px; font-weight: 700; color: #6b7390; white-space: nowrap; }
+  .rs b { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .rs b.up { color: #128a4a; } .rs b.down { color: #c2363c; }
+  .rs i { font-style: normal; font-size: 10px; color: #8a91a8; white-space: nowrap; }
+  .rs em { font-style: normal; font-size: 10px; font-weight: 700; color: #1f2440; white-space: nowrap; }
+  .rs.cur { background: #e3f7ea; box-shadow: 0 0 0 2px #18b46b inset; }
+  .rs-foot { display: block; text-align: center; font-size: 11.5px; color: #6b7390; }
+  /* the table keeps only the live demand line and the shareholder line */
+  .deed-table.has-strip tr:not(.live-head):not(.cut-note) { display: none; }
+  .deed-owner { font-size: 13px; }
+  .deed-body .row.center { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+  .deed-body .row.center .btn { min-height: 40px; font-size: 12px; padding: 8px 6px; }
+  .why { font-size: 11px; }
+  .estate-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .estate-stats .stat small { font-size: 8px; }
+  .estate-stats .stat b { font-size: 12.5px; }
+}
+/* landscape phones: one row of six rent tiles, deed header slimmer */
+@media (max-height: 560px) and (orientation: landscape) {
+  .rent-strip.n6 { grid-template-columns: repeat(6, 1fr); }
+  .deed-head { padding: 6px 10px 8px; }
+  .deed-icon { font-size: 20px; line-height: 1; }
+  .deed-name { font-size: 18px; }
+  .deed-label { display: none; }
+  .deed-body { gap: 6px; padding: 8px 12px 10px; }
+  .estate-deed > .deed > .deed-body > .btn[data-cmd=close] { display: none; }
+}
+@media (max-width: 380px) { .estate-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.sheet-x { display: none; }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .deed-table.has-strip { display: none; }
+  .rs-foot b { font-weight: 800; color: #1f2440; } .rs-foot b.up { color: #128a4a; } .rs-foot b.down { color: #c2363c; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .deed-body .row.center { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .deed-owner { margin: -2px 0; }
+  .why { display: none; }
+}
+/* portrait phones: the list fills the screen; a street's deed slides up over it */
+@media (max-width: 720px) {
+  .estate-deed { display: none; }
+  .estate.sheet-open .estate-deed { display: block; position: fixed; left: 0; right: 0; bottom: 0; max-height: 86dvh; overflow-y: auto; z-index: 3; padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; background: rgba(12,14,20,.55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: sheetUp .3s cubic-bezier(.2,1,.3,1) both; }
+  .estate.live.sheet-open .estate-deed { animation: sheetUp .3s cubic-bezier(.2,1,.3,1) both; }
+  .sheet-x { display: block; margin: 0 auto 6px; min-height: 36px; }
+}
+@keyframes sheetUp { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* pop-ups never cover the estate overlay, whatever updates in the background */
+body:has(#ui .estate) #popstack { display: none; }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .estate { z-index: 9; }
+  .deed-body .row.center .btn { white-space: normal; line-height: 1.15; font-size: 11.5px; }
+}
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) { .estate-bg { background: rgba(8,12,28,.66); } }

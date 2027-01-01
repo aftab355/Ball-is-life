@@ -1107,6 +1107,14 @@ function propertyModal(v, i) {
   if (v.fin && v.mortgaged[i]) table += '<tr class="note"><td colspan="${span}">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>';
   if (v.fin && v.fin.seized && v.fin.seized.i === i) table += '<tr class="note"><td colspan="${span}">🏛️ Frozen by the CRA: rent goes to the pot this round.</td></tr>';
   // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
+  // phones: the rents as a compact strip of tiles (market big, book small, what the owner keeps), so a deed
+  // fits on screen without scrolling; PCs keep the full table
+  const levels = sp.type === 'prop' ? ['Rent', '1 🏠', '2 🏠', '3 🏠', '4 🏠', 'Hotel'] : sp.type === 'transit' ? ['1 stop', '2 stops', '3 stops', '4 stops'] : null;
+  const strip = levels ? `<div class="rent-strip n${levels.length}">${sp.rents.map((r, n) => {
+    const cur = sp.type === 'prop' ? owner && n === h : sp.type === 'transit' && owner && n === v.board.filter((b, j) => b.type === 'transit' && v.owner[j] === owner).length - 1;
+    const mkt = Math.round(r * k);
+    return `<div class="rs ${cur ? 'cur' : ''}"><small>${levels[n]}</small><b class="${k > 1 ? 'up' : k < 1 ? 'down' : ''}">${$m(mkt)}</b>${k !== 1 ? `<i>book ${$m(r)}</i>` : ''}${keepCol ? `<em>keep ${$m(Math.round(mkt * (1 - cutPct)))}</em>` : ''}</div>`;
+  }).join('')}</div><div class="rs-foot">${mkSt ? `<b class="${mkSt.hist.length > 1 && mkSt.demand < mkSt.hist[mkSt.hist.length - 2] ? 'down' : 'up'}">Demand ${xD(mkSt.demand)}</b> · ` : ''}${sp.type === 'prop' ? `House ${$m(sp.house)} · ` : ''}Mortgage ${$m(mortgageOf(v, i))}${cutPct ? ` · <b>shareholders take ${Math.round(cutPct * 100)}%</b>` : ''}</div>` : '';
   const why = mine ? manageRules(v, i) : {};
   const b = (label, act, cls, reason) => btn(label, act, cls, reason ? 'disabled' : '');
   const buttons = mine ? [
@@ -1120,7 +1128,7 @@ function propertyModal(v, i) {
     <div class="deed-head">${sp.color ? '<div class="deed-label">TITLE DEED</div>' : `<div class="deed-icon">${sp.icon || ''}</div>`}<div class="deed-name">${esc(sp.name)}</div></div>
     <div class="deed-body">
       ${sp.price ? `<div class="deed-owner">${ownerP ? `<span class="avatar sm" style="--c:${ownerP.color}">${TOKEN_EMOJI[kindOf(owner)]}</span> Owned by <b>${esc(nameOf(owner))}</b>${v.mortgaged[i] ? ' · <span class="mort">MORTGAGED</span>' : ''}${h ? ` · ${h === 5 ? '🏨 hotel' : '🏠'.repeat(h)}` : ''}` : `<span class="forsale">FOR SALE · ${$m(sp.price)}</span>`}</div>` : `<div class="center">${info}</div>`}
-      ${table ? `<table class="deed-table">${table}</table>` : ''}
+      ${strip}${table ? `<table class="deed-table ${strip ? 'has-strip' : ''}">${table}</table>` : ''}
       ${buttons ? `<div class="row center">${buttons}</div>` : ''}
       ${reasons.length ? `<div class="why">${reasons.map((r) => `<div>ⓘ ${esc(r)}</div>`).join('')}</div>` : ''}
       <button class="btn small" data-cmd="close" style="align-self:center">CLOSE</button>
@@ -1266,7 +1274,7 @@ function estateHtml(v, who = state.me) {
   const title = isMe ? 'YOUR EMPIRE' : esc(nameOf(who).toUpperCase());
   const deed = sel != null ? propertyModal(v, sel).replace(/^<div class="modal-bg"[^>]*><\/div><div class="modal deed"/, '<div class="deed estate-deed-card"').replace(/<button class="btn small" data-cmd="close"[^>]*>CLOSE<\/button>/, '') : '<p class="muted center pick-hint">Pick a space on the map or a street from the list.</p>';
   const legend = v.players.map((p) => `<button class="lg ${p.id === who ? 'on' : ''} ${p.bankrupt ? 'out' : ''}" data-cmd="estate-who" data-value="${p.id === state.me ? 'props' : `player:${p.id}`}" style="--c:${p.color}"><i></i>${esc(nameOf(p.id))}<small>${Object.values(v.owner).filter((o) => o === p.id).length}</small></button>`).join('');
-  return `<div class="estate">
+  return `<div class="estate${state.estateSheet ? ' sheet-open' : ''}">
     <div class="estate-bg" data-cmd="drawer" data-value=""></div>
     <div class="estate-wrap">
       <section class="estate-list glass" style="--c:${me ? me.color : '#5b6af5'}">
@@ -1281,7 +1289,7 @@ function estateHtml(v, who = state.me) {
           <div class="legend">${legend}</div>
           <div class="map-key"><span><i class="k-own" style="--o:${me ? me.color : '#5b6af5'}"></i>${isMe ? 'yours' : 'theirs'}</span><span><i class="k-other"></i>someone else's</span><span><i class="k-free"></i>for sale</span><span><i class="k-mort"></i>mortgaged</span></div>
           ${v.supply ? `<div class="small muted">Bank: ${v.supply.houses} houses · ${v.supply.hotels} hotels left</div>` : ''}</div></div></section>
-      <section class="estate-deed">${deed}</section>
+      <section class="estate-deed"><button class="btn small sheet-x" data-cmd="estate-sheet-close">▾ Back to list</button>${deed}</section>
       <button class="btn icon estate-x" data-cmd="drawer" data-value="" title="Close">${ic('close')}</button>
     </div></div>`;
 }
@@ -1379,7 +1387,7 @@ function patch(name, html) {
   regionHtml[name] = html;
   if (name === 'pbar' && morphChildren(el, html)) return true;
   if (name === 'drawer' && morphEstate(el, html)) return true;
-  document.body.classList.toggle('estate-open', html.startsWith('<div class="estate">'));
+  if (name === 'drawer') document.body.classList.toggle('estate-open', html.startsWith('<div class="estate">'));
   el.innerHTML = html;
   return true;
 }
@@ -1403,7 +1411,7 @@ function morphEstate(el, html) {
   const tmp = document.createElement('div');
   tmp.innerHTML = html;
   const next = tmp.firstElementChild;
-  cur.classList.add('live');
+  cur.className = `${next.className} live`;
   const da = cur.querySelector('.estate-deed'); const db = next.querySelector('.estate-deed');
   if (da && db && da.innerHTML !== db.innerHTML) {
     const changed = (da.querySelector('.deed-name') || {}).textContent !== (db.querySelector('.deed-name') || {}).textContent;
@@ -1552,7 +1560,8 @@ document.addEventListener('click', async (e) => {
     case 'advance': call('game:advance'); break;
     case 'drawer': state.drawer = val && state.drawer !== val ? val : null; if (state.drawer === 'chat') state.unread = 0; render(); break;
     case 'select': state.selected = Number(val); render(); break;
-    case 'estate-sel': state.estateSel = Number(val); renderDrawer(); break;
+    case 'estate-sel': state.estateSel = Number(val); state.estateSheet = true; renderDrawer(); break;
+    case 'estate-sheet-close': state.estateSheet = false; renderDrawer(); break;
     case 'estate-who': state.drawer = val; renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
     case 'guide': state.guide = !state.guide; render(); break;
