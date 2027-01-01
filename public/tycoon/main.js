@@ -739,10 +739,10 @@ function topButtons() {
 }
 // a slim stock ticker under the top bar (tap it for the market)
 function tickerHtml(v) {
-  return `<div class="ticker" data-cmd="drawer" data-value="market">${v.fin.stocks.map((st) => {
+  return `<div class="ticker"><span class="tk-label" data-cmd="guide" title="What is this?">RENT DEMAND</span>${v.fin.stocks.map((st) => {
     const prev = st.hist.length > 1 ? st.hist[st.hist.length - 2] : 1;
     const up = st.demand >= prev;
-    return `<span class="tk ${up ? 'up' : 'down'}" style="--g:${marketColor(v, st.key)}"><b>${esc(st.key === 'utility' ? 'UTIL' : st.key.toUpperCase())}</b> ${xD(st.demand)} <i>${up ? '▲' : '▼'}</i></span>`;
+    return `<span class="tk ${up ? 'up' : 'down'}" style="--g:${marketColor(v, st.key)}" data-cmd="mkt-focus" data-value="${st.key}" title="${esc(marketName(st.key))}: rent ${xD(st.demand)} of normal. Tap for details"><b>${esc(st.key === 'utility' ? 'UTIL' : st.key.toUpperCase())}</b> ${xD(st.demand)} <i>${up ? '▲' : '▼'}</i></span>`;
   }).join('')}</div>`;
 }
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -754,6 +754,13 @@ const demandAt = (v, i) => { const k = v.fin && marketKeyOf(v, i); const st = k 
 const mortgageOf = (v, i) => (v.fin && v.fin.values && v.fin.values[i] ? v.fin.values[i].mortgage : v.board[i].price / 2);
 const unmortgageOf = (v, i) => (v.fin && v.fin.values && v.fin.values[i] ? v.fin.values[i].unmortgage : Math.ceil(v.board[i].price * 0.55));
 const xD = (d) => `×${d.toFixed(2)}`;
+const liveK = (v, i) => (v.fin ? demandAt(v, i) * 1.25 : 1);
+function liveRent(v, i, r) {
+  const k = liveK(v, i);
+  if (k === 1) return $m(r);
+  const now = Math.round(r * k);
+  return `<span class="live-rent ${k >= 1 ? 'up' : 'down'}">${$m(now)}<i>${k >= 1 ? '▲' : '▼'}</i></span>`;
+}
 function sparkline(hist) {
   const h = hist.length > 1 ? hist : [hist[0], hist[0]];
   const lo = Math.min(...h); const hi = Math.max(...h); const span = hi - lo || 1;
@@ -782,7 +789,7 @@ function marketHtml(v, part = 'market') {
     const buy = Math.ceil(st.price);
     const owners = st.spaces.map((i) => { const o = v.owner[i] && P(v.owner[i]); return `<i class="${o ? 'own' : ''}" style="${o ? `--c:${o.color}` : ''}" title="${esc(v.board[i].name)}${o ? ` · ${esc(nameOf(o.id))}` : ' · for sale'}"></i>`; }).join('');
     const holders = Object.entries(st.holders).filter(([, n]) => n > 0).map(([id, n]) => `<i style="--c:${(P(id) || {}).color || '#888'}" title="${esc(nameOf(id))}: ${n}">${n}</i>`).join('');
-    return `<div class="stock" style="--g:${marketColor(v, st.key)}">
+    return `<div class="stock ${state.mktFocus === st.key ? 'focus' : ''}" id="mk-${st.key}" style="--g:${marketColor(v, st.key)}">
       <div class="st-top"><span class="st-sw"></span>
         <div class="st-name"><b>${esc(marketName(st.key))}</b><small><span class="set-pips">${owners}</span> ${rentNowTotal}/${st.spaces.length} renting · ${left} of ${R.maxShares} shares left</small></div>
         <div class="st-price"><b>${xD(st.demand)}</b><small class="${ch >= 0 ? 'up' : 'down'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(ch * 100))}%</small></div></div>
@@ -826,7 +833,7 @@ function marketHtml(v, part = 'market') {
     <p class="small muted mk-intro">A colour set lists when its owner completes it and takes it public. Each share takes a cut of every rent there, out of the owner's pocket (more if the owner looks broke). Demand sets the rent for everyone.</p>
     <div class="mk-limits small">You hold <b>${f.held}</b>/${R.perPlayerTotal} shares · max ${R.perPlayerSet} per set · ${myTurn ? '<b class="up">your turn: you can buy</b>' : 'buy on your turn, sell any time'}</div>
     <div class="stocks">${stocks || '<p class="small muted">Nothing listed yet.</p>'}</div>
-    ${closed.length ? `<div class="section-title">NOT ON THE MARKET</div><div class="mk-closed">${closed.map((st) => `<span class="mk-chip" style="--g:${marketColor(v, st.key)}">${esc(marketName(st.key))} <small>${st.status === 'private' ? '🔒 private' : 'lists when completed'}</small> <b>${xD(st.demand)}</b></span>`).join('')}</div>` : ''}`;
+    ${closed.length ? `<div class="section-title">NOT ON THE MARKET</div><div class="mk-closed">${closed.map((st) => `<span class="mk-chip ${state.mktFocus === st.key ? 'focus' : ''}" id="mk-${st.key}" style="--g:${marketColor(v, st.key)}">${esc(marketName(st.key))} <small>${st.status === 'private' ? '🔒 private' : 'lists when completed'}</small> <b>${xD(st.demand)}</b></span>`).join('')}</div>` : ''}`;
 }
 function guideHtml() {
   const R = (state.view && state.view.fin && state.view.fin.rules) || { maxShares: 10, bankRate: 0.1, bankTurns: 12, sharkRate: 0.3, sharkTurns: 8, dividend: 0.5, spread: 0.9 };
@@ -913,10 +920,10 @@ function deedCard(v, i) {
   let rows = '';
   if (sp.type === 'prop') {
     const lbl = ['Rent', '1 house', '2 houses', '3 houses', '4 houses', 'Hotel'];
-    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div class="${k ? '' : 'base'}"><span>${lbl[k]}</span><b>${$m(r)}</b></div>`).join('')}</div>
+    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div class="${k ? '' : 'base'}"><span>${lbl[k]}</span><b>${liveRent(v, i, r)}</b></div>`).join('')}</div>
       <div class="dc-foot">Houses ${$m(sp.house)} each · a full set doubles the base rent</div>`;
   } else if (sp.type === 'transit') {
-    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div><span>${k + 1} stop${k ? 's' : ''}</span><b>${$m(r)}</b></div>`).join('')}</div>`;
+    rows = `<div class="dc-rents">${sp.rents.map((r, k) => `<div><span>${k + 1} stop${k ? 's' : ''}</span><b>${liveRent(v, i, r)}</b></div>`).join('')}</div>`;
   } else if (sp.type === 'utility') {
     rows = '<div class="dc-rents two"><div><span>1 utility</span><b>dice × 4</b></div><div><span>Both</span><b>dice × 10</b></div></div>';
   }
@@ -1031,13 +1038,18 @@ function propertyModal(v, i) {
     gotojail: 'Go straight to Jail!', card: 'Draw a Surprise card.', tax: `Pay ${$m(sp.amount)} to the city.` }[sp.type];
   const labels = ['Rent', 'With 1 house', 'With 2 houses', 'With 3 houses', 'With 4 houses', 'With a HOTEL'];
   let table = '';
-  if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}</td><td>${$m(r)}</td></tr>`).join('')
+  if (sp.type === 'prop') table = sp.rents.map((r, k) => `<tr class="${owner && k === h ? 'cur' : ''}"><td>${labels[k]}</td><td>${liveRent(v, i, r)}</td></tr>`).join('')
     + `<tr class="note"><td colspan="2">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td>${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td>${$m(mortgageOf(v, i))}</td></tr>`;
-  if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${$m(r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(mortgageOf(v, i))}</td></tr>`;
-  if (sp.type === 'utility') table = '<tr><td>One utility owned</td><td>dice × 4</td></tr><tr><td>Both utilities owned</td><td>dice × 10</td></tr>';
+  if (sp.type === 'transit') table = sp.rents.map((r, k) => `<tr><td>If ${k + 1} transit stop${k ? 's are' : ' is'} owned</td><td>${liveRent(v, i, r)}</td></tr>`).join('') + `<tr><td>Mortgage value</td><td>${$m(mortgageOf(v, i))}</td></tr>`;
+  if (sp.type === 'utility') { const k = liveK(v, i); table = `<tr><td>One utility owned</td><td>dice × ${Math.round(4 * k * 10) / 10}</td></tr><tr><td>Both utilities owned</td><td>dice × ${Math.round(10 * k * 10) / 10}</td></tr>`; }
   const mk = v.fin && marketKeyOf(v, i);
   const stock = mk && v.fin.stocks.find((x) => x.key === mk);
-  if (stock) table = `<tr class="note mk"><td colspan="2">${ic('trend')} Market demand <b>${xD(stock.demand)}</b>: rents below are multiplied by ${xD(stock.demand * 1.25)} (incl. the +25% Finance premium) · value today ${$m(v.fin.values[i].value)} · ${v.fin.rules.maxShares - stock.out} shares left, you own ${stock.holders[state.me] || 0}</td></tr>` + table;
+  if (stock) {
+    const prev = stock.hist.length > 1 ? stock.hist[stock.hist.length - 2] : 1;
+    const up = stock.demand >= prev;
+    const shares = stock.status === 'public' ? `${v.fin.rules.maxShares - stock.out} shares left` : stock.status === 'private' ? 'private' : 'not listed';
+    table = `<tr class="live-head"><td colspan="2"><span class="lh-d ${up ? 'up' : 'down'}">${ic('trend')} Demand ${xD(stock.demand)} ${up ? '▲' : '▼'}</span><span>Value ${$m(v.fin.values[i].value)}</span><span>${shares}</span></td></tr>` + table;
+  }
   if (v.fin && v.mortgaged[i]) table += '<tr class="note"><td colspan="2">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>';
   if (v.fin && v.fin.seized && v.fin.seized.i === i) table += '<tr class="note"><td colspan="2">🏛️ Frozen by the CRA: rent goes to the pot this round.</td></tr>';
   // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
@@ -1155,6 +1167,22 @@ function estateSets(v, who) {
   }
   return groups;
 }
+// a player's debts and holdings, visible to everyone in the Finance Bro Edition
+function balanceHtml(v, who) {
+  const f = v.fin; const L = f.loans[who] || {};
+  const RISK = { safe: '🟢 Safe', stretched: '🟡 Stretched', distressed: '🔴 Distressed' };
+  const due = (x) => `due in ${x.dueIn} turn${x.dueIn === 1 ? '' : 's'}`;
+  const owes = v.debts.filter((d) => d.pid === who);
+  const rows = [
+    L.bank ? `<div class="bs-row"><span>${ic('bank')} Bank loan</span><b class="down">${$m(L.bank.owed)}</b><small>${due(L.bank)}</small></div>` : '',
+    L.shark ? `<div class="bs-row shark"><span>🦈 Loan shark</span><b class="down">${$m(L.shark.owed)}</b><small>${due(L.shark)}</small></div>` : '',
+    ...owes.map((d) => `<div class="bs-row"><span>⚠️ Unpaid</span><b class="down">${$m(d.amount)}</b><small>${esc(d.why)}</small></div>`),
+  ].filter(Boolean).join('');
+  const held = f.stocks.filter((st) => st.holders[who] > 0).map((st) => `<span class="bs-chip" style="--g:${marketColor(v, st.key)}">${esc(marketName(st.key))} ×${st.holders[who]}</span>`).join('');
+  return `<div class="balance"><div class="bs-head"><span>DEBT &amp; RISK</span><b>${RISK[f.risk && f.risk[who]] || '—'}</b></div>
+    ${rows || '<div class="bs-none">No loans or unpaid debts</div>'}
+    ${held ? `<div class="bs-held"><small>Holds shares in</small>${held}</div>` : ''}</div>`;
+}
 function estateHtml(v, who = state.me) {
   const mine = Object.keys(v.owner).map(Number).filter((i) => v.owner[i] === who).sort((a, b) => a - b);
   if (state.estateWho !== who) { state.estateWho = who; state.estateSel = null; }
@@ -1191,6 +1219,7 @@ function estateHtml(v, who = state.me) {
         <div class="est-head"><span class="est-avatar">${TOKEN_EMOJI[kindOf(who)]}</span><div><div class="est-title">${title}</div><div class="est-sub">${isMe ? 'Tap a street to manage it' : `${esc(nameOf(who))}'s streets`}</div></div></div>
         <div class="estate-stats">${stat('CASH', me && me.bankrupt ? 'OUT' : $m(me ? me.money : 0))}${me && me.worth != null ? stat('NET WORTH', $m(me.worth)) : ''}${stat('STREETS', mine.length)}
           ${v.fin ? `${stat('SHARES', $m(shares))}${stat('LOANS', owed ? $m(owed) : '—', owed ? 'neg' : '')}` : ''}</div>
+        ${v.fin ? balanceHtml(v, who) : ''}
         <div class="estate-rows">${sets}</div>
         ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">${ic('trade')} TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
       <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i, who)).join('')}
@@ -1473,6 +1502,13 @@ document.addEventListener('click', async (e) => {
     case 'estate-who': state.drawer = val; renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
     case 'guide': state.guide = !state.guide; render(); break;
+    case 'mkt-focus': {
+      // a ticker tap opens the Market at that set's row and highlights it for a moment
+      state.drawer = 'market'; state.mktFocus = val; render();
+      requestAnimationFrame(() => { const el = document.getElementById(`mk-${val}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+      clearTimeout(state.mktFocusT); state.mktFocusT = setTimeout(() => { state.mktFocus = null; if (state.drawer === 'market') renderDrawer(); }, 2200);
+      break;
+    }
     case 'edition': call('room:settings', { option: { key: 'edition', value: val } }); break;
     case 'close-card': state.card = null; render(); break;
     case 'trade': state.tradeWith = val; state.drawer = null; render(); break;
