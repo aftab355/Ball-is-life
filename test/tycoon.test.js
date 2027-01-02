@@ -735,3 +735,59 @@ test('finance: each market explains in one line why it last moved', () => {
   assert.match(st('navy').why, /hype is fading|built-up|Few pieces/);
   for (const x of g.view(s, a).fin.stocks) assert.ok(typeof x.why === 'string' && x.why.length < 90, x.why);
 });
+
+test('finance phase 1: a share costs the dividends it should pay over the next rounds (the owner\'s own landings pay nothing)', () => {
+  const { ctx, s } = setup(3, { edition: 'finance' });
+  const [a, b, c] = s.players.map((p) => p.id);
+  giveSet(s, a, 'orange'); g.check(s, ctx); g.action(s, a, { type: 'goPublic' }, ctx);
+  s.houses[idx('High Park')] = 5; s.houses[idx('Queen Street West')] = 5;
+  P(s, b).pos = idx('High Park') - 7; P(s, c).pos = idx('High Park') - 6;
+  const exp = g.expectedDividends(s, 'orange', g.FIN.priceRounds);
+  assert.ok(exp > s.fin.stocks.orange.start, 'a built-up set earns more than its floor');
+  assert.ok(Math.abs(g.sharePrice(s, 'orange', 0) - exp) < 1e-9);
+  assert.ok(Math.abs(g.sharePrice(s, 'orange', 2) - exp * 1.15 ** 2) < 1e-6, 'each share sold makes the next dearer');
+  // the owner standing right before the set adds nothing: only others pay rent
+  const hp = idx('High Park');
+  const before = g.payingLandings(s, hp, 1);
+  P(s, a).pos = hp - 7; assert.strictEqual(g.payingLandings(s, hp, 1), before);
+  P(s, c).pos = hp - 7; assert.ok(g.payingLandings(s, hp, 1) > before, 'a rival moving into range adds expected landings');
+  // a broken set pays nothing, so it sits at its floor
+  s.owner[hp] = c;
+  assert.strictEqual(g.expectedDividends(s, 'orange', 3), 0);
+  assert.strictEqual(g.sharePrice(s, 'orange', 0), s.fin.stocks.orange.start * s.fin.stocks.orange.demand);
+  const st = g.view(s, b).fin.stocks.find((x) => x.key === 'orange');
+  assert.strictEqual(st.perLanding, 0); assert.strictEqual(st.nextRound, 0);
+  assert.strictEqual(g.view(s, b).fin.rules.premium, 1.25, 'the client folds the premium into the book rent');
+});
+
+test('finance phase 1: building never lowers demand, and traffic is measured against the board average', () => {
+  const run = (built) => {
+    const { s } = setup(4, { edition: 'finance' });
+    for (const i of [idx('Yorkville'), idx('Aftab Tower')]) { s.owner[i] = s.players[0].id; s.houses[i] = built ? 5 : 0; }
+    s.players.forEach((p, n) => { p.pos = 18 + n; });
+    g.finRound(s);
+    return s;
+  };
+  const plain = run(false); const hotels = run(true);
+  assert.strictEqual(hotels.fin.stocks.green.demand, plain.fin.stocks.green.demand, 'hotels on green do not change its demand');
+  assert.ok(plain.fin.stocks.green.demand > 1, 'pieces right before green heat it up');
+  assert.ok(!/building/.test(hotels.fin.stocks.green.why.why), hotels.fin.stocks.green.why.why);
+  // nobody near a market: it cools, measured against the board average (not against the other markets)
+  assert.ok(plain.fin.stocks.brown.demand < 1);
+});
+
+test('finance phase 1: realised profit counts sales and survives old saves', () => {
+  const { ctx, s } = setup(3, { edition: 'finance' });
+  const b = s.players[1].id;
+  delete s.fin.realised; // an older save
+  asTurn(s, b, () => g.action(s, b, { type: 'buyShares', market: 'transit', n: 2 }, ctx));
+  const paid = s.fin.paid[b].transit;
+  const m0 = P(s, b).money;
+  g.action(s, b, { type: 'sellShares', market: 'transit', n: 1 }, ctx);
+  const got = P(s, b).money - m0;
+  assert.strictEqual(s.fin.realised[b], got - Math.round(paid / 2));
+  g.action(s, b, { type: 'sellShares', market: 'transit', n: 1 }, ctx);
+  const v = g.view(s, b).fin;
+  assert.ok(v.realised < 0, 'selling below the buying price shows as a loss');
+  assert.strictEqual(v.paid.transit || 0, 0);
+});

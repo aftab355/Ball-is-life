@@ -181,8 +181,8 @@ const FIN = {
   rentPremium: 1.25, // higher stakes than Classic, so the money moving to investors doesn't stall the game
   revert: 0.1, // each round demand moves 10% of the way back to x1.0
   flowK: 0.03, // demand change per share bought (or sold) this round
-  trafficK: 0.03, // demand change per unit of above/below-average forecast traffic (steady state: about ±45% at most)
-  buildK: 0.002, // demand drag per building in the set (a hotel set settles about 30% lower)
+  trafficK: 0.03, trafficBase: 0.94, // market squares get about 94% of the board-average traffic (measured over 200 bot games) // demand change per unit of above/below-average forecast traffic (steady state: about ±45% at most)
+  priceRounds: 3, // a share is priced at the dividends it's expected to pay over the next 3 rounds
   nudge: 0.02, // instant demand move per share traded
   spread: 0.9,
   bankRate: 0.1, bankTurns: 12, bankShare: 0.5,
@@ -205,7 +205,7 @@ function initFin() {
     const open = k === 'transit' || k === 'utility';
     stocks[k] = { start, price: start, demand: 1, flow: 0, holders: {}, hist: [1], status: open ? 'public' : 'none', ipoLeft: open ? 0 : FIN.ipoShares, ipoOwner: null };
   }
-  return { stocks, loans: {}, seized: null, paid: {}, earned: {}, ipo: null };
+  return { stocks, loans: {}, seized: null, paid: {}, earned: {}, realised: {}, ipo: null };
 }
 // Games saved by an older version (station-only shares, or markets without the public/private status)
 // are brought up to date when they're loaded: loans and cash carry over, the share market starts afresh.
@@ -222,7 +222,7 @@ function upgradeFin(s) {
   // a colour set that was already complete counts as public, so its shares keep paying
   for (const k of Object.keys(GROUPS)) if (!(old[k] && old[k].status) && marketSpaces(k).every((i) => s.owner[i] && s.owner[i] === s.owner[marketSpaces(k)[0]])) { stocks[k].status = 'public'; stocks[k].ipoOwner = s.owner[marketSpaces(k)[0]]; }
   s.fin.stocks = stocks;
-  s.fin.paid = s.fin.paid || {}; s.fin.earned = s.fin.earned || {}; s.fin.loans = s.fin.loans || {};
+  s.fin.paid = s.fin.paid || {}; s.fin.earned = s.fin.earned || {}; s.fin.loans = s.fin.loans || {}; s.fin.realised = s.fin.realised || {};
   if (s.fin.ipo === undefined) s.fin.ipo = null;
   for (const k of MARKETS) if (s.fin.stocks[k].price == null) setDemand(s.fin.stocks[k], s.fin.stocks[k].demand || 1);
 }
@@ -268,14 +268,32 @@ function maxBankLoan(s, pid) {
   const cap = Math.floor((netWorth(s, pid) * FIN.bankShare) / 50) * 50;
   return Math.max(0, cap - (L.bank ? L.bank.principal : 0));
 }
-// A share is priced by what it earns: its cut of the set's current rent times the landings expected over
-// the next few rounds (never below its starting price), and each share already sold makes the next dearer.
+// expected landings on a space per player per round at the board average (about 1 in 28)
+const AVG_LAND = (() => { let t = 0; for (let d = 1; d < N; d++) t += landChance(0, d, false); return t / N; })();
+// landings that pay rent on space i (everyone but its owner): round 1 from where the pieces stand, later
+// rounds at the board average, so prices follow traffic without a crowd passing by making them jump
+function payingLandings(s, i, rounds) {
+  const others = s.players.filter((q) => !q.bankrupt && q.id !== s.owner[i]);
+  return others.reduce((a, q) => a + landChance(q.pos, i, !!q.jail), 0) + Math.max(0, rounds - 1) * others.length * AVG_LAND;
+}
+// what one share earns each time someone pays rent on space i (nothing if unowned, mortgaged or the set is broken)
+function perLanding(s, i) {
+  const o = s.owner[i];
+  if (!o || s.mortgaged[i] || !paying(s, marketOf(i))) return 0;
+  return rentFor(s, i, 7) * cutFor(s, o);
+}
+// for the market card: what one share earns per rent paid (averaged over the streets that pay) and next round
+function shareEarnings(s, k) {
+  const sp = marketSpaces(k).filter((i) => perLanding(s, i) > 0);
+  const per = sp.length ? sp.reduce((a, i) => a + perLanding(s, i), 0) / sp.length : 0;
+  return { perLanding: Math.round(per), nextRound: Math.round(expectedDividends(s, k, 1)) };
+}
+const expectedDividends = (s, k, rounds) => marketSpaces(k).reduce((a, i) => a + perLanding(s, i) * payingLandings(s, i, rounds), 0);
+// A share is priced at the dividends it's expected to pay over the next few rounds (never below its
+// starting price moved by demand), and each share already sold makes the next one dearer.
 function sharePrice(s, k, out) {
   const st = s.fin.stocks[k];
-  const sp = marketSpaces(k).filter((i) => s.owner[i] && !s.mortgaged[i]);
-  const avgRent = sp.length ? sp.reduce((a, i) => a + rentFor(s, i, 7), 0) / marketSpaces(k).length : 0;
-  const earn = FIN.rentCut * avgRent * Math.max(0.6, forecast(s, k)) * 5;
-  return Math.max(st.start * st.demand, earn) * FIN.priceStep ** (out == null ? sharesOut(st) : out);
+  return Math.max(st.start * st.demand, expectedDividends(s, k, FIN.priceRounds)) * FIN.priceStep ** (out == null ? sharesOut(st) : out);
 }
 const heldBy = (s, pid) => MARKETS.reduce((a, k) => a + (s.fin.stocks[k].holders[pid] || 0), 0);
 // how exposed a player is: the worst rent they could land on next turn against the cash they hold
@@ -381,18 +399,18 @@ function liveWhy(s, st) {
 }
 function finRound(s) {
   if (!s.fin) return;
+  // traffic is measured against the board average, not against the other markets, so the whole board
+  // isn't pushed below normal when pieces bunch up
   const f = Object.fromEntries(MARKETS.map((k) => [k, forecast(s, k) / marketSpaces(k).length]));
-  const avg = MARKETS.reduce((a, k) => a + f[k], 0) / MARKETS.length || 1;
+  const avg = s.players.filter((q) => !q.bankrupt).length * AVG_LAND * FIN.trafficBase || 1;
   for (const k of MARKETS) {
     const st = s.fin.stocks[k];
-    const built = marketSpaces(k).reduce((a, i) => a + (s.houses[i] || 0), 0);
     const before = st.hist[st.hist.length - 1];
     let d = st.demand;
     const revert = (1 - d) * FIN.revert;
     const flow = st.flow * FIN.flowK;
     const traffic = (Math.min(2.5, f[k] / avg) - 1) * FIN.trafficK;
-    const drag = -built * FIN.buildK;
-    d += revert + flow + traffic + drag;
+    d += revert + flow + traffic;
     setDemand(st, d);
     st.flow = 0;
     // how much of the traffic comes from players sitting in Jail (they all leave by the same few squares)
@@ -402,7 +420,6 @@ function finRound(s) {
       ...tradeParts(s, st, flow),
       { d: revert, t: revert < 0 ? 'The hype is fading back towards normal.' : 'Bouncing back towards normal after a dip.' },
       { d: traffic, t: traffic > 0 ? (fromJail ? 'Players leaving Jail roll right past here: more landings, more rent.' : 'Pieces are heading this way: more landings mean more rent.') : 'Few pieces are close: fewer landings expected soon.' },
-      { d: drag, t: `${built} building${built === 1 ? '' : 's'} here: a built-up set cools off a little.` },
     ];
     st.why = { chg: before ? (st.demand - before) / before : 0, why: moveSummary(s, st, parts, st.demand - before) };
     st.moves = [];
@@ -498,7 +515,10 @@ function finAction(s, pid, act) {
       me.money += got;
       st.flow -= n;
       const paid = ((s.fin.paid || {})[pid] || {})[k] || 0;
-      addPaid(s, pid, k, -(have === n ? paid : Math.round((paid * n) / have)));
+      const basis = have === n ? paid : Math.round((paid * n) / have);
+      addPaid(s, pid, k, -basis);
+      const real = s.fin.realised || (s.fin.realised = {});
+      real[pid] = (real[pid] || 0) + got - basis;
       if (have === n) delete st.holders[pid]; else st.holders[pid] = have - n;
       log(s, `📉 ${nm(s, pid)} sold ${n} share${n > 1 ? 's' : ''} of ${label} for ${money(got)}.`);
     }
@@ -1411,6 +1431,8 @@ const BOT = {
   easy: { reserve: 60, greed: 0.85, build: 2.6, accept: 0.95 },
   normal: { reserve: 150, greed: 1.0, build: 2.0, accept: 1.1 },
   hard: { reserve: 220, greed: 1.2, build: 1.5, accept: 1.25 },
+  // balance sims only: plays the property game like 'normal' but ignores the market (no shares, no loans unless broke)
+  simple: { reserve: 150, greed: 1.0, build: 2.0, accept: 1.1, simple: true },
 };
 function propValue(s, pid, i) {
   const sp = SPACES[i];
@@ -1452,6 +1474,7 @@ function botAct(s, pid, ctx, level = 'normal') {
   if (s.debts.length) return null;
   if (s.fin && s.fin.ipo) {
     if (s.fin.ipo.pid !== pid) return null;
+    if (cfg.simple) return { type: 'goPublic' };
     const rich = me.money - s.fin.ipo.cost >= cfg.reserve * 2 + GROUPS[s.fin.ipo.k].house * 3;
     return { type: rich && GROUPS[s.fin.ipo.k].house >= 100 ? 'goPrivate' : 'goPublic' };
   }
@@ -1505,7 +1528,7 @@ function botAct(s, pid, ctx, level = 'normal') {
       if (s.rules && s.rules.limited) { const sup = supply(s); if ((low < 4 && sup.houses <= 0) || (low === 4 && sup.hotels <= 0)) continue; }
       return { type: 'build', space: set.find((j) => (s.houses[j] || 0) === low) };
     }
-    if (s.fin) { const f = botFinance(s, pid, me, cfg); if (f) return f; }
+    if (s.fin && !cfg.simple) { const f = botFinance(s, pid, me, cfg); if (f) return f; }
     const mort = mineList.filter((i) => s.mortgaged[i]).sort((a, b) => propValue(s, pid, b) - propValue(s, pid, a));
     if (mort.length && me.money - Math.ceil(SPACES[mort[0]].price * 0.55) > cfg.reserve * 3) return { type: 'unmortgage', space: mort[0] };
     return { type: 'endTurn' };
@@ -1519,7 +1542,6 @@ function botFinance(s, pid, me, cfg) {
   const L = s.fin.loans[pid];
   if (L) for (const kind of ['shark', 'bank']) if (L[kind] && me.money - L[kind].owed >= cfg.reserve * 2) return { type: 'repay', kind };
   if (me.mktTurn === me.turns || s.turn.pid !== pid) return null; // one trade per turn, on its own turn
-  const rentIn = (k) => marketSpaces(k).reduce((a, i) => a + (s.owner[i] && s.owner[i] !== pid && !s.mortgaged[i] ? rentFor(s, i, 7) : 0), 0);
   for (const k of MARKETS) {
     const st = s.fin.stocks[k];
     const have = st.holders[pid] || 0;
@@ -1535,11 +1557,10 @@ function botFinance(s, pid, me, cfg) {
     if (mine >= 2 && canBuy(k) && sharesOut(st) - (st.holders[pid] || 0) >= 2 && me.money - sharePrice(s, k) > cfg.reserve * 2) return { type: 'buyShares', market: k, n: 1 };
   }
   // invest where traffic, rent and the owner's risk (a bigger cut) come together; the return must beat the price
-  const pick = MARKETS.filter(canBuy).map((k) => {
-    const owner = s.owner[marketSpaces(k)[0]];
-    const cut = owner && owner !== pid ? cutFor(s, owner) : FIN.cutSafe;
-    return { k, price: sharePrice(s, k), ret: forecast(s, k) * rentIn(k) / marketSpaces(k).length * cut * 6 };
-  }).filter((x) => x.ret > x.price * 1.1 && me.money - x.price > cfg.reserve * 2.5).sort((a, b) => b.ret / b.price - a.ret / a.price)[0];
+  // a share bought now and sold later gets back about 78% of its price, so the dividends over the time it's
+  // held (about 8 rounds) have to cover the rest with room to spare
+  const pick = MARKETS.filter(canBuy).map((k) => ({ k, price: sharePrice(s, k), ret: expectedDividends(s, k, 8) }))
+    .filter((x) => x.ret > x.price * 0.45 && me.money - x.price > cfg.reserve * 2.5).sort((a, b) => b.ret / b.price - a.ret / a.price)[0];
   if (pick) return { type: 'buyShares', market: pick.k, n: 1 };
   return null;
 }
@@ -1594,7 +1615,7 @@ function view(s, pid) {
     round: s.round || 1,
     edition: s.fin ? 'finance' : 'classic',
     fin: s.fin ? {
-      stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; const out = sharesOut(st); return { key: k, spaces: marketSpaces(k), price: Math.ceil(sharePrice(s, k, out)), start: st.start, demand: st.demand, sell: out ? Math.floor(sharePrice(s, k, out - 1) * FIN.spread) : 0, out, holders: st.holders, hist: st.hist, status: st.status, paying: paying(s, k), ipoLeft: st.ipoLeft, forecast: Math.round(forecast(s, k) * 1000) / 1000, ...((st.moves || []).length ? liveWhy(s, st) : st.why || { chg: 0, why: 'New market: no moves yet.' }) }; }),
+      stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; const out = sharesOut(st); return { key: k, spaces: marketSpaces(k), price: Math.ceil(sharePrice(s, k, out)), start: st.start, demand: st.demand, sell: out ? Math.floor(sharePrice(s, k, out - 1) * FIN.spread) : 0, out, holders: st.holders, hist: st.hist, status: st.status, paying: paying(s, k), ipoLeft: st.ipoLeft, forecast: Math.round(forecast(s, k) * 1000) / 1000, ...shareEarnings(s, k), ...((st.moves || []).length ? liveWhy(s, st) : st.why || { chg: 0, why: 'New market: no moves yet.' }) }; }),
       ipo: s.fin.ipo,
       risk: Object.fromEntries(s.players.filter((q) => !q.bankrupt).map((q) => [q.id, riskOf(s, q.id)])),
       held: P(s, pid) ? heldBy(s, pid) : 0,
@@ -1602,8 +1623,9 @@ function view(s, pid) {
       seized: s.fin.seized,
       paid: (s.fin.paid || {})[pid] || {},
       earned: (s.fin.earned || {})[pid] || 0,
+      realised: (s.fin.realised || {})[pid] || 0,
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
-      rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
+      rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, premium: FIN.rentPremium, priceRounds: FIN.priceRounds, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
       values: s.fin ? Object.fromEntries(SPACES.map((sp, i) => (sp.price ? [i, { value: valueOf(s, i), mortgage: mortgageValue(s, i), unmortgage: unmortgageCost(s, i) }] : null)).filter(Boolean)) : null,
     } : null,
     over: s.over,
@@ -1629,4 +1651,5 @@ module.exports = {
   botPause,
   // exported for tests
   SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
+  forecast, AVG_LAND, sharePrice, expectedDividends, payingLandings, marketSpaces,
 };
