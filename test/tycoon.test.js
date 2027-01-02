@@ -897,3 +897,33 @@ test('finance phase 3: buyouts need 150%, can\'t break a set, the leader can\'t 
   g.check(s, { ...ctx, now: ctx.now + 60000 });
   assert.strictEqual(s.fin.buyout, null); assert.strictEqual(s.owner[hp], c);
 });
+
+test('transit sets: airports and rail are 2-stop sets with Terminal and Express Line upgrades', () => {
+  const { ctx, s } = setup(2, { transitSets: 'on' });
+  const [a, b] = s.players.map((p) => p.id);
+  const [bb, pe] = g.TRANSIT_PAIRS.airports;
+  s.owner[bb] = a;
+  assert.strictEqual(g.rentFor(s, bb, 7), 25);
+  s.owner[idx('Union Station')] = a; // a different pair doesn't help
+  assert.strictEqual(g.rentFor(s, bb, 7), 25);
+  assert.throws(() => g.action(s, a, { type: 'build', space: bb }, ctx), /Own both/);
+  s.owner[pe] = a;
+  assert.strictEqual(g.rentFor(s, bb, 7), 50);
+  s.turn = { ...s.turn, pid: a, stage: 'end' };
+  const m0 = P(s, a).money;
+  g.action(s, a, { type: 'build', space: bb }, ctx);
+  assert.throws(() => g.action(s, a, { type: 'build', space: bb }, ctx), /evenly/);
+  g.action(s, a, { type: 'build', space: pe }, ctx);
+  assert.strictEqual(g.rentFor(s, bb, 7), 110);
+  g.action(s, a, { type: 'build', space: bb }, ctx); g.action(s, a, { type: 'build', space: pe }, ctx);
+  assert.strictEqual(g.rentFor(s, pe, 7), 220, 'Express Line: still well under a colour-set hotel');
+  assert.strictEqual(P(s, a).money, m0 - 400);
+  assert.throws(() => g.action(s, a, { type: 'build', space: bb }, ctx), /Express Line/);
+  assert.throws(() => g.action(s, a, { type: 'mortgage', space: bb }, ctx), /Sell the buildings/);
+  g.action(s, a, { type: 'sell', space: bb }, ctx);
+  assert.strictEqual(g.rentFor(s, bb, 7), 110);
+  assert.ok(g.view(s, a).transitSets.pairs.rail.length === 2);
+  // classic transit is untouched without the option
+  const c = setup(2).s; c.owner[bb] = a; c.owner[pe] = a;
+  assert.strictEqual(g.rentFor(c, bb, 7), 50);
+});

@@ -1092,6 +1092,17 @@ function manageRules(v, i) {
     if (h > 0 && h < Math.max(...hs)) out.sell = `Sell evenly: sell from ${v.board[set[hs.indexOf(Math.max(...hs))]].name} first.`;
     else if (h === 5 && v.supply && v.supply.houses < 4) out.sell = "The bank doesn't have 4 houses to swap for this hotel.";
   }
+  const T = v.transitSets;
+  if (sp.type === 'transit' && T) {
+    const pr = Object.values(T.pairs).find((x) => x.includes(i)); const ph = pr.map((j) => v.houses[j] || 0);
+    const miss = pr.filter((j) => v.owner[j] !== state.me);
+    if (miss.length) out.build = `Own both stops to upgrade: you still need ${miss.map((j) => v.board[j].name).join(' and ')}.`;
+    else if (pr.some((j) => v.mortgaged[j])) out.build = 'Unmortgage both stops first.';
+    else if (h > Math.min(...ph)) out.build = `Upgrade evenly: ${v.board[pr[ph.indexOf(Math.min(...ph))]].name} first.`;
+    else if (me.money < T.up) out.build = `You need ${$m(T.up)} to upgrade.`;
+    if (h > 0 && h < Math.max(...ph)) out.sell = 'Sell evenly: the other stop first.';
+    if (ph.some((x) => x > 0)) out.mortgage = 'Sell the upgrades on this pair before mortgaging.';
+  }
   if (sp.group && hs.some((x) => x > 0)) out.mortgage = 'Sell the buildings in this set before mortgaging.';
   if (v.mortgaged[i] && me.money < unmortgageOf(v, i)) out.unmortgage = `You need ${$m(unmortgageOf(v, i))} to unmortgage.`;
   return out;
@@ -1128,7 +1139,12 @@ function propertyModal(v, i) {
   let table = '';
   if (sp.type === 'prop') table = head + sp.rents.map((r, n) => `<tr class="${owner && n === h ? 'cur' : ''}"><td>${labels[n]}</td>${cells(r)}</tr>`).join('')
     + `<tr class="note"><td colspan="${span}">Rent doubles on unbuilt streets when you own the whole set.</td></tr><tr><td>Houses cost</td><td colspan="${span - 1}">${$m(sp.house)} each</td></tr><tr><td>Mortgage value</td><td colspan="${span - 1}">${$m(mortgageOf(v, i))}</td></tr>`;
-  if (sp.type === 'transit') table = head + sp.rents.map((r, n) => `<tr><td>${n + 1} stop${n ? 's' : ''} owned</td>${cells(r)}</tr>`).join('') + `<tr><td>Mortgage value</td><td colspan="${span - 1}">${$m(mortgageOf(v, i))}</td></tr>`;
+  const TS = v.transitSets;
+  const tPair = TS && sp.type === 'transit' ? Object.entries(TS.pairs).find(([, x]) => x.includes(i)) : null;
+  const tLabels = tPair ? ['One stop', `Both ${tPair[0] === 'airports' ? 'airports' : 'rail stops'}`, 'With a Terminal', 'With an Express Line'] : null;
+  const tRents = tPair ? TS.rents : sp.rents;
+  const tCur = tPair && owner ? (tPair[1].every((j) => v.owner[j] === owner) ? 1 + h : 0) : -1;
+  if (sp.type === 'transit') table = head + tRents.map((r, n) => `<tr class="${n === tCur ? 'cur' : ''}"><td>${tLabels ? tLabels[n] : `${n + 1} stop${n ? 's' : ''} owned`}</td>${cells(r)}</tr>`).join('') + (tPair ? `<tr class="note"><td colspan="${span}">A 2-stop set with ${esc(tPair[1].map((j) => v.board[j].name).filter((x) => x !== sp.name).join(''))}. Upgrades cost ${$m(TS.up)} a stop.</td></tr>` : '') + `<tr><td>Mortgage value</td><td colspan="${span - 1}">${$m(mortgageOf(v, i))}</td></tr>`;
   if (sp.type === 'utility') { const u = liveK(v, i) * bookK(v); table = `<tr><td>One utility owned</td><td>dice × ${Math.round(4 * u * 10) / 10}</td></tr><tr><td>Both utilities owned</td><td>dice × ${Math.round(10 * u * 10) / 10}</td></tr>`; }
   const mk = v.fin && marketKeyOf(v, i);
   const stock = mk && v.fin.stocks.find((x) => x.key === mk);
@@ -1144,9 +1160,9 @@ function propertyModal(v, i) {
   // Same rules as the bank: a button that can't be used right now is greyed out with the reason.
   // phones: the rents as a compact strip of tiles (market big, book small, what the owner keeps), so a deed
   // fits on screen without scrolling; PCs keep the full table
-  const levels = sp.type === 'prop' ? ['Rent', '1 🏠', '2 🏠', '3 🏠', '4 🏠', 'Hotel'] : sp.type === 'transit' ? ['1 stop', '2 stops', '3 stops', '4 stops'] : null;
-  const strip = levels ? `<div class="rent-strip n${levels.length}">${sp.rents.map((r, n) => {
-    const cur = sp.type === 'prop' ? owner && n === h : sp.type === 'transit' && owner && n === v.board.filter((b, j) => b.type === 'transit' && v.owner[j] === owner).length - 1;
+  const levels = sp.type === 'prop' ? ['Rent', '1 🏠', '2 🏠', '3 🏠', '4 🏠', 'Hotel'] : tPair ? ['1 stop', 'Pair', 'Terminal', 'Express'] : sp.type === 'transit' ? ['1 stop', '2 stops', '3 stops', '4 stops'] : null;
+  const strip = levels ? `<div class="rent-strip n${levels.length}">${(sp.type === 'transit' ? tRents : sp.rents).map((r, n) => {
+    const cur = sp.type === 'prop' ? owner && n === h : tPair ? n === tCur : sp.type === 'transit' && owner && n === v.board.filter((b, j) => b.type === 'transit' && v.owner[j] === owner).length - 1;
     const mkt = Math.round(bk(r) * k);
     return `<div class="rs ${cur ? 'cur' : ''}"><small>${levels[n]}</small><b class="${k > 1 ? 'up' : k < 1 ? 'down' : ''}">${$m(mkt)}</b>${k !== 1 ? `<i>book ${$m(bk(r))}</i>` : ''}${keepCol ? `<em>keep ${$m(Math.round(mkt * (1 - cutPct)))}</em>` : ''}</div>`;
   }).join('')}</div><div class="rs-foot">${mkSt ? `${moodTag(mkSt.demand)} ${chgTag(mkSt)} · ` : ''}${sp.type === 'prop' ? `House ${$m(sp.house)} · ` : ''}Mortgage ${$m(mortgageOf(v, i))}${cutPct ? ` · <b>shareholders take ${Math.round(cutPct * 100)}%</b>` : ''}</div>` : '';
@@ -1157,9 +1173,11 @@ function propertyModal(v, i) {
   const buttons = mine ? [
     sp.type === 'prop' && h < 5 ? b(h === 4 ? `🏨 BUILD HOTEL ${$m(sp.house)}` : `🏠 BUILD HOUSE ${$m(sp.house)}`, { type: 'build', space: i }, 'green small', why.build) : '',
     sp.type === 'prop' && h > 0 ? b(`SELL +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small', why.sell) : '',
+    tPair && h < 2 ? b(`🏗️ ${h ? 'EXPRESS LINE' : 'TERMINAL'} ${$m(TS.up)}`, { type: 'build', space: i }, 'green small', why.build) : '',
+    tPair && h > 0 ? b(`SELL +${$m(TS.up / 2)}`, { type: 'sell', space: i }, 'small', why.sell) : '',
     !v.mortgaged[i] ? b(`MORTGAGE +${$m(mortgageOf(v, i))}`, { type: 'mortgage', space: i }, 'small', why.mortgage) : b(`UNMORTGAGE ${$m(unmortgageOf(v, i))}`, { type: 'unmortgage', space: i }, 'small', why.unmortgage),
   ].join('') : '';
-  const reasons = mine ? [sp.type === 'prop' && h < 5 && why.build, h > 0 && why.sell, !v.mortgaged[i] ? why.mortgage : why.unmortgage].filter(Boolean) : [];
+  const reasons = mine ? [(sp.type === 'prop' && h < 5 || (tPair && h < 2)) && why.build, h > 0 && why.sell, !v.mortgaged[i] ? why.mortgage : why.unmortgage].filter(Boolean) : [];
   const ownerP = owner && P(owner);
   return `<div class="modal-bg" data-cmd="close"></div><div class="modal deed" style="--c:${sp.color || '#5b6478'}">
     <div class="deed-head">${sp.color ? '<div class="deed-label">TITLE DEED</div>' : `<div class="deed-icon">${sp.icon || ''}</div>`}<div class="deed-name">${esc(sp.name)}</div></div>
@@ -1262,6 +1280,7 @@ function rentNow(v, i) {
   const k = v.fin ? demandAt(v, i) * 1.25 : 1;
   const $k = (x) => $m(Math.round(x * k));
   const count = (type) => v.board.filter((b, j) => b.type === type && v.owner[j] === o).length;
+  if (sp.type === 'transit' && v.transitSets) { const pr = Object.values(v.transitSets.pairs).find((x) => x.includes(i)); return $k(pr.every((j) => v.owner[j] === o) ? v.transitSets.rents[1 + (v.houses[i] || 0)] : v.transitSets.rents[0]); }
   if (sp.type === 'transit') return $k(25 * 2 ** (count('transit') - 1));
   if (sp.type === 'utility') return `dice ×${Math.round((count('utility') === 2 ? 10 : 4) * k * 10) / 10}`;
   const h = v.houses[i] || 0;

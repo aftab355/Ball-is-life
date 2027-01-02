@@ -104,6 +104,10 @@ const options = [
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On: once a round, offer 150%+ of value for a street; refusing costs the owner 10% (into the pot)' },
   ] },
+  { key: 'transitSets', label: 'Transit sets', default: 'off', choices: [
+    { value: 'off', label: 'Off: transit rent grows with how many of the 4 stops you own' },
+    { value: 'on', label: 'On: Airports (Billy Bishop + Pearson) and Rail (Union + M4) are 2-stop sets you can upgrade' },
+  ] },
   { key: 'deckMode', label: 'Surprise deck', default: 'mix', choices: [
     { value: 'mix', label: 'Standard cards + your own' }, { value: 'custom', label: 'Only your own cards' },
   ] },
@@ -510,7 +514,7 @@ function seizeBest(s, pid) {
   const i = mine.sort((a, b) => val(b) - val(a))[0];
   let v = val(i);
   const sp = SPACES[i];
-  if (sp.group) for (const j of groupSpaces(sp.group)) { if (s.houses[j]) { v += (s.houses[j] * GROUPS[sp.group].house) / 2; s.houses[j] = 0; } }
+  for (const j of buildSet(s, i)) { if (s.houses[j]) { v += (s.houses[j] * buildCost(s, j)) / 2; s.houses[j] = 0; } }
   delete s.owner[i]; delete s.mortgaged[i];
   return { i, v: Math.floor(v) };
 }
@@ -626,6 +630,18 @@ function finAction(s, pid, act) {
   }
 }
 
+// Transit sets (lobby option): two 2-stop sets, each upgradable twice (Terminal, then Express Line).
+// Rent stays mid-strength: well below a colour-set hotel.
+const TRANSIT_PAIRS = { airports: [21, 28], rail: [5, 13] };
+const TRANSIT_RENTS = [25, 50, 110, 220]; // one stop, the pair, Terminal, Express Line
+const TRANSIT_UP = 100; // per upgrade, per stop
+const transitSets = (s) => !!(s.rules && s.rules.transitSets);
+const pairOf = (i) => Object.values(TRANSIT_PAIRS).find((x) => x.includes(i)) || null;
+// what a building (or a transit upgrade) on a space cost
+const buildCost = (s, i) => (SPACES[i].group ? GROUPS[SPACES[i].group].house : SPACES[i].type === 'transit' && transitSets(s) ? TRANSIT_UP : 0);
+// the spaces that have to be built evenly together (a colour set, or a transit pair)
+const buildSet = (s, i) => (SPACES[i].group ? groupSpaces(SPACES[i].group) : SPACES[i].type === 'transit' && transitSets(s) ? pairOf(i) : [i]);
+const maxLevel = (s, i) => (SPACES[i].type === 'transit' ? 2 : 5);
 function propRents(i) {
   const base = Math.max(2, Math.round(SPACES[i].price * 0.08));
   return [base, base * 5, base * 14, base * 35, base * 45, base * 55];
@@ -635,7 +651,7 @@ function propRents(i) {
 function supply(s) {
   let houses = 0;
   let hotels = 0;
-  for (const h of Object.values(s.houses)) { if (h === 5) hotels += 1; else houses += h || 0; }
+  for (const [i, h] of Object.entries(s.houses)) { if (SPACES[i].type !== 'prop') continue; if (h === 5) hotels += 1; else houses += h || 0; }
   return { houses: HOUSE_SUPPLY - houses, hotels: HOTEL_SUPPLY - hotels };
 }
 
@@ -648,6 +664,7 @@ function rentFor(s, i, dice) {
 function baseRent(s, i, dice) {
   const sp = SPACES[i];
   const o = s.owner[i];
+  if (sp.type === 'transit' && transitSets(s)) { const pr = pairOf(i); return pr.every((j) => s.owner[j] === o) ? TRANSIT_RENTS[1 + (s.houses[i] || 0)] : TRANSIT_RENTS[0]; }
   if (sp.type === 'transit') return 25 * 2 ** (countOwned(s, o, 'transit') - 1);
   if (sp.type === 'utility') return dice * (countOwned(s, o, 'utility') === 2 ? 10 : 4);
   const h = s.houses[i] || 0;
@@ -662,7 +679,7 @@ function netWorth(s, pid) {
   SPACES.forEach((sp, i) => {
     if (s.owner[i] !== pid) return;
     w += s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i);
-    if (sp.group) w += (s.houses[i] || 0) * GROUPS[sp.group].house;
+    w += (s.houses[i] || 0) * buildCost(s, i);
   });
   return Math.round(w + portfolio(s, pid) - loanOwed(s, pid));
 }
@@ -672,7 +689,7 @@ function raisable(s, pid) {
   let r = 0;
   SPACES.forEach((sp, i) => {
     if (s.owner[i] !== pid) return;
-    if (sp.group) r += ((s.houses[i] || 0) * GROUPS[sp.group].house) / 2;
+    r += ((s.houses[i] || 0) * buildCost(s, i)) / 2;
     if (!s.mortgaged[i]) r += mortgageValue(s, i);
   });
   return Math.floor(r + portfolio(s, pid));
@@ -738,7 +755,7 @@ function init(players, settings = {}) {
     discard: [],
     pot: 0,
     usePot: opts.pot !== 'off',
-    rules: { buyouts: opts.edition === 'finance' && opts.buyouts === 'on', doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited', overtime: opts.overtime !== 'off',
+    rules: { transitSets: opts.transitSets === 'on', buyouts: opts.edition === 'finance' && opts.buyouts === 'on', doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited', overtime: opts.overtime !== 'off',
       overtimeRounds: [10, 15, 25, 40].includes(Number(opts.overtimeRounds)) ? Number(opts.overtimeRounds) : 25,
       overtimePayday: ['none', 'half', 'full'].includes(opts.overtimePayday) ? opts.overtimePayday : 'none',
       overtimeRent: [1.5, 2, 3].includes(Number(opts.overtimeRent)) ? Number(opts.overtimeRent) : 2 },
@@ -1060,7 +1077,7 @@ function goBankrupt(s, pid, how = 'bankrupt') {
   const to = debt ? debt.to : null;
   SPACES.forEach((sp, i) => {
     if (s.owner[i] !== pid) return;
-    if (sp.group && s.houses[i]) { p.money += (s.houses[i] * GROUPS[sp.group].house) / 2; s.houses[i] = 0; }
+    if (s.houses[i]) { p.money += (s.houses[i] * buildCost(s, i)) / 2; s.houses[i] = 0; }
     if (to) s.owner[i] = to;
     else { delete s.owner[i]; delete s.mortgaged[i]; }
   });
@@ -1095,6 +1112,7 @@ function assertOwner(s, pid, i) {
 function build(s, pid, i) {
   assertOwner(s, pid, i);
   const sp = SPACES[i];
+  if (sp.type === 'transit' && transitSets(s)) return upgradeTransit(s, pid, i);
   assert(sp.type === 'prop', 'You can only build on coloured streets.');
   assert(ownsSet(s, pid, sp.group), 'You need the whole colour set to build.');
   const set = groupSpaces(sp.group);
@@ -1116,10 +1134,32 @@ function build(s, pid, i) {
   log(s, `🏗️ ${nm(s, pid)} built ${h + 1 === 5 ? 'a hotel' : `house #${h + 1}`} on ${sp.name}.`);
 }
 
+const TRANSIT_LEVELS = ['', 'Terminal', 'Express Line'];
+function upgradeTransit(s, pid, i) {
+  const pr = pairOf(i); const h = s.houses[i] || 0;
+  assert(pr.every((j) => s.owner[j] === pid), `Own both ${pr.map((j) => SPACES[j].name).join(' and ')} to upgrade.`);
+  assert(pr.every((j) => !s.mortgaged[j]), 'Unmortgage both stops first.');
+  assert(h < 2, 'That already has an Express Line.');
+  assert(h <= Math.min(...pr.map((j) => s.houses[j] || 0)), 'Upgrade evenly: do the other stop first.');
+  const p = P(s, pid);
+  assert(p.money >= TRANSIT_UP, `An upgrade costs ${money(TRANSIT_UP)}.`);
+  p.money -= TRANSIT_UP;
+  cashEv(s, pid, null, TRANSIT_UP, `upgrading ${SPACES[i].name}`, '🏗️');
+  s.houses[i] = h + 1;
+  log(s, `🏗️ ${nm(s, pid)} built ${h === 0 ? 'a Terminal' : 'an Express Line'} at ${SPACES[i].name}.`);
+}
 function sellBuilding(s, pid, i) {
   assertOwner(s, pid, i);
   const sp = SPACES[i];
   const h = s.houses[i] || 0;
+  if (sp.type === 'transit' && transitSets(s) && h > 0) {
+    const pr = pairOf(i);
+    assert(h >= Math.max(...pr.map((j) => s.houses[j] || 0)), 'Sell evenly: the other stop first.');
+    s.houses[i] = h - 1; P(s, pid).money += TRANSIT_UP / 2;
+    cashEv(s, null, pid, TRANSIT_UP / 2, `selling an upgrade at ${sp.name}`, '🏚️');
+    log(s, `🏚️ ${nm(s, pid)} sold the ${TRANSIT_LEVELS[h]} at ${sp.name} for ${money(TRANSIT_UP / 2)}.`);
+    return;
+  }
   assert(sp.type === 'prop' && h > 0, 'There is nothing built there.');
   const set = groupSpaces(sp.group);
   assert(h >= Math.max(...set.map((j) => s.houses[j] || 0)), 'Sell evenly: sell from the busier streets first.');
@@ -1134,7 +1174,7 @@ function mortgage(s, pid, i) {
   assertOwner(s, pid, i);
   const sp = SPACES[i];
   assert(!s.mortgaged[i], 'Already mortgaged.');
-  if (sp.group) assert(groupSpaces(sp.group).every((j) => !s.houses[j]), 'Sell the buildings in this set first.');
+  if (sp.group || sp.type === 'transit') assert(buildSet(s, i).every((j) => !s.houses[j]), 'Sell the buildings in this set first.');
   const value = mortgageValue(s, i);
   s.mortgaged[i] = true;
   P(s, pid).money += value;
@@ -1192,6 +1232,7 @@ function tradable(s, pid, props) {
     assertOwner(s, pid, i);
     const g = SPACES[i].group;
     if (g) assert(groupSpaces(g).every((j) => !s.houses[j]), `Sell the buildings on the ${g} set before trading it.`);
+    if (SPACES[i].type === 'transit') assert(buildSet(s, i).every((j) => !s.houses[j]), 'Sell the transit upgrades before trading it.');
   }
 }
 
@@ -1645,6 +1686,10 @@ function propValue(s, pid, i) {
     if (mine === set.length - 1 && !s.owner[i]) v *= 1.9; // completes my set
     else if (mine > 0) v *= 1.35;
     if (theirs.size === 1 && set.filter((j) => s.owner[j] && s.owner[j] !== pid).length === set.length - 1) v *= 1.5; // blocks a rival's set
+  } else if (sp.type === 'transit' && transitSets(s)) {
+    const other = pairOf(i).find((j) => j !== i);
+    if (s.owner[other] === pid) v *= s.owner[i] ? 1.35 : 1.9; // completes my pair
+    else if (s.owner[other]) v *= 1.5; // blocks a rival's pair
   } else if (sp.type === 'transit') v *= 1 + 0.3 * countOwned(s, pid, 'transit');
   return v;
 }
@@ -1660,13 +1705,13 @@ function botAct(s, pid, ctx, level = 'normal') {
     if (me.money >= debt.amount) return { type: 'payDebt' };
     const built = mineList.filter((i) => s.houses[i] > 0).sort((a, b) => (s.houses[b] - s.houses[a]) || (SPACES[a].price - SPACES[b].price));
     for (const i of built) {
-      const set = groupSpaces(SPACES[i].group);
+      const set = buildSet(s, i);
       // A hotel can only be broken down if the bank has 4 houses to give back.
       if (s.houses[i] === 5 && s.rules && s.rules.limited && supply(s).houses < 4) continue;
       if (s.houses[i] >= Math.max(...set.map((j) => s.houses[j] || 0))) return { type: 'sell', space: i };
     }
     if (s.fin) { const held = MARKETS.find((k) => s.fin.stocks[k].holders[pid]); if (held) return { type: 'sellShares', market: held, n: s.fin.stocks[held].holders[pid] }; }
-    const canMortgage = mineList.filter((i) => !s.mortgaged[i] && (!SPACES[i].group || groupSpaces(SPACES[i].group).every((j) => !s.houses[j])))
+    const canMortgage = mineList.filter((i) => !s.mortgaged[i] && buildSet(s, i).every((j) => !s.houses[j]))
       .sort((a, b) => propValue(s, pid, a) - propValue(s, pid, b));
     if (canMortgage.length) return { type: 'mortgage', space: canMortgage[0] };
     if (s.fin) { const need = Math.ceil((debt.amount - me.money) / 50) * 50; if (need <= maxBankLoan(s, pid)) return { type: 'loan', kind: 'bank', amount: need }; }
@@ -1739,6 +1784,11 @@ function botAct(s, pid, ctx, level = 'normal') {
       if (s.rules && s.rules.limited) { const sup = supply(s); if ((low < 4 && sup.houses <= 0) || (low === 4 && sup.hotels <= 0)) continue; }
       return { type: 'build', space: set.find((j) => (s.houses[j] || 0) === low) };
     }
+    if (transitSets(s)) for (const pr of Object.values(TRANSIT_PAIRS)) {
+      if (!pr.every((j) => s.owner[j] === pid && !s.mortgaged[j])) continue;
+      const low = Math.min(...pr.map((j) => s.houses[j] || 0));
+      if (low < 2 && me.money - TRANSIT_UP >= cfg.reserve * cfg.build) return { type: 'build', space: pr.find((j) => (s.houses[j] || 0) === low) };
+    }
     if (s.fin && !cfg.simple) { const f = botFinance(s, pid, me, cfg); if (f) return f; }
     if (!cfg.simple) { const d = botDeal(s, pid, me, cfg); if (d) return d; }
     const mort = mineList.filter((i) => s.mortgaged[i]).sort((a, b) => propValue(s, pid, b) - propValue(s, pid, a));
@@ -1794,7 +1844,8 @@ function botFinance(s, pid, me, cfg) {
 // likely to accept, capped at what completing the set is worth); with buyouts on, use one instead.
 function botDeal(s, pid, me, cfg) {
   if ((me.turns || 0) % 3 !== 0 || me.tradeTurn === me.turns || s.trades.some((x) => x.from === pid) || leaderId(s) === pid) return null;
-  const want = Object.keys(GROUPS).map((k) => { const set = groupSpaces(k); const miss = set.filter((j) => s.owner[j] !== pid); return miss.length === 1 && s.owner[miss[0]] && set.every((j) => !s.houses[j]) && !s.mortgaged[miss[0]] ? miss[0] : null; }).filter((i) => i != null)[0];
+  const sets = [...Object.keys(GROUPS).map(groupSpaces), ...(transitSets(s) ? Object.values(TRANSIT_PAIRS) : [])];
+  const want = sets.map((set) => { const miss = set.filter((j) => s.owner[j] !== pid); return miss.length === 1 && s.owner[miss[0]] && set.every((j) => !s.houses[j]) && !s.mortgaged[miss[0]] ? miss[0] : null; }).filter((i) => i != null)[0];
   if (want == null) return null;
   const seller = s.owner[want];
   const base = s.fin ? valueOf(s, want) : SPACES[want].price;
@@ -1858,6 +1909,7 @@ function view(s, pid) {
     payday: paydayAmount(s),
     round: s.round || 1,
     edition: s.fin ? 'finance' : 'classic',
+    transitSets: transitSets(s) ? { pairs: TRANSIT_PAIRS, rents: TRANSIT_RENTS, up: TRANSIT_UP } : null,
     fin: s.fin ? {
       stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; const out = sharesOut(st); return { key: k, spaces: marketSpaces(k), price: Math.ceil(sharePrice(s, k, out)), start: st.start, demand: st.demand, sell: out ? Math.floor(sharePrice(s, k, out - 1) * FIN.spread) : 0, out, holders: st.holders, hist: st.hist, status: st.status, paying: paying(s, k), ipoLeft: st.ipoLeft, forecast: Math.round(forecast(s, k) * 1000) / 1000, ...shareEarnings(s, k), ...((st.moves || []).length ? liveWhy(s, st) : st.why || { chg: 0, why: 'New market: no moves yet.' }) }; }),
       ipo: s.fin.ipo,
@@ -1900,5 +1952,5 @@ module.exports = {
   botPause,
   // exported for tests
   SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
-  forecast, AVG_LAND, ECON, sideValue, leaderId, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
+  forecast, AVG_LAND, ECON, sideValue, leaderId, TRANSIT_PAIRS, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
 };
