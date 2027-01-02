@@ -1198,9 +1198,15 @@ function finExtras(v, who, side) {
   if (!v.fin) return '';
   const held = v.fin.stocks.filter((st) => (st.holders[who] || 0) > 0);
   const owns = v.fin.stocks.filter((st) => st.spaces.some((i) => v.owner[i] === who));
+  if (!held.length && !owns.length) return '';
+  const open = (state.txMore || {})[side];
+  if (!open) return `<button class="tx-add" data-cmd="tx-more" data-value="${side}">＋ Add ${held.length ? 'shares' : ''}${held.length && owns.length ? ' or ' : ''}${owns.length ? 'a rent deal' : ''}</button>`;
   const opts = (xs, f) => xs.map((x) => `<option value="${x}">${f(x)}</option>`).join('');
-  return `${held.length ? `<label class="field"><span>Shares</span><div class="tx-row"><select id="${side}-sh-k"><option value="">none</option>${held.map((st) => `<option value="${st.key}">${esc(marketName(st.key))} (${st.holders[who]} held)</option>`).join('')}</select><select id="${side}-sh-n">${opts([1, 2, 3], (n) => `× ${n}`)}</select></div></label>` : ''}
-    ${owns.length ? `<label class="field"><span>Rent deal: ${side === 'give' ? 'you pay them' : 'they pay you'} a share of the rent</span><div class="tx-row"><select id="${side}-dl-k"><option value="">none</option>${owns.map((st) => `<option value="${st.key}">${esc(marketName(st.key))}</option>`).join('')}</select><select id="${side}-dl-p">${opts(v.fin.dealPcts, (x) => `${x}%`)}</select><select id="${side}-dl-r">${opts(v.fin.dealRounds, (x) => `${x} rounds`)}</select></div></label>` : ''}`;
+  const you = side === 'give';
+  return `<div class="tx-box"><button class="tx-x" data-cmd="tx-more" data-value="${side}" title="Remove">✕</button>
+    ${held.length ? `<div class="tx-line"><span class="tx-lbl">Shares</span><select id="${side}-sh-k"><option value="">none</option>${held.map((st) => `<option value="${st.key}">${esc(marketName(st.key))}</option>`).join('')}</select><select id="${side}-sh-n" class="sm">${opts([1, 2, 3], (n) => `×${n}`)}</select></div>` : ''}
+    ${owns.length ? `<div class="tx-line"><span class="tx-lbl">Rent deal</span><span class="tx-sent">${you ? 'You pay them' : 'They pay you'}</span><select id="${side}-dl-p" class="sm">${opts(v.fin.dealPcts, (x) => `${x}%`)}</select><span class="tx-sent">of ${you ? 'your' : 'their'}</span><select id="${side}-dl-k"><option value="">pick a set</option>${owns.map((st) => `<option value="${st.key}">${esc(marketName(st.key))}</option>`).join('')}</select><span class="tx-sent">rent for</span><select id="${side}-dl-r" class="sm">${opts(v.fin.dealRounds, (x) => `${x} rounds`)}</select></div>` : ''}
+  </div>`;
 }
 // read one side of the trade form
 function readSide(side) {
@@ -1230,7 +1236,8 @@ function tradeVerdict(v, me, them, give, get) {
   const mineDone = completes(me, get.props); const theirsDone = completes(them, give.props);
   const nw = (P(me) && P(me).worth) ?? null;
   const delta = inn - out - tax;
-  return `<b class="${cls}">${out || inn ? word : 'Empty'}</b><span>${out ? `You pay ${Math.round((out / (inn || 1)) * 100)}% of market value` : 'A gift'} · give ${$m(Math.round(out))}, get ${$m(Math.round(inn))}${tax ? ` · tax ${$m(tax)}` : ''}</span>
+  if (!out && !inn) return '<span class="muted">Pick what you give and what you get: the value check shows up here.</span>';
+  return `<b class="${cls}">${out || inn ? word : 'Empty'}</b><span>${out ? (inn ? `You pay ${Math.round((out / inn) * 100)}% of market value` : 'A gift from you') : 'A gift to you'} · give ${$m(Math.round(out))}, get ${$m(Math.round(inn))}${tax ? ` · tax ${$m(tax)}` : ''}</span>
     ${mineDone.length ? `<span class="up">Completes your ${mineDone.join(', ')} set</span>` : ''}${theirsDone.length ? `<span class="down">Completes ${esc(nameOf(them))}'s ${theirsDone.join(', ')} set</span>` : ''}
     <span>Your net worth ${nw != null ? `${$m(nw)} → ${$m(Math.round(nw + delta))}` : `${delta >= 0 ? '+' : '-'}${$m(Math.abs(Math.round(delta)))}`}</span>`;
 }
@@ -1251,7 +1258,7 @@ function tradeModal(v, pid) {
       <div><div class="section-title">YOU GIVE</div>${list(state.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input id="give-money" inputmode="numeric" placeholder="0"></label>${finExtras(v, state.me, 'give')}</div>
       <div><div class="section-title">YOU GET</div>${list(pid, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input id="get-money" inputmode="numeric" placeholder="0"></label>${finExtras(v, pid, 'get')}</div>
     </div>${v.fin ? '<div id="trade-verdict" class="verdict big"></div>' : ''}
-    <div class="row"><span class="small muted">Streets with buildings can't be traded.${v.fin ? ` Each side pays ${Math.round((v.fin.transferTax || 0.05) * 100)}% land transfer tax on the streets it gets, and a sale above or below market value moves that set's demand.` : ''}</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
+    <div class="row"><span class="small muted">Streets with buildings can't be traded.${v.fin ? ` ${Math.round((v.fin.transferTax || 0.05) * 100)}% transfer tax on streets received.` : ''}</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
 }
 
 const DIE_FACE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
@@ -1578,7 +1585,7 @@ function renderGame() {
   const v = state.view;
   const typing = document.activeElement && document.activeElement.id === 'chat-input' ? document.activeElement.value : null;
   const saved = {};
-  document.querySelectorAll('#ui input[id]').forEach((el) => { saved[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  document.querySelectorAll('#ui input[id], #ui select[id]').forEach((el) => { saved[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
   const checks = [...document.querySelectorAll('#ui input[data-tt]:checked')].map((x) => `${x.dataset.tt}-${x.value}`);
   if (!document.getElementById('r-top')) {
     $ui.innerHTML = REGIONS.map((n) => `<div class="region" id="r-${n}"></div>`).join('');
@@ -1679,6 +1686,7 @@ document.addEventListener('click', async (e) => {
     case 'estate-who': state.drawer = val; renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
     case 'guide': state.guide = !state.guide; render(); break;
+    case 'tx-more': state.txMore = { ...(state.txMore || {}), [val]: !(state.txMore || {})[val] }; render(); break;
     case 'econ': if (state.drawer !== 'market' && state.drawer !== 'loans') { state.drawer = 'market'; state.econOpen = true; } else state.econOpen = !state.econOpen; render(); break;
     case 'mkt-focus': {
       // a ticker tap opens the Market at that set's row and highlights it for a moment
@@ -1689,7 +1697,7 @@ document.addEventListener('click', async (e) => {
     }
     case 'edition': call('room:settings', { option: { key: 'edition', value: val } }); break;
     case 'close-card': state.card = null; render(); break;
-    case 'trade': state.tradeWith = val; state.drawer = null; render(); break;
+    case 'trade': state.tradeWith = val; state.txMore = {}; state.drawer = null; render(); break;
     case 'send-trade': {
       const r = await act({ type: 'propose', to: val, give: readSide('give'), get: readSide('get') });
       if (r.ok) { state.tradeWith = null; toast('Offer sent!'); render(); }

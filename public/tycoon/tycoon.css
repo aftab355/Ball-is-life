@@ -945,3 +945,16 @@ tr.live-head .lh-why { margin-top: 3px; font-size: 11.5px; font-weight: 500; col
 .verdict.big { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.07); font-size: 12.5px; margin: 6px 0; }
 .verdict.big b { font-family: Montserrat, sans-serif; font-weight: 800; font-size: 15px; } .verdict .up { color: #4ee28f; } .verdict .down { color: #ff6b6b; }
 .verdict.big:empty { display: none; }
+/* trade extras: tucked away until asked for, then one plain sentence */
+.tx-add { margin-top: 6px; width: 100%; min-height: 38px; border-radius: 10px; border: 1px dashed rgba(255,255,255,.25); background: transparent; color: #cfd6e6; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.tx-add:hover { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.4); }
+.tx-box { position: relative; margin-top: 6px; padding: 10px 10px 8px; border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); display: grid; gap: 8px; }
+.tx-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(255,255,255,.08); color: #cfd6e6; cursor: pointer; font-size: 11px; }
+.tx-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; font-size: 12.5px; color: #dfe4f0; }
+.tx-lbl { flex-basis: 100%; font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.tx-sent { white-space: nowrap; }
+.tx-line select { min-height: 34px; padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(10,12,20,.6); color: #fff; font: inherit; font-size: 12.5px; flex: 1 1 96px; }
+.tx-line select.sm { flex: 0 0 auto; min-width: 64px; }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  body:has(#r-trade .modal) #popstack { display: none; }
+}
