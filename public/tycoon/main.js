@@ -1500,6 +1500,8 @@ function renderDrawer() {
 // its replacement) whenever another player was moving.
 const REGIONS = ['top', 'dock', 'pbar', 'drawer', 'modal', 'trade', 'result', 'card', 'over'];
 const regionHtml = {};
+// the properties overlay, whatever extra classes it has (e.g. 'sheet-open' once a street is picked on a phone)
+const isEstate = (html) => /^<div class="estate[ "]/.test(html || '');
 function patch(name, html) {
   const el = document.getElementById(`r-${name}`);
   if (!el) return false;
@@ -1507,7 +1509,7 @@ function patch(name, html) {
   regionHtml[name] = html;
   if (name === 'pbar' && morphChildren(el, html)) return true;
   if (name === 'drawer' && morphEstate(el, html)) return true;
-  if (name === 'drawer') document.body.classList.toggle('estate-open', html.startsWith('<div class="estate">'));
+  if (name === 'drawer') document.body.classList.toggle('estate-open', isEstate(html));
   if (LIVE_REGIONS.has(name) && morphSame(el, html)) return true;
   el.innerHTML = html;
   return true;
@@ -1562,7 +1564,7 @@ function morphNode(a, b) {
 }
 function morphEstate(el, html) {
   const cur = el.querySelector(':scope > .estate');
-  if (!cur || !html.startsWith('<div class="estate">')) return false;
+  if (!cur || !isEstate(html)) return false;
   const tmp = document.createElement('div');
   tmp.innerHTML = html;
   const next = tmp.firstElementChild;
