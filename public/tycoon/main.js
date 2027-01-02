@@ -13,8 +13,13 @@ const ICON_SRC = { market: 'market.svg', shares: 'shares.svg', trade: 'trade.svg
 const ICON_EMOJI = { cash: '💵', worth: '📈', streets: '🏙️', house: '🏠', hotel: '🏨', market: '📈', bank: '🏦', shark: '🦈', guide: '📘', shares: '📊', loan: '💳', frozen: '🏛️', trade: '🤝', close: '✕' };
 const ic = (name) => (ICON_SRC[name] ? `<img class="ico ${ICON_SRC[name].endsWith('.svg') ? 'ink' : 'line'}" src="/tycoon/icons/${ICON_SRC[name]}" alt="" draggable="false">` : (ICON_EMOJI[name] || ''));
 // chance a piece at "from" lands exactly on "to" on its next turn (doubles give a second roll)
+// the living board: a space on the open ring (pop-up lots are ids 32+), and steps along it
+const spaceAt = (v, i) => (i < 32 ? v.board[i] : ((v.popups || []).find((x) => x.id === i) || { id: i, type: 'popup', name: 'Pop-up', price: 0 }));
+function ringStep(v, pos, n) { const r = v && v.ring; if (!r) return (pos + n + 32) % 32; const k = r.indexOf(pos); return k < 0 ? pos : r[((k + n) % r.length + r.length) % r.length]; }
 function landChance(from, to, inJail) {
-  const d = (to - from + 32) % 32;
+  const r = state.view && state.view.ring;
+  const d = r ? (r.indexOf(to) < 0 || r.indexOf(from) < 0 ? -1 : (r.indexOf(to) - r.indexOf(from) + r.length) % r.length) : (to - from + 32) % 32;
+  if (d < 0) return 0;
   const two = (k) => (k >= 2 && k <= 12 ? (6 - Math.abs(k - 7)) / 36 : 0);
   if (inJail) return d >= 2 && d <= 12 && d % 2 === 0 ? 1 / 36 : 0;
   let pr = two(d);
@@ -495,7 +500,7 @@ async function applyView(v, instant = false) {
     // show everyone where this roll lands: a marker with the player's piece and the number
     if (v.turn.pending) {
       const roller = v.players.find((x) => x.id === v.turn.pid);
-      const dest = v.turn.pending.kind === 'speeding' ? 8 : (roller.pos + v.turn.pending.total) % 32;
+      const dest = v.turn.pending.kind === 'speeding' ? 8 : ringStep(v, roller.pos, v.turn.pending.total);
       scene.showTarget(dest, roller.color, v.turn.pending.kind === 'speeding' ? '🚨' : String(v.turn.pending.total), TOKEN_EMOJI[kindOf(roller.id)], v.turn.pending.kind === 'speeding' ? null : roller.pos, v.turn.pending.kind === 'speeding' ? 0 : v.turn.pending.total);
     }
     if (!v.turn.pending) { const r = state.result; setTimeout(() => { if (state.result === r) { state.result = null; render(); } }, 2600); }
@@ -518,8 +523,8 @@ async function applyView(v, instant = false) {
       if (seg.walk && k > 0 && segs.slice(0, k).some((x) => x.card)) {
         // a card sent the piece somewhere: one quick flight, not a hop across every space
         sfx.card();
-        const passes = seg.from + seg.walk >= 32;
-        await scene.flyTo(pid, (seg.from + seg.walk) % 32, passes ? (v.payday ?? 200) : 0);
+        const passes = seg.path ? seg.path.includes(0) : seg.from + seg.walk >= 32;
+        await scene.flyTo(pid, seg.path ? seg.path[seg.path.length - 1] : (seg.from + seg.walk) % 32, passes ? (v.payday ?? 200) : 0);
       } else if (n) {
         const kind = kindOf(pid);
         sfx.moveStart(kind, n);
@@ -527,7 +532,7 @@ async function applyView(v, instant = false) {
           sfx.step(kind, hop++);
           if (k === 0 && seg.walk) scene.passStep(step);
           if (total - step > 0) scene.float(pid, String(total - step), '#ffe27a', 'count');
-        });
+        }, seg.path);
       } else if (seg.jump != null) {
         // BUSTED: you know instantly. Strobe, siren, cruisers, bars, and a helicopter to The Don Jail.
         busted(pid);
@@ -561,8 +566,8 @@ async function applyView(v, instant = false) {
     if (p && segs.length && !segs[segs.length - 1].card) {
       sfx.land();
       scene.flash(p.pos);
-      const sp = v.board[p.pos];
-      const owner = v.owner[p.pos];
+      const sp = spaceAt(v, p.pos);
+      const owner = p.pos < 32 ? v.owner[p.pos] : sp.owner;
       const sub = sp.price ? (owner ? (owner === pid ? 'Your own street' : `Owned by ${nameOf(owner)}`) : `For sale · ${$m(sp.price)}`) : '';
       landing = { pid, title: sp.name.toUpperCase(), sub, color: sp.color || '#5b6af5', forSaleMine: pid === state.me && sp.price && !owner };
     }
@@ -572,7 +577,7 @@ async function applyView(v, instant = false) {
     const before = prev.players.find((x) => x.id === p.id);
     if (!before) continue;
     const passed = v.trace && v.moveSeq !== prev.moveSeq && v.trace.pid === p.id
-      ? v.trace.segs.filter((sg) => sg.walk && sg.from + sg.walk >= 32).length * (v.payday ?? 200) : 0;
+      ? v.trace.segs.filter((sg) => sg.walk && (sg.path ? sg.path.includes(0) : sg.from + sg.walk >= 32)).length * (v.payday ?? 200) : 0;
     const delta = p.money - before.money - passed;
     if (delta) scene.float(p.id, `${delta > 0 ? '+' : '−'}${$m(Math.abs(delta))}`, delta > 0 ? '#3ecf8e' : '#ff6b6b');
     if (p.id === state.me && delta > 0) sfx.cash();
@@ -768,6 +773,37 @@ function topButtons() {
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>${v && v.fin ? tickerHtml(v) : ''}`;
 }
+// orders waiting for the end of the round (bought on someone else's turn)
+function ordersHtml(v) {
+  const o = (v.fin && v.fin.orders) || [];
+  if (!o.length) return '';
+  const what = (a) => (a.type === 'buyShares' ? `${a.n || 1} ${marketName(a.market)} share` : a.type === 'buyBond' ? `${a.n || 1} bond${(a.n || 1) > 1 ? 's' : ''}` : `${a.n || 1} ${nameOf(a.target)} fund units`);
+  return `<div class="orders"><span>${ic('trend')} Fills at the end of the round:</span>${o.map((x) => `<button class="order-chip" data-act='${esc(JSON.stringify({ type: 'cancelOrder', id: x.id }))}' title="Cancel this order">${esc(what(x.act))} <i>✕</i></button>`).join('')}</div>`;
+}
+// player funds: track a rival's wealth (not your own; the leader can't buy)
+function fundsHtml(v) {
+  const F = v.fin.funds; if (!F) return '';
+  const me = P(state.me); const live = me && !me.bankrupt && !v.over;
+  const myTurn = v.turn.pid === state.me;
+  const lead = v.fin.leader === state.me;
+  const rows = v.players.filter((p) => !p.bankrupt && p.id !== state.me).map((p) => {
+    const q = F.prices[p.id] || {}; const mine = (F.mine[p.id] || {}).u || 0;
+    const price = q.price || 0; const c = q.chg || 0;
+    return `<div class="fund-row" style="--c:${p.color}"><i class="fr-dot"></i><span class="fr-name"><b>${esc(nameOf(p.id))}</b><small>worth ${$m(q.worth || 0)} <em class="${c > 0.004 ? 'up' : c < -0.004 ? 'down' : ''}">${c >= 0 ? '▲' : '▼'}${Math.abs(Math.round(c * 100))}%</em></small></span>
+      <span class="fr-price">${$m(price)}<small>${mine ? `you: ${mine}` : 'a unit'}</small></span>
+      ${live ? `<span class="fr-btns">${btn(`${myTurn ? '+5' : 'ORDER 5'}`, { type: 'buyFund', target: p.id, n: 5 }, 'green small', lead || mine + 5 > F.max || me.money < price * 5 ? 'disabled' : '')}${mine ? btn('SELL', { type: 'sellFund', target: p.id, n: mine }, 'small') : ''}</span>` : ''}</div>`;
+  }).join('');
+  return `<div class="section-title">PLAYER FUNDS</div><p class="small muted mk-intro">Each unit is 1% of that player's net worth and moves with it. Selling costs ${Math.round(F.fee * 100)}%.</p>${lead ? '<div class="small muted">You lead: the richest player can\'t buy funds.</div>' : ''}<div class="funds">${rows}</div>`;
+}
+// government bonds: lock today's yield; the price moves against the rate
+function bondsHtml(v, live, myTurn, owing) {
+  const B = v.fin.bonds; if (!B) return '';
+  const me = P(state.me);
+  const lots = B.lots.map((x) => `<span class="bond-lot">${x.n} at ${Math.round(x.c * 1000) / 10}% · now ${$m(x.price)} each</span>`).join('');
+  return `<div class="loan bonds"><div class="loan-head">🏛️ <b>Government bonds</b><small>$100 each, up to ${B.max}. Bought now, each pays <b>${Math.round(B.yield * 1000) / 10}%</b> at every Payday for good. When rates fall, older bonds are worth more.</small></div>
+    ${lots ? `<div class="bond-lots">${lots}</div>` : ''}
+    ${live ? `<div class="row">${btn(`${myTurn ? 'BUY' : 'ORDER'} 1 · $100`, { type: 'buyBond', n: 1 }, 'green small', owing || B.units >= B.max || me.money < 100 ? 'disabled' : '')}${btn(`${myTurn ? 'BUY' : 'ORDER'} 5 · $500`, { type: 'buyBond', n: 5 }, 'green small', owing || B.units + 5 > B.max || me.money < 500 ? 'disabled' : '')}${B.units ? btn(`SELL ALL · +${$m(Math.floor(B.value * 0.98))}`, { type: 'sellBond', n: B.units }, 'small') : ''}</div>` : ''}</div>`;
+}
 // the economy in one line (phase, bank rate, what's signalled next), with the details behind a tap
 function econLine(v, compact) {
   const e = v.fin.econ;
@@ -783,7 +819,8 @@ function econDetails(v) {
   const spread = e.myRate - e.rate;
   const rows = e.on ? Object.entries(e.phases).map(([k, x]) => `<div class="ed-row ${k === e.phase ? 'on' : ''} ${k}"><i class="eco-dot"></i><b>${esc(x.label)}</b><span>bank rate ${pct(x.rate)}</span><small>${{ expansion: 'demand creeps up', boom: 'demand runs hot, shares pricier', slowdown: 'demand cools', recession: 'demand sags, shares cheaper' }[k]}</small></div>`).join('') : '';
   return `<div class="econ-details">
-    ${e.on ? `<p>The economy runs <b>Expansion → Boom → Slowdown → Recession</b>, a few rounds each. The central bank raises the rate in a boom and cuts it in a recession. The next phase is announced a round ahead with its odds, and forecasts can miss.</p><div class="ed-rows">${rows}</div>` : '<p>Steady economy: the bank rate stays put and nothing drifts demand.</p>'}
+    ${e.on ? `<div class="ed-stats"><span>Growth <b class="${e.growth >= 0 ? 'up' : 'down'}">${e.growth >= 0 ? '+' : ''}${Math.round(e.growth * 100)}%</b></span><span>Land sold <b>${pct(e.util)}</b></span><span>Board <b>${e.size}</b> spaces</span></div>
+    <p><b>Growth</b> is the money changing hands, against the rounds before. Hot growth with land selling fast: a <b>Boom</b> (the bank hikes). Fading: a <b>Slowdown</b>. Falling: a <b>Recession</b> (cheap money).${v.ring ? ' Booms open pop-up lots; recessions close 5 spaces.' : ''}</p><div class="ed-rows">${rows}</div>` : '<p>Steady economy: the bank rate stays put and nothing drifts demand.</p>'}
     <p>Bank loans float: interest is charged at the rate on the day you pass Payday. ${spread > 0.001 ? `<b>You pay ${pct(e.myRate)}</b>: +${Math.round(spread * 100)} points because you look ${spread > 0.03 ? 'distressed' : 'stretched'}.` : `You pay the base rate (${pct(e.myRate)}). Riskier borrowers pay +${Math.round((R.spreads || {}).stretched * 100 || 2)} or +${Math.round((R.spreads || {}).distressed * 100 || 4)} points.`}${e.shock ? ` A rate ${e.shock > 0 ? 'hike' : 'cut'} card moved it ${Math.round(Math.abs(e.shock) * 100)} points until the phase changes.` : ''} The loan shark charges ${pct(R.sharkRate)} whatever happens.</p>
   </div>`;
 }
@@ -853,7 +890,7 @@ function marketHtml(v, part = 'market') {
         <div class="st-stats"><span>Rent here: <b class="${st.demand >= 1 ? 'hot' : 'cold'}">${pct(st.demand)}</b> of the book rent</span><span>Share <b>$${Math.round(st.price)}</b> · earns <b>${st.perLanding ? `≈ ${$m(st.perLanding)}` : '$0'}</b> per rent paid${st.paying ? '' : ' (set broken up)'}</span><span>Expected next round: <b class="${st.nextRound ? 'up' : ''}">≈ ${$m(st.nextRound || 0)}</b> a share</span><span title="Chance at least one other player lands in this market on their next turn">Someone lands here next turn: <b class="${c >= 0.3 ? 'hot' : c < 0.08 ? 'cold' : ''}">${pct(c)}</b></span>
           <span>You own <b>${mine}</b>${mine ? ` (${$m(mine * st.sell)})` : ''}</span>${holders ? `<span class="st-holders">${holders}</span>` : ''}</div></div>
       ${(() => { const o = st.spaces.map((i) => v.owner[i]); const ow = o[0] && o.every((x) => x === o[0]) ? o[0] : null; return ow && f.risk && f.risk[ow] ? `<div class="st-risk">Owner ${esc(nameOf(ow))}: <b>${RISK[f.risk[ow]]}</b>${st.paying ? '' : ' · set broken: no dividends'}</div>` : (!st.paying ? '<div class="st-risk">Set broken up: no dividends until it is whole again</div>' : ''); })()}
-      ${live ? `<div class="row st-btns">${btn(`BUY · $${buy}`, { type: 'buyShares', market: st.key, n: 1 }, 'green small', owing || !left || me.money < buy || !myTurn || mine >= R.perPlayerSet || f.held >= R.perPlayerTotal ? 'disabled' : '')}${btn(`SELL · $${st.sell}`, { type: 'sellShares', market: st.key, n: 1 }, 'small', mine ? '' : 'disabled')}${mine > 1 ? btn('SELL ALL', { type: 'sellShares', market: st.key, n: mine }, 'small') : ''}</div>${v.shorts ? (() => { const sh = v.shorts.mine[st.key]; return `<div class="row st-btns">${btn(`SHORT · +${$m(Math.floor(st.price * R.spread))}`, { type: 'short', market: st.key }, 'small', !myTurn || mine || (sh && sh.n >= v.shorts.perSet) ? 'disabled' : '')}${sh ? btn(`COVER ${sh.n} · ${$m(sh.cover)}`, { type: 'cover', market: st.key }, 'small', me.money < sh.cover ? 'disabled' : '') : ''}${sh ? `<span class="small ${sh.got - sh.cover >= 0 ? 'up' : 'down'}">short ${sh.got - sh.cover >= 0 ? '+' : '-'}${$m(Math.abs(sh.got - sh.cover))}</span>` : ''}</div>`; })() : ''}` : ''}
+      ${live ? `<div class="row st-btns">${btn(`${myTurn ? 'BUY' : 'ORDER'} · $${buy}`, { type: 'buyShares', market: st.key, n: 1 }, 'green small', owing || !left || me.money < buy || mine >= R.perPlayerSet || f.held >= R.perPlayerTotal ? 'disabled' : '')}${btn(`SELL · $${st.sell}`, { type: 'sellShares', market: st.key, n: 1 }, 'small', mine ? '' : 'disabled')}${mine > 1 ? btn('SELL ALL', { type: 'sellShares', market: st.key, n: mine }, 'small') : ''}</div>${v.shorts ? (() => { const sh = v.shorts.mine[st.key]; return `<div class="row st-btns">${btn(`SHORT · +${$m(Math.floor(st.price * R.spread))}`, { type: 'short', market: st.key }, 'small', !myTurn || mine || (sh && sh.n >= v.shorts.perSet) ? 'disabled' : '')}${sh ? btn(`COVER ${sh.n} · ${$m(sh.cover)}`, { type: 'cover', market: st.key }, 'small', me.money < sh.cover ? 'disabled' : '') : ''}${sh ? `<span class="small ${sh.got - sh.cover >= 0 ? 'up' : 'down'}">short ${sh.got - sh.cover >= 0 ? '+' : '-'}${$m(Math.abs(sh.got - sh.cover))}</span>` : ''}</div>`; })() : ''}` : ''}
     </div>`;
   }).join('');
   const L = f.loans[state.me] || {};
@@ -881,19 +918,24 @@ function marketHtml(v, part = 'market') {
       return `<div class="pf-row"><span class="pf-name"><i class="pf-sw" style="--g:${marketColor(v, st.key)}"></i>${esc(marketName(st.key))}</span><span>${n} x $${st.sell}</span><b>${$m(worth)}</b><em class="${pl >= 0 ? 'up' : 'down'}">${signed(pl)}</em></div>`;
     }).join('');
     const plAll = worthAll - paidAll;
-    const total = plAll + (f.earned || 0) + (f.realised || 0);
+    const bondsV = (f.bonds && f.bonds.value) || 0;
+    const fundRows = Object.entries((f.funds && f.funds.mine) || {}).map(([t, x]) => { const pl = x.value - x.cost; return `<div class="pf-row"><span class="pf-name"><i class="pf-sw" style="--g:${(P(t) || {}).color || '#888'}"></i>${esc(nameOf(t))} fund</span><span>${x.u} units</span><b>${$m(x.value)}</b><em class="${pl >= 0 ? 'up' : 'down'}">${signed(pl)}</em></div>`; }).join('');
+    const fundPl = Object.values((f.funds && f.funds.mine) || {}).reduce((a, x) => a + x.value - x.cost, 0);
+    const total = plAll + fundPl + (f.earned || 0) + (f.realised || 0);
     const myDeals = (f.deals || []).filter((d) => d.from === state.me || d.to === state.me).map((d) => `<div class="pf-row"><span class="pf-name">🤝 ${esc(marketName(d.k))}</span><span>${d.from === state.me ? `you pay ${esc(nameOf(d.to))}` : `${esc(nameOf(d.from))} pays you`} ${d.pct}%</span><b>to round ${d.until}</b></div>`).join('');
     const owedAll = (bank ? bank.owed : 0) + (shark ? shark.owed : 0);
-    const portfolio = `<div class="loan portfolio"><div class="loan-head">${ic('shares')} <b>Your portfolio</b><small>What your shares would sell for now, against what you paid, plus everything they've already made you.</small></div>
-      ${held.length ? `<div class="pf-rows">${rows}</div>` : '<div class="small muted">No shares yet. Buy some in the Market.</div>'}${myDeals ? `<div class="section-title">RENT DEALS</div><div class="pf-rows">${myDeals}</div>` : ''}
+    const portfolio = `<div class="loan portfolio"><div class="loan-head">${ic('shares')} <b>Your portfolio</b><small>What your investments would sell for now, against what you paid, plus what they've already made you.</small></div>
+      ${held.length || fundRows || bondsV ? `<div class="pf-rows">${rows}${fundRows}${bondsV ? `<div class="pf-row"><span class="pf-name">🏛️ Bonds</span><span>${f.bonds.units} × $100</span><b>${$m(bondsV)}</b><em class="up">+${$m(f.bonds.coupon)}/Payday</em></div>` : ''}</div>` : '<div class="small muted">Nothing yet: shares and player funds are in the Market, bonds below.</div>'}${myDeals ? `<div class="section-title">RENT DEALS</div><div class="pf-rows">${myDeals}</div>` : ''}
       <div class="pf-sum"><span>Held now <b>${$m(worthAll)}</b> <em class="${plAll >= 0 ? 'up' : 'down'}">${signed(plAll)}</em></span><span>Dividends <b class="up">${$m(f.earned || 0)}</b></span><span>From shares sold <b class="${(f.realised || 0) >= 0 ? 'up' : 'down'}">${signed(f.realised || 0)}</b></span><span class="pf-total">Total profit <b class="${total >= 0 ? 'up' : 'down'}">${signed(total)}</b></span>${owedAll ? `<span>Owed <b class="down">${$m(owedAll)}</b></span>` : ''}</div></div>`;
-    return `<div class="pc-title">${ic('bank')} LOANS &amp; PORTFOLIO <button class="btn tiny" data-cmd="guide">How it works</button></div>${econLine(v)}${econDetails(v)}${portfolio}${loans}
+    return `<div class="pc-title">${ic('bank')} BANK <button class="btn tiny" data-cmd="guide">How it works</button></div>${econLine(v)}${econDetails(v)}${ordersHtml(v)}${portfolio}${bondsHtml(v, live, myTurn, owing)}${loans}
       ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
   }
   return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>${econLine(v)}${econDetails(v)}
     <p class="small muted mk-intro">A set lists when its owner completes it and takes it public. A share earns a cut of every rent paid there, and its price is roughly what it's expected to earn over the next ${R.priceRounds || 3} rounds. Demand, from Cold to Hot, sets the rent; the line under each name says what moved it.</p>
-    <div class="mk-limits small">You hold <b>${f.held}</b>/${R.perPlayerTotal} shares · max ${R.perPlayerSet} per set · ${myTurn ? '<b class="up">your turn: you can buy</b>' : 'buy on your turn, sell any time'}</div>
+    <div class="mk-limits small">You hold <b>${f.held}</b>/${R.perPlayerTotal} shares · max ${R.perPlayerSet} per set · ${myTurn ? '<b class="up">your turn: buys fill now</b>' : 'buys now are orders that fill at the end of the round'}</div>
+    ${ordersHtml(v)}
     <div class="stocks">${stocks || '<p class="small muted">Nothing listed yet.</p>'}</div>
+    ${fundsHtml(v)}
     ${closed.length ? `<div class="section-title">NOT ON THE MARKET</div><div class="mk-closed">${closed.map((st) => `<span class="mk-chip ${state.mktFocus === st.key ? 'focus' : ''}" id="mk-${st.key}" style="--g:${marketColor(v, st.key)}">${esc(marketName(st.key))} <small>${st.status === 'private' ? '🔒 private' : 'lists when completed'}</small> ${moodTag(st.demand)}</span>`).join('')}</div>` : ''}`;
 }
 function guideHtml() {
@@ -905,7 +947,8 @@ function guideHtml() {
     <div class="g-sec"><b>🔔 Public or private</b><p>Complete a colour set and you choose: <b>go public</b> (free; ${R.maxShares || 5} shares are listed and you get the money for the first ${R.ipoShares || 3}) or <b>go private</b> (${Math.round((R.privateCost || 1.05) * 100)}% of the set's value; no shares ever). Transit and utility shares trade from the start.</p></div>
     <div class="g-sec"><b>${ic('shares')} Shares</b><p>Buy on your own turn, sell any time: at most ${R.perPlayerSet || 3} per set and ${R.perPlayerTotal || 10} in all. Each share takes <b>8%</b> of every rent paid there, out of the owner's pocket: <b>10%</b> if the owner looks stretched, <b>12%</b> if distressed (cash short of the worst rent ahead). A broken-up set pays nothing, and neither does a mortgaged street: lenders come first. A share costs about what it's expected to pay over the next ${R.priceRounds || 3} rounds (from the rent there and how likely others are to land), never less than its floor, and each sold share makes the next dearer. The Market shows what a share earns per rent paid and what to expect next round; your Portfolio shows your total profit, shares already sold included.</p></div>
     <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The Market shows each set's <i>landing chance</i> for next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price). Mortgages pay on today's value: mortgage while a set is hot.</p></div>
-    <div class="g-sec"><b>${ic('trend')} The economy</b><p>Unless the host picked a steady economy, it runs in a cycle: <b>Expansion → Boom → Slowdown → Recession</b>, a few rounds each. Booms lift demand on every set and make shares pricier, but the bank rate goes up (about 15%). Recessions pull demand down and make shares cheaper, and money is cheap (about 5%). The next phase is announced a round ahead with its odds ("a Boom is 70% likely"), and forecasts can miss. Buy shares before the recovery, pay loans down before a hike. Tap the Economy line for details.</p></div>
+    <div class="g-sec"><b>${ic('trend')} The economy</b><p>It follows what everyone does. <b>Growth</b> is the money changing hands each round (rent, sales, building, loans). Land selling fast with hot growth makes a <b>Boom</b>: demand runs hot, shares get pricier, and the central bank hikes (15%) to cool it. Growth fading means a <b>Slowdown</b>, falling activity a <b>Recession</b>: demand sags and money is cheap (5%), until activity picks up again. The Economy line shows growth and what it points to next. With the living board, a boom opens 8 <b>pop-up lots</b> beside the board (cheap leases, solid rent, half back when they close) and a recession closes 5 spaces, so pieces land on streets more often.</p></div>
+    <div class="g-sec"><b>${ic('bank')} Your tools</b><p><b>Orders</b>: buying on someone else's turn puts in an order that fills at the end of the round. <b>Bonds</b> ($100, up to 10) lock today's yield and pay it every Payday; when rates are cut, older bonds are worth more. <b>Raise cash</b> on any street: sell a 25% stake (the bank takes that share of its rent, no interest) or mortgage it (it keeps earning; variable follows the rate, fixed locks it). <b>Player funds</b> track a rival's net worth (not your own, and not if you lead).</p></div>
     <div class="g-sec"><b>${ic('trade')} Trading</b><p>Trades can include shares and <b>rent deals</b> ("30% of my Orange rent for 5 rounds"). The offer shows both sides at market value with a verdict (Steal, Fair, You overpay), which sets it completes, and your net worth before and after. Each side pays 5% land transfer tax on streets it receives, into the pot. A sale above or below market value moves that set's demand. With <b>buyouts</b> on, you can offer 150%+ for one street a round (not from a complete set, not with buildings; the richest player can't); refusing costs the owner 10% into the pot.</p></div>
     <div class="g-sec"><b>${ic('trend')} Extras (lobby options)</b><p><b>Inflation</b>: every Payday creates money, so rents and building costs creep up (Payday doesn't), and unbuilt streets worth $260+ pay 2% property tax at their owner's Payday. <b>Short selling</b>: bet against a listed set you don't own (2 a set, 4 in all); you pay its dividends each round and a margin call closes you out if your cash drops under half the buy-back cost. <b>Fire sale</b>: a player who goes bankrupt to the bank has their streets auctioned one by one.</p></div>
     <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Open Loans (bank button). Borrow up to half your net worth. Interest is charged each time you pass Payday at the rate that day (it floats with the economy), plus 2 points if you look stretched or 4 if distressed. Due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
@@ -1003,7 +1046,7 @@ function actionDock(v) {
   const me = P(state.me);
   const t = v.turn;
   const cur = P(t.pid);
-  const sp = v.board[cur.pos];
+  const sp = spaceAt(v, cur.pos);
   if (v.over) return '';
   if (state.room && state.room.paused) return '<div class="dock"><div class="pill">⏸️ Paused by the admin. Hang tight…</div></div>';
   if (state.animating === 'roll') return `<div class="dock"><div class="pill">🎲 ${esc(nameOf(t.pid))} threw the dice…</div></div>`;
@@ -1062,6 +1105,13 @@ function actionDock(v) {
       const steps = t.pending.kind === 'speeding' ? 'TO JAIL' : `${t.pending.total} SPACES`;
       return `<div class="dock"><div class="go-wrap">${btn(`GO ➜ <small>${steps}</small>`, { type: 'go' }, 'green go-btn')}
         <div class="roll-hint">Moves by itself in <span data-countdown="${t.goBy}">--</span></div></div></div>`;
+    }
+    if (t.stage === 'buy' && cur.pos >= 32) {
+      const e = v.fin && v.fin.econ;
+      return `<div class="dock"><div class="panel-card glass buy popup-card"><div class="pc-title">🎪 POP-UP LOT · ${esc(sp.name.toUpperCase())}</div>
+        <div class="pu-facts"><span>Lease <b>${$m(sp.price)}</b></span><span>Rent <b>${$m(sp.rentNow || 0)}</b> a landing</span><span>Closes when the boom ends: half back</span></div>
+        ${e && e.next && e.next.to === 'slowdown' ? `<div class="small down">⚠️ A slowdown is signalled (${pct(e.next.p)}): it may close soon.</div>` : ''}
+        <div class="row center">${btn(`LEASE ${$m(sp.price)}`, { type: 'buy' }, 'green big', me.money < sp.price ? 'disabled' : '')}${btn('PASS', { type: 'decline' }, '')}</div></div></div>`;
     }
     if (t.stage === 'buy') {
       return `<div class="dock"><div class="panel-card glass buy">${deedCard(v, cur.pos)}
@@ -1156,6 +1206,10 @@ function propertyModal(v, i) {
     table = `<tr class="live-head"><td colspan="${span}"><div class="lh"><span class="lh-d">${ic('trend')} Demand ${moodTag(stock.demand)} ${chgTag(stock)}</span><span>Value ${$m(v.fin.values[i].value)}</span><span>${shares}</span></div>${stock.why ? `<div class="lh-why">${esc(stock.why)}</div>` : ''}</td></tr>` + table;
   }
   if (v.inflation && v.inflation.level > 1.001) table += `<tr class="note"><td colspan="${span}">Inflation: prices are up ${Math.round((v.inflation.level - 1) * 100)}% since the start.${sp.type === 'prop' && sp.price >= v.inflation.taxFrom && !h ? ` Unbuilt, this street pays ${Math.round(v.inflation.propTax * 100)}% property tax at its owner's Payday.` : ''}</td></tr>`;
+  const mo = v.fin && v.fin.mort && v.fin.mort[i];
+  if (mo) table += `<tr class="note"><td colspan="${span}">🏦 Mortgaged (${mo.kind}): ${$m(mo.principal)} owed, ${pct(mo.now)} interest at each Payday. It still earns rent.</td></tr>`;
+  const stk = v.fin && v.fin.stakes && v.fin.stakes[i];
+  if (stk) table += `<tr class="note"><td colspan="${span}">🧩 The bank holds a ${Math.round(stk * 100)}% stake: it takes ${Math.round(stk * 100)}% of the rent here.</td></tr>`;
   const deals = v.fin ? (v.fin.deals || []).filter((d) => d.from === owner && mkKey === d.k) : [];
   if (deals.length) table += deals.map((d) => `<tr class="note"><td colspan="${span}">🤝 Rent deal: ${d.pct}% of this rent goes to ${esc(nameOf(d.to))} until round ${d.until}.</td></tr>`).join('');
   if (v.fin && v.mortgaged[i]) table += `<tr class="note"><td colspan="${span}">Mortgaged: the bank still collects rent here, into the Tims Run pot.</td></tr>`;
@@ -1170,6 +1224,8 @@ function propertyModal(v, i) {
     return `<div class="rs ${cur ? 'cur' : ''}"><small>${levels[n]}</small><b class="${k > 1 ? 'up' : k < 1 ? 'down' : ''}">${$m(mkt)}</b>${k !== 1 ? `<i>book ${$m(bk(r))}</i>` : ''}${keepCol ? `<em>keep ${$m(Math.round(mkt * (1 - cutPct)))}</em>` : ''}</div>`;
   }).join('')}</div><div class="rs-foot">${mkSt ? `${moodTag(mkSt.demand)} ${chgTag(mkSt)} · ` : ''}${sp.type === 'prop' ? `House ${$m(sp.house)} · ` : ''}Mortgage ${$m(mortgageOf(v, i))}${cutPct ? ` · <b>shareholders take ${Math.round(cutPct * 100)}%</b>` : ''}</div>` : '';
   const why = mine ? manageRules(v, i) : {};
+  const stakeNow = (v.fin && v.fin.stakes && v.fin.stakes[i]) || 0;
+  const sq = v.fin && v.fin.stakeQuote ? v.fin.stakeQuote[i] : null;
   const bo = v.fin && v.fin.buyouts && owner && !mine ? v.fin.canBuyout[i] : null;
   const buyoutBtn = bo == null ? '' : typeof bo === 'number' ? btn(`BUYOUT OFFER · ${$m(bo)}`, { type: 'buyout', space: i, amount: bo }, 'gold small', P(state.me).money < bo ? 'disabled' : '') : `<div class="small muted center">Buyout: ${esc(bo)}</div>`;
   const b = (label, act, cls, reason) => btn(label, act, cls, reason ? 'disabled' : '');
@@ -1178,8 +1234,15 @@ function propertyModal(v, i) {
     sp.type === 'prop' && h > 0 ? b(`SELL +${$m(sp.house / 2)}`, { type: 'sell', space: i }, 'small', why.sell) : '',
     tPair && h < 2 ? b(`🏗️ ${h ? 'EXPRESS LINE' : 'TERMINAL'} ${$m(TS.up)}`, { type: 'build', space: i }, 'green small', why.build) : '',
     tPair && h > 0 ? b(`SELL +${$m(TS.up / 2)}`, { type: 'sell', space: i }, 'small', why.sell) : '',
-    !v.mortgaged[i] ? b(`MORTGAGE +${$m(mortgageOf(v, i))}`, { type: 'mortgage', space: i }, 'small', why.mortgage) : b(`UNMORTGAGE ${$m(unmortgageOf(v, i))}`, { type: 'unmortgage', space: i }, 'small', why.unmortgage),
+    v.fin ? '' : !v.mortgaged[i] ? b(`MORTGAGE +${$m(mortgageOf(v, i))}`, { type: 'mortgage', space: i }, 'small', why.mortgage) : b(`UNMORTGAGE ${$m(unmortgageOf(v, i))}`, { type: 'unmortgage', space: i }, 'small', why.unmortgage),
+    v.fin && v.mortgaged[i] ? b(`PAY OFF ${$m(unmortgageOf(v, i))}`, { type: 'unmortgage', space: i }, 'small', why.unmortgage) : '',
+    v.fin && stakeNow > 0 && sq ? b(`BUY BACK 25% · ${$m(sq.back)}`, { type: 'buyStake', space: i }, 'small', P(state.me).money < sq.back ? 'disabled' : '') : '',
+    v.fin && !v.mortgaged[i] ? `<button class="btn small ${state.raiseOpen === i ? 'on' : ''}" data-cmd="raise-open" data-value="${i}">💵 RAISE CASH ${state.raiseOpen === i ? '▴' : '▾'}</button>` : '',
   ].join('') : '';
+  const raise = mine && v.fin && state.raiseOpen === i && !v.mortgaged[i] ? `<div class="raise-box">
+      <div class="raise-opt"><div><b>Sell a 25% stake · +${$m(sq ? sq.sell : 0)}</b><small>The bank takes 25% of this street's rent until you buy it back. No interest.</small></div>${b('SELL STAKE', { type: 'sellStake', space: i }, 'small', stakeNow >= 0.5 ? 'Already half sold.' : '')}</div>
+      <div class="raise-opt"><div><b>Mortgage · +${$m(Math.floor(mortgageOf(v, i) * (1 - stakeNow)))}</b><small>Keeps earning; interest each Payday. Variable follows the bank rate, fixed locks today's.</small></div><span class="ro-btns">${b(`VARIABLE ${pct(v.fin.mortNow.variable)}`, { type: 'mortgage', space: i, kind: 'variable' }, 'small', why.mortgage)}${b(`FIXED ${pct(v.fin.mortNow.fixed)}`, { type: 'mortgage', space: i, kind: 'fixed' }, 'small', why.mortgage)}</span></div>
+    </div>` : '';
   const reasons = mine ? [(sp.type === 'prop' && h < 5 || (tPair && h < 2)) && why.build, h > 0 && why.sell, !v.mortgaged[i] ? why.mortgage : why.unmortgage].filter(Boolean) : [];
   const ownerP = owner && P(owner);
   return `<div class="modal-bg" data-cmd="close"></div><div class="modal deed" style="--c:${sp.color || '#5b6478'}">
@@ -1187,7 +1250,7 @@ function propertyModal(v, i) {
     <div class="deed-body">
       ${sp.price ? `<div class="deed-owner">${ownerP ? `<span class="avatar sm" style="--c:${ownerP.color}">${TOKEN_EMOJI[kindOf(owner)]}</span> Owned by <b>${esc(nameOf(owner))}</b>${v.mortgaged[i] ? ' · <span class="mort">MORTGAGED</span>' : ''}${h ? ` · ${h === 5 ? '🏨 hotel' : '🏠'.repeat(h)}` : ''}` : `<span class="forsale">FOR SALE · ${$m(sp.price)}</span>`}</div>` : `<div class="center">${info}</div>`}
       ${strip}${table ? `<table class="deed-table ${strip ? 'has-strip' : ''}">${table}</table>` : ''}
-      ${buttons ? `<div class="row center">${buttons}</div>` : ''}${buyoutBtn ? `<div class="row center">${buyoutBtn}</div>` : ''}
+      ${buttons ? `<div class="row center">${buttons}</div>` : ''}${raise}${buyoutBtn ? `<div class="row center">${buyoutBtn}</div>` : ''}
       ${reasons.length ? `<div class="why">${reasons.map((r) => `<div>ⓘ ${esc(r)}</div>`).join('')}</div>` : ''}
       <button class="btn small" data-cmd="close" style="align-self:center">CLOSE</button>
     </div></div>`;
@@ -1315,7 +1378,7 @@ function boardCell(v, i, who) {
   const side = Math.floor(i / 8);
   const focus = owner && owner.id === who;
   const frozen = v.fin && v.fin.seized && v.fin.seized.i === i;
-  const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', sp.price ? 'buyable' : 'special', owner ? 'owned' : '', focus ? 'focus' : owner ? 'other' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', frozen ? 'frozen' : '', state.estateSel === i ? 'sel' : ''].filter(Boolean).join(' ');
+  const cls = ['cell', `s${side}`, i % 8 === 0 ? 'corner' : '', sp.price ? 'buyable' : 'special', owner ? 'owned' : '', focus ? 'focus' : owner ? 'other' : '', owner && owner.id === state.me ? 'mine' : '', v.mortgaged[i] ? 'mort' : '', frozen ? 'frozen' : '', (v.closed || []).includes(i) ? 'closed' : '', state.estateSel === i ? 'sel' : ''].filter(Boolean).join(' ');
   const short = MAP_LABEL[sp.name] || sp.name.replace(/^The /, '');
   // the longest word decides the size, so every label fits its cell without being cut off
   const longest = Math.max(...short.split(/\s+/).map((w) => w.length));
@@ -1394,7 +1457,7 @@ function estateHtml(v, who = state.me) {
         <div class="estate-stats">${stat('CASH', me && me.bankrupt ? 'OUT' : $m(me ? me.money : 0))}${me && me.worth != null ? stat('NET WORTH', $m(me.worth)) : ''}${stat('STREETS', mine.length)}
           ${v.fin ? `${stat('SHARES', $m(shares))}${stat('LOANS', owed ? $m(owed) : '—', owed ? 'neg' : '')}` : ''}</div>
         ${v.fin ? balanceHtml(v, who) : ''}
-        <div class="estate-rows">${sets}</div>
+        <div class="estate-rows">${sets}${(() => { const pu = (v.popups || []).filter((x) => x.owner === who); return pu.length ? `<div class="est-set popups"><div class="pu-head"><b>🎪 Pop-up leases</b><small>Close when the boom ends; you get half back.</small></div>${pu.map((x) => `<div class="prop-row"><span>${esc(x.name)}</span><small>rent ${$m(x.rentNow)}</small></div>`).join('')}</div>` : ''; })()}</div>
         ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">${ic('trade')} TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
       <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i, who)).join('')}
         <div class="map-center"><div class="map-logo">THE 6IX</div>${v.fin ? '<div class="map-ed">FINANCE BRO EDITION</div>' : ''}
@@ -1723,6 +1786,7 @@ document.addEventListener('click', async (e) => {
     case 'estate-who': state.drawer = val; renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
     case 'guide': state.guide = !state.guide; render(); break;
+    case 'raise-open': state.raiseOpen = state.raiseOpen === Number(val) ? null : Number(val); render(); requestAnimationFrame(() => { const x = document.querySelector('.raise-box'); if (x) x.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }); break;
     case 'tx-more': state.txMore = { ...(state.txMore || {}), [val]: !(state.txMore || {})[val] }; render(); break;
     case 'econ': if (state.drawer !== 'market' && state.drawer !== 'loans') { state.drawer = 'market'; state.econOpen = true; } else state.econOpen = !state.econOpen; render(); break;
     case 'mkt-focus': {

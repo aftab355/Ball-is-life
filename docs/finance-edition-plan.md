@@ -96,3 +96,19 @@ verdict, the transfer tax into the pot, and Phase 5 staying optional.
   sales each leave the mean between 36 and 42 rounds. None slows the game.
 - Caveat: the skill numbers overstate game skill, because the simple bots never propose trades.
   Demand averages ×1.01–1.02 with trading, slightly above the ×1.00 target.
+
+## The economist's update (living board, activity-driven cycle, bonds, mortgages, stakes, funds, orders)
+
+400 bot games per row:
+
+| | 4p mean | 6p mean | last at halfway won (4p / 6p) |
+|---|---|---|---|
+| Classic | 39 | 41 | 9% / 5% |
+| Finance | 39 | 43 | 6% / 6% |
+| Finance, living board off | 37 | 43 | 7% / 6% |
+
+- The cycle now follows activity: about 43% of rounds in expansion, 10% boom, 33% slowdown, 14% recession,
+  phases lasting about 3 rounds. The board spends about half the game at 40 spaces and 14% at 27.
+- Game length is unchanged, and Finance stays within 5% of Classic.
+- Comebacks did not improve in the sims (6% vs 5–9%); the target was 12–18%. Bots use the new tools
+  mechanically, so this measures bot play more than the tools themselves. Worth watching in real games.

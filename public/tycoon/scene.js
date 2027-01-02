@@ -31,8 +31,19 @@ export const TOKEN_KINDS = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet
 export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿', dwarf: '🔨', rogue: '🗡️', car: '🏎️', queen: '♛', hermes: '🏛️' };
 export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab', dwarf: 'Dwarf Warrior', rogue: 'Hooded Rogue', car: 'Roadster', queen: 'Queen', hermes: 'Hermes' };
 
+// The living board (Finance): the open ring of spaces (null = the usual 32) and the pop-up lots, which sit
+// on the pavement just outside the space they open beside.
+let RING = null;
+const POP_HOST = {};
+const nxt = (p, d) => { if (RING) { const k = RING.indexOf(p); if (k >= 0) return RING[(k + d + RING.length) % RING.length]; } return p >= 32 ? (d > 0 ? ((POP_HOST[p] ?? 0) + 1) % 32 : POP_HOST[p] ?? 0) : (p + d + 32) % 32; };
+const POP_OUT = 1.32;
 // Position, size and facing of each of the 32 spaces. Text faces whoever sits on that side.
 export function tileInfo(i) {
+  if (i >= 32) {
+    const h = tileInfo(POP_HOST[i] ?? 3);
+    const [ox, oz] = [[0, 1], [-1, 0], [0, -1], [1, 0]][h.side];
+    return { x: h.x + ox * POP_OUT, z: h.z + oz * POP_OUT, w: 0.86, d: 0.6, rot: h.rot, corner: false, side: h.side, popup: true };
+  }
   const side = Math.floor(i / 8);
   const k = i % 8;
   const rot = [0, -Math.PI / 2, Math.PI, Math.PI / 2][side];
@@ -889,7 +900,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       w.userData = { u: (k / 14) * 4 + Math.random() * 0.12, speed: rand(0.0042, 0.0062) * dir, R: k % 2 ? 5.42 : 7.25, phase: Math.random() * 6,
         legL: w.getObjectByName('legL'), legR: w.getObjectByName('legR'), bag: w.getObjectByName('bag') };
       w.scale.setScalar(rand(0.29, 0.33));
-      w.visible = walkersOn;
+      w.visible = walkersOn && !(popMeshes.size && w.userData.R < 6);
       scene.add(w);
       walkers.push(w);
     }
@@ -1166,6 +1177,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const slotScale = (count) => (count >= 5 ? 0.68 : count >= 3 ? 0.8 : 1);
   function slotPos(i, slot, count) {
     const t = tileInfo(i);
+    if (t.popup) {
+      const [px, pz] = OUT[t.side];
+      const lat = count <= 1 ? 0 : (slot - (count - 1) / 2) * Math.min(0.2, 0.7 / count);
+      return new THREE.Vector3(t.x - pz * lat, TILE_H, t.z + px * lat);
+    }
     const [ox, oz] = OUT[t.side];
     const [tx, tz] = [-oz, ox];
     const at = (lat, rad) => new THREE.Vector3(t.x + tx * lat + ox * rad, TILE_H, t.z + tz * lat + oz * rad);
@@ -1214,6 +1230,86 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       pw.group.rotation.y = tileInfo(p.pos).rot;
     }
   }
+  // ---------- the living board ----------
+  const popMeshes = new Map(); // id -> { group, band, bandMat }
+  const closedMeshes = new Map(); // id -> { mesh, mat }
+  let boardKey = '';
+  function popTexture(p) {
+    return canvasTex(344, 240, (g, W, H) => {
+      g.fillStyle = '#fbf7ee'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffb648'; g.fillRect(0, 0, W, 34);
+      g.fillStyle = '#1f2440'; g.textAlign = 'center';
+      g.font = '800 22px Montserrat, sans-serif'; g.fillText('POP-UP', W / 2, 25);
+      g.font = '64px serif'; g.fillText(p.icon || '🎪', W / 2, 118);
+      g.font = '800 30px Montserrat, sans-serif';
+      const words = p.name.toUpperCase().split(' '); const mid = Math.ceil(words.length / 2);
+      g.fillText(words.slice(0, mid).join(' '), W / 2, 170); if (words.length > 1) g.fillText(words.slice(mid).join(' '), W / 2, 205);
+      g.font = '700 24px Montserrat, sans-serif'; g.fillStyle = '#5a6380'; g.fillText(`$${p.price}`, W / 2, 234);
+    }, renderer);
+  }
+  const closedTex = canvasTex(256, 256, (g, W, H) => {
+    g.fillStyle = '#6b4f36'; g.fillRect(0, 0, W, H);
+    for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? '#7a5b3f' : '#5e4530'; g.fillRect(0, k * 43, W, 40); }
+    g.save(); g.translate(W / 2, H / 2); g.rotate(-0.35);
+    g.fillStyle = '#f2e6c8'; g.fillRect(-118, -26, 236, 52);
+    g.fillStyle = '#b3261e'; g.font = '900 38px Montserrat, sans-serif'; g.textAlign = 'center'; g.fillText('CLOSED', 0, 14);
+    g.restore();
+  }, renderer);
+  function setBoard(v) {
+    const ring = v.ring || null;
+    const pops = v.popups || [];
+    const closed = v.closed || [];
+    pops.forEach((p) => { POP_HOST[p.id] = p.host; });
+    const key = JSON.stringify([ring && ring.length, pops.map((p) => [p.id, p.owner, p.price]), closed]);
+    RING = ring;
+    if (key === boardKey) return;
+    boardKey = key;
+    const owners = Object.fromEntries(v.players.map((q) => [q.id, q.color]));
+    // pop-ups rise out of the pavement, and sink back when the boom ends
+    for (const [id, m] of popMeshes) if (!pops.some((p) => p.id === id)) {
+      popMeshes.delete(id);
+      animate(500, (e) => { m.group.scale.set(1, Math.max(0.01, 1 - e), 1); }, easeInOutSine).then(() => { scene.remove(m.group); disposeTree(m.group); renderer.shadowMap.needsUpdate = true; });
+    }
+    pops.forEach((p) => {
+      let m = popMeshes.get(p.id);
+      if (!m) {
+        const t = tileInfo(p.id);
+        const group = new THREE.Group();
+        const h = TILE_H + 0.28;
+        group.position.set(t.x, -0.28, t.z); group.rotation.y = t.rot;
+        const base = new THREE.Mesh(new RoundedBoxGeometry(t.w, h, t.d, 2, 0.03), std('#ffffff', { roughness: 0.5, metalness: 0 }));
+        base.position.y = h / 2; base.castShadow = true; base.receiveShadow = true;
+        const top = new THREE.Mesh(new THREE.PlaneGeometry(t.w - 0.06, t.d - 0.06).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: popTexture(p), roughness: 0.55 }));
+        top.position.y = h + 0.002;
+        const bandMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
+        const band = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.02, 0.05, 0.05), bandMat);
+        band.position.set(0, h - 0.02, t.d / 2 - 0.02);
+        group.add(base, top, band);
+        group.scale.set(1, 0.01, 1);
+        scene.add(group);
+        m = { group, band, bandMat };
+        popMeshes.set(p.id, m);
+        animate(650, (e) => group.scale.set(1, Math.max(0.01, e), 1), easeOutBack).then(() => { renderer.shadowMap.needsUpdate = true; });
+      }
+      m.bandMat.color.set(p.owner ? owners[p.owner] || '#888' : '#ffffff');
+      m.band.visible = !!p.owner;
+    });
+    // spaces that close in a recession get boarded up
+    for (const [id, c] of closedMeshes) if (!closed.includes(id)) { closedMeshes.delete(id); animate(400, (e) => { c.mat.opacity = 1 - e; }).then(() => { scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mat.dispose(); }); }
+    closed.forEach((id) => {
+      if (closedMeshes.has(id)) return;
+      const t = tileInfo(id);
+      const mat = new THREE.MeshStandardMaterial({ map: closedTex, roughness: 0.8, transparent: true, opacity: 0 });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.08, 0.03, t.d - 0.08), mat);
+      mesh.position.set(t.x, TILE_H + 0.02, t.z); mesh.rotation.y = t.rot;
+      scene.add(mesh);
+      closedMeshes.set(id, { mesh, mat });
+      animate(400, (e) => { mat.opacity = e; });
+    });
+    // the walkers on the inner pavement step aside for the stalls
+    walkers.forEach((w) => { if (w.userData.R < 6) w.visible = walkersOn && !pops.length; });
+    renderer.shadowMap.needsUpdate = true;
+  }
   function syncPawns(players, meId, nameOf, kindFor) {
     players.forEach((p, idx) => {
       if (pawns.has(p.id)) return;
@@ -1242,13 +1338,13 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   // Street-level, cinematic angle from just outside the tile.
   // the direction pieces travel along a space's side of the board (corners look along the next side)
   function forwardAt(i) {
-    const t = tileInfo(i % 8 === 0 ? (i + 1) % 32 : i);
+    const t = tileInfo(i < 32 && i % 8 === 0 ? (i + 1) % 32 : i);
     const [ox, oz] = OUT[t.side];
     return new THREE.Vector3(-oz, 0, ox);
   }
   function tilePose(i) {
     const t = tileInfo(i);
-    const nt = t.corner ? tileInfo((i + 1) % 32) : t;
+    const nt = t.corner ? tileInfo(nxt(i, 1)) : t;
     const out = new THREE.Vector3(...[[0, 0, 1], [-1, 0, 0], [0, 0, -1], [1, 0, 0]][nt.side]);
     const portrait = camera.aspect < 0.9;
     // Behind and outside the piece, looking down the row ahead (the spaces you're about to land on),
@@ -1331,7 +1427,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const focusDice = (i = throwFrom) => {
     if (!followOn()) return;
     const a = tileInfo(i);
-    const b = tileInfo((i + 1) % 32);
+    const b = tileInfo(nxt(i, 1));
     const mid = new THREE.Vector3((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
     const out = sideNormal(a.corner ? b : a);
     const portrait = camera.aspect < 0.9;
@@ -1362,8 +1458,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     HAND[0].set(a.x, 0, a.z).addScaledVector(outA, 1.5).addScaledVector(tanA, -0.25).setY(1.5);
     HAND[1].set(a.x, 0, a.z).addScaledVector(outA, 1.55).addScaledVector(tanA, 0.2).setY(1.62);
     const taken = (j) => [...pawns.values()].some((pw) => pw.group.visible && pw.pos === j);
-    let land = (i + 1) % 32;
-    for (let k = 1; k <= 3; k++) if (!taken((i + k) % 32)) { land = (i + k) % 32; break; }
+    let land = nxt(i, 1);
+    for (let k = 1, j = nxt(i, 1); k <= 3; k++, j = nxt(j, 1)) if (!taken(j)) { land = j; break; }
     const b = tileInfo(land);
     const outB = sideNormal(b);
     const tanB = new THREE.Vector3(-outB.z, 0, outB.x);
@@ -1495,12 +1591,15 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   let payday = 200;
   // The roadster really drives: one smooth run along the spaces, leaning into corners and puffing exhaust,
   // then it skids sideways into its parking spot. (Its nose is the model's -x.)
-  async function drive(pw, from, steps, dir, onStep) {
+  // the spaces a move passes through (the server sends the path; otherwise follow the open ring)
+  const routeOf = (from, steps, dir, route) => (route && route.length === steps ? route : Array.from({ length: steps }, (_, k) => { let p = from; for (let j = 0; j <= k; j++) p = nxt(p, dir); return p; }));
+  async function drive(pw, from, steps, dir, onStep, route) {
     pw.pid = pw.pid || [...pawns.entries()].find(([, x]) => x === pw)[0];
+    const rt = routeOf(from, steps, dir, route);
     const pts = [pw.group.position.clone().setY(TILE_H)];
-    for (let k = 1; k <= steps; k++) pts.push(slotPos((from + dir * k + 32) % 32, 0, 1));
+    for (let k = 1; k <= steps; k++) pts.push(slotPos(rt[k - 1], 0, 1));
     const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const to = (from + dir * steps + 32) % 32;
+    const to = rt[steps - 1];
     const g0 = pw.group.rotation.y;
     let restRot = tileInfo(to).rot;
     while (restRot - g0 > Math.PI) restRot -= Math.PI * 2;
@@ -1512,7 +1611,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     let passed = 0;
     let smokeAt = 0;
     const total = 260 + steps * 230;
-    focusTile((from + dir + 32) % 32);
+    focusTile(rt[0]);
     await animate(total, (e, raw) => {
       // pull away, cruise, brake into the last space
       const u = easeInOutSine(e);
@@ -1530,8 +1629,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       const along = Math.floor(u * steps + 1e-6);
       while (passed < along) {
         passed++;
-        const pos = (from + dir * passed + 32) % 32;
-        if (passed < steps) focusTile((pos + dir + 32) % 32);
+        const pos = rt[passed - 1];
+        if (passed < steps) focusTile(rt[passed]);
         if (onStep) onStep(passed, steps, pos);
         if (pos === 0 && dir > 0 && payday > 0) float(pw.pid, `+$${payday}`, '#3ecf8e');
       }
@@ -1541,7 +1640,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
         sparkle(pw.group.position.clone().add(back).setY(TILE_H - 0.15), '#cfcfcf');
       }
     }, (x) => x);
-    while (passed < steps) { passed++; if (onStep) onStep(passed, steps, (from + dir * passed + 32) % 32); }
+    while (passed < steps) { passed++; if (onStep) onStep(passed, steps, rt[passed - 1]); }
     // the skid: swing round into the parking pose, overshooting a touch, with tyre smoke
     const y0 = pw.token.rotation.y + g0 - restRot;
     pw.group.rotation.y = restRot;
@@ -1559,18 +1658,19 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     pw.pos = to;
     return to;
   }
-  async function walk(pid, from, steps, dir = 1, onStep) {
+  async function walk(pid, from, steps, dir = 1, onStep, route) {
     const pw = pawns.get(pid);
     if (!pw) return;
     pw.busy = true;
     if (pw.kind === 'car' && steps > 0) {
-      const end = await drive(pw, from, steps, dir, onStep);
+      const end = await drive(pw, from, steps, dir, onStep, route);
       pw.busy = false;
       return end;
     }
+    const rt = routeOf(from, steps, dir, route);
     let pos = from;
     for (let k = 0; k < steps; k++) {
-      pos = (pos + dir + 32) % 32;
+      pos = rt[k];
       focusTile(pos);
       // speed builds up over the first hops and eases off into the last one
       const ramp = Math.min(1, k / 2, (steps - 1 - k) / 1.5);
@@ -1592,9 +1692,10 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const from = pw.group.position.clone();
     const end = slotPos(to, 0, 1);
     const start = pw.pos;
-    const steps = ((to - start) % 32 + 32) % 32 || 32;
+    let steps = 0; const mid = [];
+    for (let p = start; steps < 48; steps++) { p = nxt(p, 1); if (p === to) { steps++; break; } mid.push(p); }
     const pts = [from];
-    for (let k = 1; k < steps; k++) pts.push(slotPos((start + k) % 32, 0, 1));
+    mid.forEach((p) => pts.push(slotPos(p, 0, 1)));
     pts.push(end);
     const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     const fromRot = pw.group.rotation.y;
@@ -1688,7 +1789,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     const g = new THREE.Group();
     scene.add(g);
     const tablets = [];
-    const route = from != null && steps > 0 && steps <= 24 ? Array.from({ length: steps }, (_, k) => (from + k + 1) % 32) : [i];
+    const route = from != null && steps > 0 && steps <= 24 ? routeOf(from, steps, 1) : [i];
     route.forEach((sp, k) => {
       const last = k === route.length - 1;
       const m = makeTablet(sp, last ? label : String(k + 1), last ? color : '#262c4d', last ? emoji : null, last);
@@ -2440,7 +2541,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       walkersOn = ed === 'finance';
       finLook = walkersOn;
       if (walkersOn) spawnWalkers();
-      walkers.forEach((w) => { w.visible = walkersOn; });
+      walkers.forEach((w) => { w.visible = walkersOn && !(popMeshes.size && w.userData.R < 6); });
       cars.forEach((c) => { c.visible = !walkersOn; });
       if (walkersOn) loadFinCity();
       finCity.visible = walkersOn;
@@ -2502,6 +2603,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     },
     sync(v, meId, nameOf, pieceOf) {
       const kindFor = (id, idx) => (pieceOf && pieceOf(id)) || TOKEN_KINDS[idx % TOKEN_KINDS.length];
+      setBoard(v);
       syncPawns(v.players, meId, nameOf, kindFor);
       v.board.forEach((sp, i) => {
         if (!['prop', 'transit', 'utility'].includes(sp.type)) return;

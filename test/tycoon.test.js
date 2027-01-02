@@ -509,6 +509,7 @@ test('tycoon: a player who goes away while owing money is settled by the bank af
 // ---------- 6ix Finance Bro Edition ----------
 const UNION = idx('Union Station');
 // helpers: give a player a whole colour set and take it public/private; let someone act on their turn
+const SPACES_FOR = (s) => [...Array(32).keys()].filter((i) => ['prop', 'transit', 'utility'].includes(games.byId.tycoon.SPACES[i].type));
 const giveSet = (s, pid, g) => { Object.keys(g === 'brown' ? {} : {}); s.players; for (const i of [...Array(32).keys()].filter((j) => (games.byId.tycoon.SPACES[j].group === g))) s.owner[i] = pid; };
 const asTurn = (s, pid, fn) => { const t = s.turn; s.turn = { ...t, pid }; try { return fn(); } finally { s.turn = t; } };
 
@@ -528,7 +529,9 @@ test('finance: completing a colour set means choosing public (free, shares liste
   const o0 = P(s, owner).money;
   asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 2 }, ctx));
   assert.ok(P(s, owner).money > o0, 'IPO money goes to the owner');
-  assert.throws(() => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 1 }, ctx), /own turn/, 'buying only on your own turn');
+  g.action(s, investor, { type: 'buyShares', market: 'orange', n: 1 }, ctx);
+  assert.strictEqual(s.fin.orders.length, 1, 'off your turn, a buy becomes an order for the end of the round');
+  s.fin.orders = [];
   assert.throws(() => asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 2 }, ctx)), /at most 3/);
   // private: no shares ever
   giveSet(s, first, 'brown');
@@ -586,16 +589,26 @@ test('finance: mortgages pay on today\'s value, within limits', () => {
   assert.strictEqual(P(s, first).money - m0, 300, 'hot market: 50% of value, capped at x1.5');
 });
 
-test('finance: mortgaged streets still charge rent, collected by the bank into the pot', () => {
+test('finance: a mortgaged street keeps paying its owner, who pays interest (variable or fixed); old-style mortgages still pay the pot', () => {
   const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   const other = s.players.find((p) => p.id !== first).id;
   const fl = idx('Flemingdon Park');
   s.owner[fl] = other;
-  g.action(s, other, { type: 'mortgage', space: fl }, ctx);
+  g.action(s, other, { type: 'mortgage', space: fl, kind: 'fixed' }, ctx);
+  assert.strictEqual(s.fin.mort[fl].kind, 'fixed'); assert.strictEqual(s.fin.mort[fl].rate, 0.08);
   const otherMoney = P(s, other).money;
+  const rent = g.rentFor(s, fl, 3);
   withDice([1, 2], () => roll(s, first, ctx));
-  assert.strictEqual(P(s, other).money, otherMoney, 'the owner gets nothing');
-  assert.ok(s.pot > 0, 'the rent went to the pot');
+  assert.strictEqual(P(s, other).money, otherMoney + rent, 'the owner still collects');
+  // paying off costs exactly what was borrowed
+  const owed = s.fin.mort[fl].principal; const m0 = P(s, other).money;
+  g.action(s, other, { type: 'unmortgage', space: fl }, ctx);
+  assert.strictEqual(P(s, other).money, m0 - owed); assert.ok(!s.fin.mort[fl]);
+  // a save from before: mortgaged with no record, rent goes to the pot
+  s.mortgaged[fl] = true; const pot0 = s.pot; const o1 = P(s, other).money;
+  P(s, first).pos = 0; s.turn = { ...s.turn, pid: first, stage: 'roll', doubles: 0 };
+  withDice([1, 2], () => roll(s, first, ctx));
+  assert.strictEqual(P(s, other).money, o1); assert.ok(s.pot > pot0);
 });
 
 test('finance: bank loans are capped, grow at Payday and are collected (seizing streets) when due', () => {
@@ -793,24 +806,30 @@ test('finance phase 1: realised profit counts sales and survives old saves', () 
   assert.strictEqual(v.paid.transit || 0, 0);
 });
 
-test('finance phase 2: the business cycle moves the bank rate, announces the next phase a round ahead, and can miss', () => {
+test('finance: the business cycle follows activity: hot growth and a land rush make a boom, falling activity a recession', () => {
   const { s } = setup(3, { edition: 'finance' });
   const e = s.fin.econ;
-  assert.strictEqual(e.mode, 'cycle'); assert.ok(g.ECON[e.phase], 'games start in a random phase');
-  assert.strictEqual(g.baseRate(s), g.ECON[e.phase].rate);
-  const seen = new Set([e.phase]); let announced = 0; let missed = 0; let hits = 0;
-  for (let r = 0; r < 400; r++) {
-    const before = e.phase; const fc = e.fc;
-    g.finRound(s);
-    if (!fc && e.fc) { announced++; assert.ok(e.fc.p >= 0.6 && e.fc.p <= 0.85); assert.match(s.log[s.log.length - 1].text, /likely next round/); }
-    if (fc) { if (e.phase === before) missed++; else { hits++; assert.strictEqual(e.phase, g.ECON[before].next, 'phases run in order'); } }
-    seen.add(e.phase);
-  }
-  assert.deepStrictEqual([...seen].sort(), ['boom', 'expansion', 'recession', 'slowdown']);
-  assert.ok(announced > 20 && missed > 0 && hits > missed, `forecasts mostly right but not always (${hits} right, ${missed} missed)`);
-  // recession is cheap money, a boom is dear
-  e.phase = 'recession'; e.shock = 0; assert.strictEqual(g.baseRate(s), 0.05);
-  e.phase = 'boom'; assert.strictEqual(g.baseRate(s), 0.15);
+  assert.strictEqual(e.phase, 'expansion', 'games open with the land rush');
+  assert.strictEqual(s.ring.length, 40, 'an expansion board has the pop-ups');
+  const round = (act) => { s.fin.act = act; g.finRound(s); };
+  [100, 100, 100, 100, 100].forEach(round);
+  assert.strictEqual(e.phase, 'expansion');
+  // land mostly sold, activity jumping: one hot round signals a boom, the second makes it
+  SPACES_FOR(s).slice(0, 20).forEach((i) => { s.owner[i] = s.players[0].id; });
+  round(180);
+  assert.strictEqual(e.fc && e.fc.to, 'boom'); assert.match(s.log[s.log.length - 1].text, /Growth \+\d+%.*Boom/);
+  round(200);
+  assert.strictEqual(e.phase, 'boom'); assert.strictEqual(g.baseRate(s), g.ECON.boom.rate, 'the bank hikes');
+  const until = (phase, acts) => { for (const x of acts) { if (e.phase === phase) break; round(x); } assert.strictEqual(e.phase, phase); };
+  // growth fading: the boom cools into a slowdown and the pop-ups close
+  until('slowdown', [200, 190, 190, 190, 190]);
+  assert.strictEqual(s.ring.length, 32);
+  // activity falling: recession, a smaller board and cheap money
+  until('recession', [120, 90, 80, 70]);
+  assert.strictEqual(s.ring.length, 27); assert.strictEqual(g.baseRate(s), 0.05);
+  // picking up again: a new expansion
+  until('expansion', [110, 140, 170, 200]);
+  assert.strictEqual(e.phase, 'expansion'); assert.strictEqual(s.ring.length, 40);
 });
 
 test('finance phase 2: loans float with the rate, riskier borrowers pay a little more, and old games keep a steady rate', () => {
@@ -968,4 +987,48 @@ test('phase 5: a bankrupt player\'s streets go to a fire-sale auction between tu
   assert.throws(() => g.action(s, a, { type: 'roll' }, ctx));
   g.check(s, { ...ctx, now: ctx.now + 60000 });
   assert.strictEqual(s.turn.stage, 'roll', 'the turn carries on after the sale');
+});
+
+test('finance: bonds lock the yield and gain when rates fall; orders fill at the end of the round', () => {
+  const { ctx, s } = setup(3, { edition: 'finance' });
+  const [a, b] = s.players.map((p) => p.id);
+  s.fin.econ.phase = 'boom';
+  asTurn(s, a, () => g.action(s, a, { type: 'buyBond', n: 3 }, ctx));
+  assert.strictEqual(s.fin.bonds[a][0].c, 0.12);
+  s.fin.econ.phase = 'recession';
+  assert.ok(g.bondPrice(s, 0.12) > 150, 'a rate cut lifts the price of a high-yield bond');
+  const m0 = P(s, a).money;
+  g.action(s, a, { type: 'sellBond', n: 1 }, ctx);
+  assert.strictEqual(P(s, a).money - m0, Math.floor(g.bondPrice(s, 0.12) * 0.98));
+  // off-turn orders
+  s.turn = { ...s.turn, pid: a };
+  g.action(s, b, { type: 'buyBond', n: 2 }, ctx);
+  assert.ok(!s.fin.bonds[b]); assert.strictEqual(s.fin.orders.length, 1);
+  g.finRound(s);
+  assert.strictEqual(s.fin.bonds[b][0].n, 2, 'filled at the end of the round');
+  assert.throws(() => asTurn(s, b, () => g.action(s, b, { type: 'buyBond', n: 9 }, ctx)), /at most 10/);
+});
+
+test('finance: stakes raise cash and take a share of rent; player funds track a rival and can\'t be bought by the leader', () => {
+  const { ctx, s } = setup(3, { edition: 'finance', economy: 'steady' });
+  const [a, b, c] = s.players.map((p) => p.id);
+  const fl = idx('Flemingdon Park'); s.owner[fl] = b;
+  const m0 = P(s, b).money;
+  g.action(s, b, { type: 'sellStake', space: fl }, ctx); g.action(s, b, { type: 'sellStake', space: fl }, ctx);
+  assert.throws(() => g.action(s, b, { type: 'sellStake', space: fl }, ctx), /half/);
+  assert.ok(P(s, b).money > m0);
+  const rent = g.rentFor(s, fl, 3); const b1 = P(s, b).money;
+  P(s, a).pos = 0; s.turn = { ...s.turn, pid: a, stage: 'roll', doubles: 0 };
+  withDice([1, 2], () => roll(s, a, ctx));
+  assert.strictEqual(P(s, b).money, b1 + rent - Math.floor(rent * 0.5), 'the bank takes its 50%');
+  // funds
+  P(s, c).money = 9000; // c leads
+  assert.throws(() => asTurn(s, c, () => g.action(s, c, { type: 'buyFund', target: a, n: 1 }, ctx)), /richest/);
+  assert.throws(() => asTurn(s, a, () => g.action(s, a, { type: 'buyFund', target: a, n: 1 }, ctx)), /yourself/);
+  const price = g.fundPrice(s, c);
+  asTurn(s, a, () => g.action(s, a, { type: 'buyFund', target: c, n: 5 }, ctx));
+  const w0 = g.netWorth(s, a);
+  P(s, c).money += 5000;
+  assert.ok(g.netWorth(s, a) > w0, 'the fund rises with its player');
+  assert.ok(g.fundPrice(s, c) > price);
 });
