@@ -13,8 +13,8 @@ const ICON_SRC = { market: 'market.svg', shares: 'shares.svg', trade: 'trade.svg
 const ICON_EMOJI = { cash: '💵', worth: '📈', streets: '🏙️', house: '🏠', hotel: '🏨', market: '📈', bank: '🏦', shark: '🦈', guide: '📘', shares: '📊', loan: '💳', frozen: '🏛️', trade: '🤝', close: '✕' };
 const ic = (name) => (ICON_SRC[name] ? `<img class="ico ${ICON_SRC[name].endsWith('.svg') ? 'ink' : 'line'}" src="/tycoon/icons/${ICON_SRC[name]}" alt="" draggable="false">` : (ICON_EMOJI[name] || ''));
 // chance a piece at "from" lands exactly on "to" on its next turn (doubles give a second roll)
-// the living board: a space on the open ring (pop-up lots are ids 32+), and steps along it
-const spaceAt = (v, i) => (i < 32 ? v.board[i] : ((v.popups || []).find((x) => x.id === i) || { id: i, type: 'popup', name: 'Pop-up', price: 0 }));
+// the living board: spaces on the open ring, and steps along it
+const spaceAt = (v, i) => v.board[i] || v.board[0];
 function ringStep(v, pos, n) { const r = v && v.ring; if (!r) return (pos + n + 32) % 32; const k = r.indexOf(pos); return k < 0 ? pos : r[((k + n) % r.length + r.length) % r.length]; }
 function landChance(from, to, inJail) {
   const r = state.view && state.view.ring;
@@ -567,7 +567,7 @@ async function applyView(v, instant = false) {
       sfx.land();
       scene.flash(p.pos);
       const sp = spaceAt(v, p.pos);
-      const owner = p.pos < 32 ? v.owner[p.pos] : sp.owner;
+      const owner = v.owner[p.pos];
       const sub = sp.price ? (owner ? (owner === pid ? 'Your own street' : `Owned by ${nameOf(owner)}`) : `For sale · ${$m(sp.price)}`) : '';
       landing = { pid, title: sp.name.toUpperCase(), sub, color: sp.color || '#5b6af5', forSaleMine: pid === state.me && sp.price && !owner };
     }
@@ -712,7 +712,7 @@ function renderWaiting() {
     const el = document.getElementById(active.id);
     if (el) { el.value = active.value; el.focus(); el.setSelectionRange(active.start, active.start); }
   });
-  $ui.innerHTML = `${topButtons()}
+  const html = `${topButtons()}
     <div class="landing"><div class="glass landing-card">
       ${logo()}
       <div class="row" style="justify-content:center"><span class="code">${r.code}</span><button class="btn small" data-cmd="copy">🔗 Invite link</button></div>
@@ -732,6 +732,17 @@ function renderWaiting() {
         ${n < 2 ? '<div class="small muted center">Waiting for at least one more tycoon. Share the invite link!</div>' : ''}`
         : '<div class="muted center">Waiting for the host to start…</div>'}
     </div></div>${renderDrawerHtml()}${state.guide ? guideHtml() : ''}`;
+  // Same lobby still on screen: update it in place, so the settings list doesn't jump back to the top
+  // and the dropdown you're using stays open; everything else shows the room's current settings.
+  const card = $ui.querySelector('.landing .landing-card');
+  if (card && state.lobbyDrawn === r.code) {
+    const scrolls = [card, $ui.querySelector('.landing'), document.scrollingElement].filter(Boolean).map((x) => [x, x.scrollTop]);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    morphKids($ui, tmp, true);
+    scrolls.forEach(([x, t]) => { if (x.scrollTop !== t) x.scrollTop = t; });
+  } else $ui.innerHTML = html;
+  state.lobbyDrawn = r.code;
   mountLobbyCards(r);
 }
 
@@ -820,7 +831,7 @@ function econDetails(v) {
   const rows = e.on ? Object.entries(e.phases).map(([k, x]) => `<div class="ed-row ${k === e.phase ? 'on' : ''} ${k}"><i class="eco-dot"></i><b>${esc(x.label)}</b><span>bank rate ${pct(x.rate)}</span><small>${{ expansion: 'demand creeps up', boom: 'demand runs hot, shares pricier', slowdown: 'demand cools', recession: 'demand sags, shares cheaper' }[k]}</small></div>`).join('') : '';
   return `<div class="econ-details">
     ${e.on ? `<div class="ed-stats"><span>Growth <b class="${e.growth >= 0 ? 'up' : 'down'}">${e.growth >= 0 ? '+' : ''}${Math.round(e.growth * 100)}%</b></span><span>Land sold <b>${pct(e.util)}</b></span><span>Board <b>${e.size}</b> spaces</span></div>
-    <p><b>Growth</b> is the money changing hands, against the rounds before. Hot growth with land selling fast: a <b>Boom</b> (the bank hikes). Fading: a <b>Slowdown</b>. Falling: a <b>Recession</b> (cheap money).${v.ring ? ' Booms open pop-up lots; recessions close 5 spaces.' : ''}</p><div class="ed-rows">${rows}</div>` : '<p>Steady economy: the bank rate stays put and nothing drifts demand.</p>'}
+    <p><b>Growth</b> is the money changing hands, against the rounds before. Hot growth with land selling fast: a <b>Boom</b> (the bank hikes). Fading: a <b>Slowdown</b>. Falling: a <b>Recession</b> (cheap money).${v.ring ? ' Recessions close 5 spaces.' : ''}</p><div class="ed-rows">${rows}</div>` : '<p>Steady economy: the bank rate stays put and nothing drifts demand.</p>'}
     <p>Bank loans float: interest is charged at the rate on the day you pass Payday. ${spread > 0.001 ? `<b>You pay ${pct(e.myRate)}</b>: +${Math.round(spread * 100)} points because you look ${spread > 0.03 ? 'distressed' : 'stretched'}.` : `You pay the base rate (${pct(e.myRate)}). Riskier borrowers pay +${Math.round((R.spreads || {}).stretched * 100 || 2)} or +${Math.round((R.spreads || {}).distressed * 100 || 4)} points.`}${e.shock ? ` A rate ${e.shock > 0 ? 'hike' : 'cut'} card moved it ${Math.round(Math.abs(e.shock) * 100)} points until the phase changes.` : ''} The loan shark charges ${pct(R.sharkRate)} whatever happens.</p>
   </div>`;
 }
@@ -947,7 +958,7 @@ function guideHtml() {
     <div class="g-sec"><b>🔔 Public or private</b><p>Complete a colour set and you choose: <b>go public</b> (free; ${R.maxShares || 5} shares are listed and you get the money for the first ${R.ipoShares || 3}) or <b>go private</b> (${Math.round((R.privateCost || 1.05) * 100)}% of the set's value; no shares ever). Transit and utility shares trade from the start.</p></div>
     <div class="g-sec"><b>${ic('shares')} Shares</b><p>Buy on your own turn, sell any time: at most ${R.perPlayerSet || 3} per set and ${R.perPlayerTotal || 10} in all. Each share takes <b>8%</b> of every rent paid there, out of the owner's pocket: <b>10%</b> if the owner looks stretched, <b>12%</b> if distressed (cash short of the worst rent ahead). A broken-up set pays nothing, and neither does a mortgaged street: lenders come first. A share costs about what it's expected to pay over the next ${R.priceRounds || 3} rounds (from the rent there and how likely others are to land), never less than its floor, and each sold share makes the next dearer. The Market shows what a share earns per rent paid and what to expect next round; your Portfolio shows your total profit, shares already sold included.</p></div>
     <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The Market shows each set's <i>landing chance</i> for next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price). Mortgages pay on today's value: mortgage while a set is hot.</p></div>
-    <div class="g-sec"><b>${ic('trend')} The economy</b><p>It follows what everyone does. <b>Growth</b> is the money changing hands each round (rent, sales, building, loans). Land selling fast with hot growth makes a <b>Boom</b>: demand runs hot, shares get pricier, and the central bank hikes (15%) to cool it. Growth fading means a <b>Slowdown</b>, falling activity a <b>Recession</b>: demand sags and money is cheap (5%), until activity picks up again. The Economy line shows growth and what it points to next. With the living board, a boom opens 8 <b>pop-up lots</b> beside the board (cheap leases, solid rent, half back when they close) and a recession closes 5 spaces, so pieces land on streets more often.</p></div>
+    <div class="g-sec"><b>${ic('trend')} The economy</b><p>It follows what everyone does. <b>Growth</b> is the money changing hands each round (rent, sales, building, loans). Land selling fast with hot growth makes a <b>Boom</b>: demand runs hot, shares get pricier, and the central bank hikes (15%) to cool it. Growth fading means a <b>Slowdown</b>, falling activity a <b>Recession</b>: demand sags and money is cheap (5%), until activity picks up again. The Economy line shows growth and what it points to next. With the living board, a recession closes 5 spaces (the Surprises, Land Tax and Tims Run), so pieces land on streets more often.</p></div>
     <div class="g-sec"><b>${ic('bank')} Your tools</b><p><b>Orders</b>: buying on someone else's turn puts in an order that fills at the end of the round. <b>Bonds</b> ($100, up to 10) lock today's yield and pay it every Payday; when rates are cut, older bonds are worth more. <b>Raise cash</b> on any street: sell a 25% stake (the bank takes that share of its rent, no interest) or mortgage it (it keeps earning; variable follows the rate, fixed locks it). <b>Player funds</b> track a rival's net worth (not your own, and not if you lead).</p></div>
     <div class="g-sec"><b>${ic('trade')} Trading</b><p>Trades can include shares and <b>rent deals</b> ("30% of my Orange rent for 5 rounds"). The offer shows both sides at market value with a verdict (Steal, Fair, You overpay), which sets it completes, and your net worth before and after. Each side pays 5% land transfer tax on streets it receives, into the pot. A sale above or below market value moves that set's demand. With <b>buyouts</b> on, you can offer 150%+ for one street a round (not from a complete set, not with buildings; the richest player can't); refusing costs the owner 10% into the pot.</p></div>
     <div class="g-sec"><b>${ic('trend')} Extras (lobby options)</b><p><b>Inflation</b>: every Payday creates money, so rents and building costs creep up (Payday doesn't), and unbuilt streets worth $260+ pay 2% property tax at their owner's Payday. <b>Short selling</b>: bet against a listed set you don't own (2 a set, 4 in all); you pay its dividends each round and a margin call closes you out if your cash drops under half the buy-back cost. <b>Fire sale</b>: a player who goes bankrupt to the bank has their streets auctioned one by one.</p></div>
@@ -1105,13 +1116,6 @@ function actionDock(v) {
       const steps = t.pending.kind === 'speeding' ? 'TO JAIL' : `${t.pending.total} SPACES`;
       return `<div class="dock"><div class="go-wrap">${btn(`GO ➜ <small>${steps}</small>`, { type: 'go' }, 'green go-btn')}
         <div class="roll-hint">Moves by itself in <span data-countdown="${t.goBy}">--</span></div></div></div>`;
-    }
-    if (t.stage === 'buy' && cur.pos >= 32) {
-      const e = v.fin && v.fin.econ;
-      return `<div class="dock"><div class="panel-card glass buy popup-card"><div class="pc-title">🎪 POP-UP LOT · ${esc(sp.name.toUpperCase())}</div>
-        <div class="pu-facts"><span>Lease <b>${$m(sp.price)}</b></span><span>Rent <b>${$m(sp.rentNow || 0)}</b> a landing</span><span>Closes when the boom ends: half back</span></div>
-        ${e && e.next && e.next.to === 'slowdown' ? `<div class="small down">⚠️ A slowdown is signalled (${pct(e.next.p)}): it may close soon.</div>` : ''}
-        <div class="row center">${btn(`LEASE ${$m(sp.price)}`, { type: 'buy' }, 'green big', me.money < sp.price ? 'disabled' : '')}${btn('PASS', { type: 'decline' }, '')}</div></div></div>`;
     }
     if (t.stage === 'buy') {
       return `<div class="dock"><div class="panel-card glass buy">${deedCard(v, cur.pos)}
@@ -1457,7 +1461,7 @@ function estateHtml(v, who = state.me) {
         <div class="estate-stats">${stat('CASH', me && me.bankrupt ? 'OUT' : $m(me ? me.money : 0))}${me && me.worth != null ? stat('NET WORTH', $m(me.worth)) : ''}${stat('STREETS', mine.length)}
           ${v.fin ? `${stat('SHARES', $m(shares))}${stat('LOANS', owed ? $m(owed) : '—', owed ? 'neg' : '')}` : ''}</div>
         ${v.fin ? balanceHtml(v, who) : ''}
-        <div class="estate-rows">${sets}${(() => { const pu = (v.popups || []).filter((x) => x.owner === who); return pu.length ? `<div class="est-set popups"><div class="pu-head"><b>🎪 Pop-up leases</b><small>Close when the boom ends; you get half back.</small></div>${pu.map((x) => `<div class="prop-row"><span>${esc(x.name)}</span><small>rent ${$m(x.rentNow)}</small></div>`).join('')}</div>` : ''; })()}</div>
+        <div class="estate-rows">${sets}</div>
         ${canTrade ? `<button class="btn green" data-cmd="trade" data-value="${who}">${ic('trade')} TRADE WITH ${esc(nameOf(who).toUpperCase())}</button>` : ''}</section>
       <section class="estate-map"><div class="map-grid">${v.board.map((_, i) => boardCell(v, i, who)).join('')}
         <div class="map-center"><div class="map-logo">THE 6IX</div>${v.fin ? '<div class="map-ed">FINANCE BRO EDITION</div>' : ''}
@@ -1594,7 +1598,7 @@ function morphSame(el, html) {
   return true;
 }
 // like morphNode, but never touches what the player is editing (the typed value, a checkbox, a picked option)
-function morphKids(a, b) {
+function morphKids(a, b, sync) {
   const ac = [...a.childNodes]; const bc = [...b.childNodes];
   bc.forEach((n, k) => {
     const o = ac[k];
@@ -1602,12 +1606,22 @@ function morphKids(a, b) {
     if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) { o.replaceWith(n); return; }
     if (o.nodeType === 3) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
     if (o.nodeType !== 1) return;
-    const editing = o.matches('input, select, textarea');
+    const focused = o === document.activeElement;
+    const editing = o.matches('input, select, textarea') && (!sync || focused);
+    if (sync && !focused && o.matches('input, textarea')) { [...n.attributes].forEach((x) => { if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value); }); if (o.type === 'checkbox') o.checked = n.hasAttribute('checked'); else if (o.value !== (n.getAttribute('value') ?? '')) o.value = n.getAttribute('value') ?? ''; return; }
     [...o.attributes].forEach((x) => { if (!n.hasAttribute(x.name) && !(editing && x.name === 'value')) o.removeAttribute(x.name); });
     [...n.attributes].forEach((x) => { if (editing && (x.name === 'value' || x.name === 'checked')) return; if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value); });
-    if (o.nodeName === 'SELECT') { if (o.innerHTML !== n.innerHTML) { const val = o.value; o.innerHTML = n.innerHTML; o.value = val; } return; }
+    if (o.nodeName === 'SELECT') {
+      const val = o.value;
+      if (o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
+      // in the lobby the room's setting wins (unless you're using this dropdown); in forms your pick stays
+      const want = sync && !focused ? (n.querySelector('option[selected]') || n.querySelector('option') || {}).value : val;
+      if (want != null && o.value !== want) o.value = want;
+      return;
+    }
     if (o.nodeName === 'TEXTAREA') return;
-    morphKids(o, n);
+    if (o.id === 'card-editor-slot') return; // the card editor lives outside the redraws
+    morphKids(o, n, sync);
   });
   for (let k = bc.length; k < ac.length; k++) ac[k].remove();
 }

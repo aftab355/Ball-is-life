@@ -112,3 +112,6 @@ verdict, the transfer tax into the pot, and Phase 5 staying optional.
 - Game length is unchanged, and Finance stays within 5% of Classic.
 - Comebacks did not improve in the sims (6% vs 5–9%); the target was 12–18%. Bots use the new tools
   mechanically, so this measures bot play more than the tools themselves. Worth watching in real games.
+
+- Update: pop-up lots were removed at the owner's request. The living board now only closes 5 spaces in a
+  recession. Older saves with leases get them refunded in full.

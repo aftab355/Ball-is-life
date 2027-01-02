@@ -810,7 +810,7 @@ test('finance: the business cycle follows activity: hot growth and a land rush m
   const { s } = setup(3, { edition: 'finance' });
   const e = s.fin.econ;
   assert.strictEqual(e.phase, 'expansion', 'games open with the land rush');
-  assert.strictEqual(s.ring.length, 40, 'an expansion board has the pop-ups');
+  assert.strictEqual(s.ring.length, 32);
   const round = (act) => { s.fin.act = act; g.finRound(s); };
   [100, 100, 100, 100, 100].forEach(round);
   assert.strictEqual(e.phase, 'expansion');
@@ -821,7 +821,7 @@ test('finance: the business cycle follows activity: hot growth and a land rush m
   round(200);
   assert.strictEqual(e.phase, 'boom'); assert.strictEqual(g.baseRate(s), g.ECON.boom.rate, 'the bank hikes');
   const until = (phase, acts) => { for (const x of acts) { if (e.phase === phase) break; round(x); } assert.strictEqual(e.phase, phase); };
-  // growth fading: the boom cools into a slowdown and the pop-ups close
+  // growth fading: the boom cools into a slowdown
   until('slowdown', [200, 190, 190, 190, 190]);
   assert.strictEqual(s.ring.length, 32);
   // activity falling: recession, a smaller board and cheap money
@@ -829,7 +829,7 @@ test('finance: the business cycle follows activity: hot growth and a land rush m
   assert.strictEqual(s.ring.length, 27); assert.strictEqual(g.baseRate(s), 0.05);
   // picking up again: a new expansion
   until('expansion', [110, 140, 170, 200]);
-  assert.strictEqual(e.phase, 'expansion'); assert.strictEqual(s.ring.length, 40);
+  assert.strictEqual(e.phase, 'expansion'); assert.strictEqual(s.ring.length, 32, 'the closed spaces reopen');
 });
 
 test('finance phase 2: loans float with the rate, riskier borrowers pay a little more, and old games keep a steady rate', () => {
@@ -1031,4 +1031,12 @@ test('finance: stakes raise cash and take a share of rent; player funds track a 
   P(s, c).money += 5000;
   assert.ok(g.netWorth(s, a) > w0, 'the fund rises with its player');
   assert.ok(g.fundPrice(s, c) > price);
+});
+
+test('finance: old games with pop-up leases get them refunded', () => {
+  const { s } = setup(2, { edition: 'finance' });
+  const a = s.players[0].id; const m0 = P(s, a).money;
+  s.popups = { 33: { owner: a, paid: 110 } }; s.ring = [...Array(32).keys(), 32, 33]; P(s, a).pos = 33;
+  g.restore(s, Date.now(), 0);
+  assert.strictEqual(P(s, a).money, m0 + 110); assert.strictEqual(s.ring.length, 32); assert.ok(P(s, a).pos < 32);
 });

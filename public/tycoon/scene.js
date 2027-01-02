@@ -31,19 +31,11 @@ export const TOKEN_KINDS = [...CHARACTERS, 'bust', 'balloon', 'rocket', 'racquet
 export const TOKEN_EMOJI = { balloon: '🎈', rocket: '🚀', racquet: '🎾', crown: '👑', sailboat: '⛵', diamond: '💎', ufo: '🛸', icecream: '🍦', bust: '🗿', dwarf: '🔨', rogue: '🗡️', car: '🏎️', queen: '♛', hermes: '🏛️' };
 export const TOKEN_NAMES = { balloon: 'Balloon', rocket: 'Rocket', racquet: 'Racquet', crown: 'Crown', sailboat: 'Sailboat', diamond: 'Diamond', ufo: 'UFO', icecream: 'Ice cream', bust: 'Chrome Aftab', dwarf: 'Dwarf Warrior', rogue: 'Hooded Rogue', car: 'Roadster', queen: 'Queen', hermes: 'Hermes' };
 
-// The living board (Finance): the open ring of spaces (null = the usual 32) and the pop-up lots, which sit
-// on the pavement just outside the space they open beside.
+// The living board (Finance): the open ring of spaces (null = the usual 32; a recession closes 5).
 let RING = null;
-const POP_HOST = {};
-const nxt = (p, d) => { if (RING) { const k = RING.indexOf(p); if (k >= 0) return RING[(k + d + RING.length) % RING.length]; } return p >= 32 ? (d > 0 ? ((POP_HOST[p] ?? 0) + 1) % 32 : POP_HOST[p] ?? 0) : (p + d + 32) % 32; };
-const POP_OUT = 1.32;
+const nxt = (p, d) => { if (RING) { const k = RING.indexOf(p); if (k >= 0) return RING[(k + d + RING.length) % RING.length]; } return (p + d + 32) % 32; };
 // Position, size and facing of each of the 32 spaces. Text faces whoever sits on that side.
 export function tileInfo(i) {
-  if (i >= 32) {
-    const h = tileInfo(POP_HOST[i] ?? 3);
-    const [ox, oz] = [[0, 1], [-1, 0], [0, -1], [1, 0]][h.side];
-    return { x: h.x + ox * POP_OUT, z: h.z + oz * POP_OUT, w: 0.86, d: 0.6, rot: h.rot, corner: false, side: h.side, popup: true };
-  }
   const side = Math.floor(i / 8);
   const k = i % 8;
   const rot = [0, -Math.PI / 2, Math.PI, Math.PI / 2][side];
@@ -900,7 +892,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       w.userData = { u: (k / 14) * 4 + Math.random() * 0.12, speed: rand(0.0042, 0.0062) * dir, R: k % 2 ? 5.42 : 7.25, phase: Math.random() * 6,
         legL: w.getObjectByName('legL'), legR: w.getObjectByName('legR'), bag: w.getObjectByName('bag') };
       w.scale.setScalar(rand(0.29, 0.33));
-      w.visible = walkersOn && !(popMeshes.size && w.userData.R < 6);
+      w.visible = walkersOn;
       scene.add(w);
       walkers.push(w);
     }
@@ -1177,11 +1169,6 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   const slotScale = (count) => (count >= 5 ? 0.68 : count >= 3 ? 0.8 : 1);
   function slotPos(i, slot, count) {
     const t = tileInfo(i);
-    if (t.popup) {
-      const [px, pz] = OUT[t.side];
-      const lat = count <= 1 ? 0 : (slot - (count - 1) / 2) * Math.min(0.2, 0.7 / count);
-      return new THREE.Vector3(t.x - pz * lat, TILE_H, t.z + px * lat);
-    }
     const [ox, oz] = OUT[t.side];
     const [tx, tz] = [-oz, ox];
     const at = (lat, rad) => new THREE.Vector3(t.x + tx * lat + ox * rad, TILE_H, t.z + tz * lat + oz * rad);
@@ -1231,22 +1218,8 @@ export function createScene(container, overlay, { onTileClick } = {}) {
     }
   }
   // ---------- the living board ----------
-  const popMeshes = new Map(); // id -> { group, band, bandMat }
   const closedMeshes = new Map(); // id -> { mesh, mat }
   let boardKey = '';
-  function popTexture(p) {
-    return canvasTex(344, 240, (g, W, H) => {
-      g.fillStyle = '#fbf7ee'; g.fillRect(0, 0, W, H);
-      g.fillStyle = '#ffb648'; g.fillRect(0, 0, W, 34);
-      g.fillStyle = '#1f2440'; g.textAlign = 'center';
-      g.font = '800 22px Montserrat, sans-serif'; g.fillText('POP-UP', W / 2, 25);
-      g.font = '64px serif'; g.fillText(p.icon || '🎪', W / 2, 118);
-      g.font = '800 30px Montserrat, sans-serif';
-      const words = p.name.toUpperCase().split(' '); const mid = Math.ceil(words.length / 2);
-      g.fillText(words.slice(0, mid).join(' '), W / 2, 170); if (words.length > 1) g.fillText(words.slice(mid).join(' '), W / 2, 205);
-      g.font = '700 24px Montserrat, sans-serif'; g.fillStyle = '#5a6380'; g.fillText(`$${p.price}`, W / 2, 234);
-    }, renderer);
-  }
   const closedTex = canvasTex(256, 256, (g, W, H) => {
     g.fillStyle = '#6b4f36'; g.fillRect(0, 0, W, H);
     for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? '#7a5b3f' : '#5e4530'; g.fillRect(0, k * 43, W, 40); }
@@ -1257,43 +1230,11 @@ export function createScene(container, overlay, { onTileClick } = {}) {
   }, renderer);
   function setBoard(v) {
     const ring = v.ring || null;
-    const pops = v.popups || [];
     const closed = v.closed || [];
-    pops.forEach((p) => { POP_HOST[p.id] = p.host; });
-    const key = JSON.stringify([ring && ring.length, pops.map((p) => [p.id, p.owner, p.price]), closed]);
+    const key = JSON.stringify([ring && ring.length, closed]);
     RING = ring;
     if (key === boardKey) return;
     boardKey = key;
-    const owners = Object.fromEntries(v.players.map((q) => [q.id, q.color]));
-    // pop-ups rise out of the pavement, and sink back when the boom ends
-    for (const [id, m] of popMeshes) if (!pops.some((p) => p.id === id)) {
-      popMeshes.delete(id);
-      animate(500, (e) => { m.group.scale.set(1, Math.max(0.01, 1 - e), 1); }, easeInOutSine).then(() => { scene.remove(m.group); disposeTree(m.group); renderer.shadowMap.needsUpdate = true; });
-    }
-    pops.forEach((p) => {
-      let m = popMeshes.get(p.id);
-      if (!m) {
-        const t = tileInfo(p.id);
-        const group = new THREE.Group();
-        const h = TILE_H + 0.28;
-        group.position.set(t.x, -0.28, t.z); group.rotation.y = t.rot;
-        const base = new THREE.Mesh(new RoundedBoxGeometry(t.w, h, t.d, 2, 0.03), std('#ffffff', { roughness: 0.5, metalness: 0 }));
-        base.position.y = h / 2; base.castShadow = true; base.receiveShadow = true;
-        const top = new THREE.Mesh(new THREE.PlaneGeometry(t.w - 0.06, t.d - 0.06).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: popTexture(p), roughness: 0.55 }));
-        top.position.y = h + 0.002;
-        const bandMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
-        const band = new THREE.Mesh(new THREE.BoxGeometry(t.w - 0.02, 0.05, 0.05), bandMat);
-        band.position.set(0, h - 0.02, t.d / 2 - 0.02);
-        group.add(base, top, band);
-        group.scale.set(1, 0.01, 1);
-        scene.add(group);
-        m = { group, band, bandMat };
-        popMeshes.set(p.id, m);
-        animate(650, (e) => group.scale.set(1, Math.max(0.01, e), 1), easeOutBack).then(() => { renderer.shadowMap.needsUpdate = true; });
-      }
-      m.bandMat.color.set(p.owner ? owners[p.owner] || '#888' : '#ffffff');
-      m.band.visible = !!p.owner;
-    });
     // spaces that close in a recession get boarded up
     for (const [id, c] of closedMeshes) if (!closed.includes(id)) { closedMeshes.delete(id); animate(400, (e) => { c.mat.opacity = 1 - e; }).then(() => { scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mat.dispose(); }); }
     closed.forEach((id) => {
@@ -1306,8 +1247,6 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       closedMeshes.set(id, { mesh, mat });
       animate(400, (e) => { mat.opacity = e; });
     });
-    // the walkers on the inner pavement step aside for the stalls
-    walkers.forEach((w) => { if (w.userData.R < 6) w.visible = walkersOn && !pops.length; });
     renderer.shadowMap.needsUpdate = true;
   }
   function syncPawns(players, meId, nameOf, kindFor) {
@@ -2541,7 +2480,7 @@ export function createScene(container, overlay, { onTileClick } = {}) {
       walkersOn = ed === 'finance';
       finLook = walkersOn;
       if (walkersOn) spawnWalkers();
-      walkers.forEach((w) => { w.visible = walkersOn && !(popMeshes.size && w.userData.R < 6); });
+      walkers.forEach((w) => { w.visible = walkersOn; });
       cars.forEach((c) => { c.visible = !walkersOn; });
       if (walkersOn) loadFinCity();
       finCity.visible = walkersOn;

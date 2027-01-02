@@ -47,29 +47,21 @@ const SPACES = [
   { type: 'prop', name: 'The Bridle Path', group: 'navy', price: 400 },
 ];
 const N = SPACES.length;
-// The living board (Finance, with the business cycle): in an expansion 8 pop-up lots open beside the board
-// (40 spaces), in a recession 5 spaces close (27). Coloured streets, transit, utilities and the corners
-// never change. Positions stay space ids; movement follows the open ring.
-const POPUPS = [
-  { host: 3, name: 'Night Market', price: 100, rent: 30 }, { host: 6, name: 'Food Truck Row', price: 110, rent: 34 },
-  { host: 11, name: 'Pop-up Patio', price: 120, rent: 38 }, { host: 14, name: 'Film Shoot', price: 130, rent: 42 },
-  { host: 19, name: 'Rooftop Bar', price: 140, rent: 46 }, { host: 22, name: 'Crypto Kiosk', price: 150, rent: 50 },
-  { host: 27, name: 'Tech Meetup Loft', price: 160, rent: 54 }, { host: 30, name: 'Condo Pre-sale', price: 170, rent: 58 },
-].map((x, j) => ({ ...x, id: N + j, type: 'popup', icon: '🎪' }));
+// The living board (Finance, with the business cycle): in a recession 5 spaces close (27 left). Coloured
+// streets, transit, utilities and the corners never change. Positions stay space ids; movement follows the open ring.
 const CLOSABLE = [2, 4, 16, 18, 30]; // Surprise x3, Land Transfer Tax, Tims Run
 const BASE_RING = SPACES.map((_, i) => i);
-const spaceOf = (i) => (i < N ? SPACES[i] : POPUPS[i - N]);
+const spaceOf = (i) => SPACES[i];
 const ringOf = (s) => (s && s.ring) || BASE_RING;
 function ringFor(size) {
   if (size === 'small') return BASE_RING.filter((i) => !CLOSABLE.includes(i));
-  if (size === 'big') return BASE_RING.flatMap((i) => [i, ...POPUPS.filter((x) => x.host === i).map((x) => x.id)]);
   return BASE_RING;
 }
 // the space k steps from pos along the open ring (a piece on a space that just closed counts from the one before)
 function stepFrom(s, pos, k) {
   const r = ringOf(s); const L = r.length;
   let at = r.indexOf(pos);
-  if (at < 0) { const base = pos >= N ? POPUPS[pos - N].host : pos; for (let j = 0; j < N && at < 0; j++) at = r.indexOf((base - j + N) % N); }
+  if (at < 0) { const base = pos; for (let j = 0; j < N && at < 0; j++) at = r.indexOf((base - j + N) % N); }
   return r[(((at + k) % L) + L) % L];
 }
 function ringDist(s, from, to) {
@@ -132,7 +124,7 @@ const options = [
     { value: 'steady', label: 'Steady: a fixed 10% bank rate, no cycle' },
   ] },
   { key: 'livingBoard', label: 'Living board', default: 'on', showIf: { edition: 'finance', economy: 'cycle' }, choices: [
-    { value: 'on', label: 'On: booms open 8 pop-up lots (40 spaces), recessions close 5 (27)' },
+    { value: 'on', label: 'On: a recession closes 5 spaces (27 left), so pieces land on streets more often' },
     { value: 'off', label: 'Off: always 32 spaces' },
   ] },
   { key: 'buyouts', label: 'Buyout offers', default: 'off', showIf: { edition: 'finance' }, choices: [
@@ -283,7 +275,7 @@ function econStats(s) {
   const lots = SPACES.map((_, i) => i).filter(buyable);
   return { g: Math.round(g * 1000) / 1000, util: lots.filter((i) => s.owner[i]).length / lots.length };
 }
-const sizeFor = (phase) => ({ expansion: 'big', boom: 'big', slowdown: 'normal', recession: 'small' }[phase]);
+const sizeFor = (phase) => (phase === 'recession' ? 'small' : 'normal');
 function econRound(s) {
   if (!econOn(s)) return 0;
   const e = s.fin.econ;
@@ -355,6 +347,7 @@ function upgradeFin(s) {
   s.fin.stocks = stocks;
   s.fin.paid = s.fin.paid || {}; s.fin.earned = s.fin.earned || {}; s.fin.loans = s.fin.loans || {}; s.fin.realised = s.fin.realised || {};
   if (!s.fin.econ) s.fin.econ = initEcon('steady'); // games from before the cycle keep the fixed rate
+  refundPopups(s);
   if (s.fin.ipo === undefined) s.fin.ipo = null;
   for (const k of MARKETS) if (s.fin.stocks[k].price == null) setDemand(s.fin.stocks[k], s.fin.stocks[k].demand || 1);
 }
@@ -564,7 +557,6 @@ function riskOf(s, pid) {
   let worst = 0;
   for (let d = 2; d <= 12; d++) {
     const i = stepFrom(s, p.pos, d);
-    if (i >= N) { const pu = s.popups && s.popups[i]; if (pu && pu.owner && pu.owner !== pid) worst = Math.max(worst, popupRent(s, i)); continue; }
     if (buyable(i) && s.owner[i] && s.owner[i] !== pid && !s.mortgaged[i]) worst = Math.max(worst, rentFor(s, i, 7));
   }
   if (!worst || p.money >= worst) return 'safe';
@@ -956,7 +948,6 @@ function coreWorth(s, pid) {
     w += (s.mortgaged[i] ? (m ? valueOf(s, i) - m.principal : valueOf(s, i) / 2) : valueOf(s, i)) * (1 - stakeOf(s, i));
     w += (s.houses[i] || 0) * buildCost(s, i);
   });
-  for (const [id, pu] of Object.entries(s.popups || {})) if (pu.owner === pid) w += Math.round((pu.paid || POPUPS[id - N].price) / 2);
   return Math.round(w + portfolio(s, pid) + (s.fin ? bondsValue(s, pid) : 0) - loanOwed(s, pid) - (s.fin && s.fin.shorts ? shortLiability(s, pid) : 0));
 }
 const netWorth = (s, pid) => coreWorth(s, pid) + (s.fin && s.fin.funds ? fundsValue(s, pid) : 0);
@@ -1084,31 +1075,22 @@ function passStart(s, p) {
 // Each roll records the exact path taken (walks, steps back, jumps to jail) so the 3D board can replay it.
 function trace(s, seg) { if (s.trace && s.trace.pid === seg.pid) s.trace.segs.push(seg); }
 
-function buyPopup(s, pid, i) {
-  const pu = POPUPS[i - N]; const me = P(s, pid);
-  const price = Math.round(pu.price * inflation(s));
-  assert(me.money >= price, `You need ${money(price)}.`);
-  me.money -= price;
-  cashEv(s, pid, null, price, `a lease on the ${pu.name} pop-up`, '🎪');
-  s.popups[i] = { owner: pid, paid: price };
-  log(s, `🎪 ${nm(s, pid)} leased the ${pu.name} pop-up for ${money(price)}: ${money(popupRent(s, i))} a landing until the boom ends.`);
-}
 // the board changes size with the economy: pieces on closing spaces step to the next open one
+// pop-up lots are gone: a game saved with leases gets them refunded in full, and any 40-space board goes back to 32
+function refundPopups(s) {
+  for (const pu of Object.values(s.popups || {})) if (pu.owner && P(s, pu.owner) && !P(s, pu.owner).bankrupt && pu.paid) P(s, pu.owner).money += pu.paid;
+  s.popups = {};
+  delete s.popupsOpen;
+  if (s.ring && s.ring.some((i) => i >= N)) s.ring = BASE_RING.slice();
+  for (const p of s.players) if (p.pos >= N) p.pos = 0;
+}
 function resizeBoard(s, size) {
   const was = ringOf(s);
   const next = ringFor(size);
   if (was.length === next.length) return;
-  if (was.some((i) => i >= N) && !next.some((i) => i >= N)) {
-    for (const [id, pu] of Object.entries(s.popups || {})) {
-      if (pu.owner && P(s, pu.owner) && !P(s, pu.owner).bankrupt) { const back = Math.round((pu.paid || POPUPS[id - N].price) / 2); P(s, pu.owner).money += back; cashEv(s, null, pu.owner, back, `closing the ${POPUPS[id - N].name} pop-up`, '🎪'); }
-    }
-    s.popups = {};
-  }
   s.ring = next;
-  for (const p of s.players) if (!p.bankrupt && !next.includes(p.pos)) p.pos = p.pos >= N ? POPUPS[p.pos - N].host : stepFrom(s, p.pos, 0);
-  log(s, size === 'big' ? `🏗️ The boom opens 8 pop-up lots beside the board (${next.length} spaces): cheap leases, solid rent, until the economy turns.`
-    : size === 'small' ? `🏚️ The recession closes ${CLOSABLE.length} spaces (${next.length} left): pieces land on streets more often.`
-      : `🏙️ The board is back to ${next.length} spaces${was.length > N ? ': the pop-ups closed and paid back half their lease' : ''}.`);
+  for (const p of s.players) if (!p.bankrupt && !next.includes(p.pos)) p.pos = stepFrom(s, p.pos, 0);
+  log(s, size === 'small' ? `🏚️ The recession closes ${CLOSABLE.length} spaces (${next.length} left): pieces land on streets more often.` : `🏙️ The board is back to ${next.length} spaces.`);
 }
 function moveBy(s, p, steps) {
   const path = Array.from({ length: steps }, (_, k) => stepFrom(s, p.pos, k + 1));
@@ -1134,16 +1116,8 @@ function sendToJail(s, p) {
   log(s, `🚔 ${nm(s, p.id)} was sent to Jail!`);
 }
 
-// pop-up lots: cheap short leases with a solid flat rent; they close (paying back half) when the boom ends
-const popupRent = (s, i) => Math.round(POPUPS[i - N].rent * inflation(s) * (s.overtime ? overtimeRule(s, 'overtimeRent', 2) : 1));
 function land(s, p, dice) {
   const i = p.pos;
-  if (i >= N) {
-    const pu = (s.popups || (s.popups = {}))[i] || (s.popups[i] = {});
-    if (!pu.owner) { s.turn.stage = 'buy'; return; }
-    if (pu.owner !== p.id) charge(s, p.id, pu.owner, popupRent(s, i), `rent at the ${POPUPS[i - N].name} pop-up`);
-    return;
-  }
   const sp = SPACES[i];
   if (buyable(i)) {
     const o = s.owner[i];
@@ -1405,7 +1379,6 @@ function goBankrupt(s, pid, how = 'bankrupt') {
     if (s.fin.bonds) delete s.fin.bonds[pid];
     if (s.fin.funds) { delete s.fin.funds[pid]; for (const f of Object.values(s.fin.funds)) delete f[pid]; }
     s.fin.orders = (s.fin.orders || []).filter((o) => o.pid !== pid);
-    for (const [id, pu] of Object.entries(s.popups || {})) if (pu.owner === pid) delete s.popups[id];
     if (s.fin.shorts) delete s.fin.shorts[pid];
     s.fin.deals = (s.fin.deals || []).filter((d) => d.from !== pid && d.to !== pid);
     if (s.fin.buyout && (s.fin.buyout.from === pid || s.fin.buyout.to === pid)) s.fin.buyout = null;
@@ -1764,7 +1737,6 @@ function actionInner(s, pid, act, ctx) {
     case 'buy': {
       assert(myTurn && t.stage === 'buy', 'Nothing to buy right now.');
       const pos = me.pos;
-      if (pos >= N) { buyPopup(s, pid, pos); t.stage = 'landed'; afterLanding(s); break; }
       const sp = SPACES[pos];
       assert(me.money >= sp.price, `You need ${money(sp.price)}. Mortgage something, or send it to auction.`);
       me.money -= sp.price;
@@ -1777,7 +1749,6 @@ function actionInner(s, pid, act, ctx) {
     }
     case 'decline':
       assert(myTurn && t.stage === 'buy', 'Nothing to decline.');
-      if (me.pos >= N) { log(s, `${nm(s, pid)} passed on the ${POPUPS[me.pos - N].name} pop-up.`); t.stage = 'landed'; afterLanding(s); break; }
       if (s.rules && !s.rules.auctions) {
         log(s, `${nm(s, pid)} passed on ${SPACES[me.pos].name}. It stays unsold.`);
         t.stage = 'landed';
@@ -2129,10 +2100,6 @@ function botAct(s, pid, ctx, level = 'normal') {
   if (t.stage === 'rolled') return { type: 'go' };
   if (t.stage === 'buy') {
     const i = me.pos;
-    if (i >= N) { // a pop-up lease pays off only if the boom has a while to run
-      const e = s.fin && s.fin.econ; const ending = e && e.fc && e.fc.to === 'slowdown';
-      return me.money - POPUPS[i - N].price * inflation(s) >= cfg.reserve && !ending ? { type: 'buy' } : { type: 'decline' };
-    }
     const price = SPACES[i].price;
     const value = propValue(s, pid, i) * cfg.greed;
     const left = me.money - price;
@@ -2300,7 +2267,6 @@ function view(s, pid) {
     round: s.round || 1,
     edition: s.fin ? 'finance' : 'classic',
     ring: s.ring || null,
-    popups: s.ring && s.ring.some((i) => i >= N) ? POPUPS.map((x) => ({ ...x, owner: (s.popups && s.popups[x.id] && s.popups[x.id].owner) || null, price: Math.round(x.price * inflation(s)), rentNow: popupRent(s, x.id) })) : null,
     closed: s.ring ? CLOSABLE.filter((i) => !s.ring.includes(i)) : [],
     inflation: s.rules && s.rules.inflation ? { level: inflation(s), propTax: PROP_TAX, taxFrom: PROP_TAX_MIN } : null,
     shorts: s.fin && s.rules && s.rules.shorts ? { mine: Object.fromEntries(Object.entries(shortsOf(s, pid)).map(([k, x]) => [k, { n: x.n, got: x.got, cover: coverCost(s, k, x.n) }])), perSet: SHORT.perSet, total: SHORT.total } : null,
@@ -2353,5 +2319,5 @@ module.exports = {
   botPause,
   // exported for tests
   SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
-  forecast, AVG_LAND, bondPrice, bondYield, coreWorth, fundPrice, POPUPS, CLOSABLE, ringFor, resizeBoard, stepFrom, ECON, sideValue, leaderId, TRANSIT_PAIRS, shortLiability, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
+  forecast, AVG_LAND, bondPrice, bondYield, coreWorth, fundPrice, CLOSABLE, ringFor, resizeBoard, stepFrom, ECON, sideValue, leaderId, TRANSIT_PAIRS, shortLiability, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
 };
