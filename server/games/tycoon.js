@@ -344,6 +344,41 @@ function payRentDividends(s, owner, i, rent) {
   }
   log(s, `📈 Shareholders took ${money(cuts.reduce((a, [, x]) => a + x, 0))} (${Math.round(cut * 100)}% a share${cut > FIN.cutSafe ? `: ${nm(s, owner)} looks ${riskOf(s, owner)}` : ''}) out of ${nm(s, owner)}'s rent at ${SPACES[i].name}.`);
 }
+// Why a market moved: every push on demand (trades, market cards, and each part of the end-of-round update)
+// is noted, and the biggest ones become a one-line explanation players can learn from.
+function noteMove(st, m) { (st.moves || (st.moves = [])).push(m); }
+function moveSummary(s, st, parts, chg) {
+  const rel = chg / (st.demand - chg || 1);
+  if (Math.abs(rel) < 0.005) return 'Quiet: nothing pushed it much either way.';
+  const dir = Math.sign(chg);
+  const sorted = parts.filter((x) => Math.abs(x.d) >= 0.004).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+  const lead = sorted.find((x) => Math.sign(x.d) === dir);
+  if (!lead) return `Drifted ${dir > 0 ? 'up' : 'down'} a little: no single big reason.`;
+  return lead.t;
+}
+function tradeText(s, buys, sells) {
+  const who = (m) => { const ids = Object.keys(m); return ids.length === 1 ? nm(s, ids[0]) : 'Investors'; };
+  const nb = Object.values(buys).reduce((a, x) => a + x, 0); const ns = Object.values(sells).reduce((a, x) => a + x, 0);
+  if (nb === ns) return 'Shares changed hands, but buying and selling evened out.';
+  if (nb > ns) return `${who(buys)} bought ${nb - ns} share${nb - ns === 1 ? '' : 's'}: more buyers than sellers lifts demand.`;
+  return `${who(sells)} sold ${ns - nb} share${ns - nb === 1 ? '' : 's'}: selling pushes demand down.`;
+}
+function tradeParts(s, st, extra = 0) {
+  const buys = {}; const sells = {}; let d = extra; const out = [];
+  for (const m of st.moves || []) {
+    if (m.k === 'buy') { buys[m.pid] = (buys[m.pid] || 0) + m.n; d += m.d; }
+    else if (m.k === 'sell') { sells[m.pid] = (sells[m.pid] || 0) + m.n; d += m.d; }
+    else if (m.k === 'card') out.push({ d: m.d, t: m.d > 0 ? 'Bull run card: every set jumped.' : 'Bay Street crash card: every set fell.' });
+  }
+  if (Object.keys(buys).length || Object.keys(sells).length) out.push({ d, t: tradeText(s, buys, sells) });
+  return out;
+}
+// the live explanation between rounds (only trades and cards can move demand then)
+function liveWhy(s, st) {
+  const base = st.hist[st.hist.length - 1];
+  const chg = st.demand - base;
+  return { chg: base ? chg / base : 0, why: `Just now: ${moveSummary(s, st, tradeParts(s, st), chg)}`, live: true };
+}
 function finRound(s) {
   if (!s.fin) return;
   const f = Object.fromEntries(MARKETS.map((k) => [k, forecast(s, k) / marketSpaces(k).length]));
@@ -351,13 +386,26 @@ function finRound(s) {
   for (const k of MARKETS) {
     const st = s.fin.stocks[k];
     const built = marketSpaces(k).reduce((a, i) => a + (s.houses[i] || 0), 0);
+    const before = st.hist[st.hist.length - 1];
     let d = st.demand;
-    d += (1 - d) * FIN.revert;
-    d += st.flow * FIN.flowK;
-    d += (Math.min(2.5, f[k] / avg) - 1) * FIN.trafficK;
-    d -= built * FIN.buildK;
+    const revert = (1 - d) * FIN.revert;
+    const flow = st.flow * FIN.flowK;
+    const traffic = (Math.min(2.5, f[k] / avg) - 1) * FIN.trafficK;
+    const drag = -built * FIN.buildK;
+    d += revert + flow + traffic + drag;
     setDemand(st, d);
     st.flow = 0;
+    // how much of the traffic comes from players sitting in Jail (they all leave by the same few squares)
+    const jailed = s.players.filter((q) => !q.bankrupt && q.jail).reduce((a, q) => a + marketSpaces(k).reduce((b, i) => b + landChance(q.pos, i, true), 0), 0);
+    const fromJail = traffic > 0 && jailed > forecast(s, k) * 0.4;
+    const parts = [
+      ...tradeParts(s, st, flow),
+      { d: revert, t: revert < 0 ? 'The hype is fading back towards normal.' : 'Bouncing back towards normal after a dip.' },
+      { d: traffic, t: traffic > 0 ? (fromJail ? 'Players leaving Jail roll right past here: more landings, more rent.' : 'Pieces are heading this way: more landings mean more rent.') : 'Few pieces are close: fewer landings expected soon.' },
+      { d: drag, t: `${built} building${built === 1 ? '' : 's'} here: a built-up set cools off a little.` },
+    ];
+    st.why = { chg: before ? (st.demand - before) / before : 0, why: moveSummary(s, st, parts, st.demand - before) };
+    st.moves = [];
     st.hist.push(st.demand);
     if (st.hist.length > 16) st.hist.shift();
   }
@@ -437,7 +485,7 @@ function finAction(s, pid, act) {
       const ipoN = Math.min(n, st.ipoLeft || 0);
       const owner = st.ipoOwner && P(s, st.ipoOwner) && !P(s, st.ipoOwner).bankrupt && st.ipoOwner !== pid ? st.ipoOwner : null;
       if (ipoN && owner) { const to = Math.round((cost * ipoN) / n); P(s, owner).money += to; cashEv(s, pid, owner, to, `IPO shares of ${label}`, '📣'); st.ipoLeft -= ipoN; }
-      setDemand(st, st.demand + FIN.nudge * n);
+      { const d0 = st.demand; setDemand(st, st.demand + FIN.nudge * n); noteMove(st, { k: 'buy', pid, n, d: st.demand - d0 }); }
       st.flow += n;
       addPaid(s, pid, k, cost);
       st.holders[pid] = have + n;
@@ -446,7 +494,7 @@ function finAction(s, pid, act) {
       assert(have >= n, `You only have ${have} share${have === 1 ? '' : 's'} of ${label}.`);
       let got = 0;
       for (let j = 0; j < n; j++) got += Math.floor(sharePrice(s, k, sharesOut(st) - 1 - j) * FIN.spread);
-      setDemand(st, st.demand - FIN.nudge * n);
+      { const d0 = st.demand; setDemand(st, st.demand - FIN.nudge * n); noteMove(st, { k: 'sell', pid, n, d: st.demand - d0 }); }
       me.money += got;
       st.flow -= n;
       const paid = ((s.fin.paid || {})[pid] || {})[k] || 0;
@@ -735,7 +783,7 @@ function drawCard(s, p, dice) {
     const best = rich && SPACES.map((_, i) => i).filter((i) => s.owner[i] === rich.id && !s.mortgaged[i]).sort((a, b) => rentFor(s, b, 7) - rentFor(s, a, 7))[0];
     if (best != null && s.fin) { s.fin.seized = { i: best, until: (s.round || 1) + 1 }; log(s, `🏛️ The CRA froze ${SPACES[best].name} (${nm(s, rich.id)}): its rent goes to the pot until next round.`); } else log(s, 'Nothing to freeze this time.');
   } else if (fx.audit) charge(s, p.id, null, Math.floor(p.money * fx.audit), 'a tax audit', true);
-  else if (fx.market && s.fin) { MARKETS.forEach((k) => setDemand(s.fin.stocks[k], s.fin.stocks[k].demand * (1 + fx.market))); log(s, `${fx.market < 0 ? '📉' : '📈'} Every share price ${fx.market < 0 ? 'fell' : 'rose'} ${Math.abs(fx.market * 100)}%: demand and rents moved with it.`); }
+  else if (fx.market && s.fin) { MARKETS.forEach((k) => { const st = s.fin.stocks[k]; const d0 = st.demand; setDemand(st, st.demand * (1 + fx.market)); noteMove(st, { k: 'card', d: st.demand - d0 }); }); log(s, `${fx.market < 0 ? '📉' : '📈'} Every share price ${fx.market < 0 ? 'fell' : 'rose'} ${Math.abs(fx.market * 100)}%: demand and rents moved with it.`); }
   else if (fx.bailout) {
     const poor = s.players.filter((q) => !q.bankrupt).sort((a, b) => netWorth(s, a.id) - netWorth(s, b.id))[0];
     poor.money += fx.bailout; cashEv(s, null, poor.id, fx.bailout, 'a government bailout', '🏛️'); log(s, `🏛️ ${nm(s, poor.id)} got a ${money(fx.bailout)} bailout.`);
@@ -1546,7 +1594,7 @@ function view(s, pid) {
     round: s.round || 1,
     edition: s.fin ? 'finance' : 'classic',
     fin: s.fin ? {
-      stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; const out = sharesOut(st); return { key: k, spaces: marketSpaces(k), price: Math.ceil(sharePrice(s, k, out)), start: st.start, demand: st.demand, sell: out ? Math.floor(sharePrice(s, k, out - 1) * FIN.spread) : 0, out, holders: st.holders, hist: st.hist, status: st.status, paying: paying(s, k), ipoLeft: st.ipoLeft, forecast: Math.round(forecast(s, k) * 1000) / 1000 }; }),
+      stocks: MARKETS.map((k) => { const st = s.fin.stocks[k]; const out = sharesOut(st); return { key: k, spaces: marketSpaces(k), price: Math.ceil(sharePrice(s, k, out)), start: st.start, demand: st.demand, sell: out ? Math.floor(sharePrice(s, k, out - 1) * FIN.spread) : 0, out, holders: st.holders, hist: st.hist, status: st.status, paying: paying(s, k), ipoLeft: st.ipoLeft, forecast: Math.round(forecast(s, k) * 1000) / 1000, ...((st.moves || []).length ? liveWhy(s, st) : st.why || { chg: 0, why: 'New market: no moves yet.' }) }; }),
       ipo: s.fin.ipo,
       risk: Object.fromEntries(s.players.filter((q) => !q.bankrupt).map((q) => [q.id, riskOf(s, q.id)])),
       held: P(s, pid) ? heldBy(s, pid) : 0,

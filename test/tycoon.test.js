@@ -716,3 +716,22 @@ test('finance: loans can be paid down in parts; interest first, then the princip
   g.action(s, first, { type: 'repay', kind: 'bank' }, ctx);
   assert.ok(!s.fin.loans[first], 'paid off');
 });
+
+test('finance: each market explains in one line why it last moved', () => {
+  const { ctx, s } = setup(3, { edition: 'finance' });
+  const [a, b] = s.players.map((p) => p.id);
+  const st = (k) => g.view(s, a).fin.stocks.find((x) => x.key === k);
+  assert.match(st('transit').why, /no moves yet/);
+  asTurn(s, b, () => g.action(s, b, { type: 'buyShares', market: 'transit', n: 2 }, ctx));
+  assert.match(st('transit').why, /^Just now: .* bought 2 shares/);
+  assert.ok(st('transit').chg > 0 && st('transit').live);
+  g.finRound(s);
+  assert.match(st('transit').why, /bought 2 shares/, 'the round summary keeps the biggest reason');
+  assert.ok(!st('transit').live);
+  // hype fades: a very hot market cools back towards normal
+  s.fin.stocks.navy.demand = 1.9; s.fin.stocks.navy.hist.push(1.9);
+  g.finRound(s);
+  assert.ok(st('navy').chg < 0);
+  assert.match(st('navy').why, /hype is fading|built-up|Few pieces/);
+  for (const x of g.view(s, a).fin.stocks) assert.ok(typeof x.why === 'string' && x.why.length < 90, x.why);
+});

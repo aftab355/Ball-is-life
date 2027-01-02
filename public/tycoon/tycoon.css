@@ -888,3 +888,28 @@ body:has(#ui .estate) #popstack { display: none; }
   .deed-body .row.center .btn { white-space: normal; line-height: 1.15; font-size: 11.5px; }
 }
 @media (max-width: 720px), (max-height: 560px) and (orientation: landscape) { .estate-bg { background: rgba(8,12,28,.66); } }
+
+/* ---- demand in plain words + why it moved ---- */
+.mood { font-family: Montserrat, sans-serif; font-weight: 800; letter-spacing: .02em; }
+.mood.hot { color: #ff8a5b; } .mood.warm { color: #ffc46b; } .mood.steady { color: #e6eaf4; } .mood.cool { color: #86ccff; } .mood.cold { color: #6aa3ff; }
+.chg.up { color: #4ee28f; } .chg.down { color: #ff6b6b; } .chg.flat { color: var(--muted); }
+.st-price .chg { font-size: 11.5px; }
+.st-why { display: flex; gap: 6px; align-items: flex-start; margin: 2px 0 6px; padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,.05); border-left: 3px solid rgba(255,255,255,.25); font-size: 12px; line-height: 1.35; color: #d7dcea; }
+.st-why.up { border-left-color: #4ee28f; } .st-why.down { border-left-color: #ff6b6b; }
+.st-why .ico { flex: none; width: 14px; height: 14px; margin-top: 1px; opacity: .7; }
+.ticker .tk.flat i { color: var(--muted); }
+/* the deed is paper-coloured: darker shades */
+tr.live-head .mood.hot, .rs-foot .mood.hot, .dc-price .mood.hot { color: #d2451e; }
+tr.live-head .mood.warm, .rs-foot .mood.warm, .dc-price .mood.warm { color: #a86d00; }
+tr.live-head .mood.steady, .rs-foot .mood.steady, .dc-price .mood.steady { color: #2f3650; }
+tr.live-head .mood.cool, .rs-foot .mood.cool, .dc-price .mood.cool { color: #2a76b8; }
+tr.live-head .mood.cold, .rs-foot .mood.cold, .dc-price .mood.cold { color: #1d4fa8; }
+tr.live-head .chg.up, .rs-foot .chg.up { color: #128a4a; } tr.live-head .chg.down, .rs-foot .chg.down { color: #c2363c; }
+tr.live-head .lh-why { margin-top: 3px; font-size: 11.5px; font-weight: 500; color: #5a6380; font-style: italic; white-space: normal; }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .st-why { font-size: 11.5px; padding: 4px 7px; margin: 0 0 5px; }
+}
+/* phones: a panel the player opened isn't covered by dice results and money pop-ups (they're in the log) */
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  body:has(#ui .drawer) #popstack { display: none; }
+}
