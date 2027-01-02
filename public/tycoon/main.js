@@ -1508,8 +1508,43 @@ function patch(name, html) {
   if (name === 'pbar' && morphChildren(el, html)) return true;
   if (name === 'drawer' && morphEstate(el, html)) return true;
   if (name === 'drawer') document.body.classList.toggle('estate-open', html.startsWith('<div class="estate">'));
+  if (LIVE_REGIONS.has(name) && morphSame(el, html)) return true;
   el.innerHTML = html;
   return true;
+}
+// Panels that stay open while the game moves on (Market, Loans, Trades, chat, a deed, the trade window)
+// update in place when it's the same panel: same elements, new numbers. What you typed, picked or
+// ticked, where you scrolled and what has focus all survive; only a different panel is rebuilt.
+const LIVE_REGIONS = new Set(['drawer', 'trade', 'modal', 'dock']);
+function morphSame(el, html) {
+  if (!html || el.children.length === 0) return false;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const a = [...el.children]; const b = [...tmp.children];
+  const key = (x) => `${x.nodeName}.${(x.className || '').toString().split(' ')[0]}|${x.querySelector('.pc-title, .deed-name') ? x.querySelector('.pc-title, .deed-name').textContent.slice(0, 24) : ''}`;
+  if (a.length !== b.length || a.some((x, k) => key(x) !== key(b[k]))) return false;
+  const scrolls = [...el.querySelectorAll('*')].filter((x) => x.scrollTop).map((x) => [x, x.scrollTop]);
+  morphKids(el, tmp);
+  scrolls.forEach(([x, t]) => { if (x.isConnected && x.scrollTop !== t) x.scrollTop = t; });
+  return true;
+}
+// like morphNode, but never touches what the player is editing (the typed value, a checkbox, a picked option)
+function morphKids(a, b) {
+  const ac = [...a.childNodes]; const bc = [...b.childNodes];
+  bc.forEach((n, k) => {
+    const o = ac[k];
+    if (!o) { a.appendChild(n); return; }
+    if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) { o.replaceWith(n); return; }
+    if (o.nodeType === 3) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+    if (o.nodeType !== 1) return;
+    const editing = o.matches('input, select, textarea');
+    [...o.attributes].forEach((x) => { if (!n.hasAttribute(x.name) && !(editing && x.name === 'value')) o.removeAttribute(x.name); });
+    [...n.attributes].forEach((x) => { if (editing && (x.name === 'value' || x.name === 'checked')) return; if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value); });
+    if (o.nodeName === 'SELECT') { if (o.innerHTML !== n.innerHTML) { const val = o.value; o.innerHTML = n.innerHTML; o.value = val; } return; }
+    if (o.nodeName === 'TEXTAREA') return;
+    morphKids(o, n);
+  });
+  for (let k = bc.length; k < ac.length; k++) ac[k].remove();
 }
 // The estate overlay updates in place: it animates in once, then only what changed is swapped (the
 // highlights move, the deed crossfades), so picking another street never looks like a reload.
