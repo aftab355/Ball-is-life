@@ -188,6 +188,7 @@ const FIN = {
   trafficK: 0.03, trafficBase: 0.94, // market squares get about 94% of the board-average traffic (measured over 200 bot games) // demand change per unit of above/below-average forecast traffic (steady state: about ±45% at most)
   priceRounds: 3, // a share is priced at the dividends it's expected to pay over the next 3 rounds
   nudge: 0.02, // instant demand move per share traded
+  transferTax: 0.05, tradeNudge: 0.05, // trades: 5% land transfer tax on streets received; a sale moves its set's demand by up to 5%
   spread: 0.9,
   bankRate: 0.1, bankTurns: 12, bankShare: 0.5,
   sharkRate: 0.3, sharkTurns: 8, sharkAmounts: [200, 400],
@@ -436,6 +437,7 @@ function tradeParts(s, st, extra = 0) {
   for (const m of st.moves || []) {
     if (m.k === 'buy') { buys[m.pid] = (buys[m.pid] || 0) + m.n; d += m.d; }
     else if (m.k === 'sell') { sells[m.pid] = (sells[m.pid] || 0) + m.n; d += m.d; }
+    else if (m.k === 'sale') out.push({ d: m.d, t: m.ratio >= 1 ? `A street here sold for ${Math.round(m.ratio * 100)}% of market value: buyers will pay up.` : `A fire sale here (${Math.round(m.ratio * 100)}% of market value) dragged values down.` });
     else if (m.k === 'card') out.push({ d: m.d, t: m.d > 0 ? 'Bull run card: every set jumped.' : 'Bay Street crash card: every set fell.' });
   }
   if (Object.keys(buys).length || Object.keys(sells).length) out.push({ d, t: tradeText(s, buys, sells) });
@@ -1172,6 +1174,30 @@ function proposeTrade(s, pid, act) {
   log(s, `📨 ${nm(s, pid)} sent ${nm(s, to)} a trade offer.`);
 }
 
+// Finance: a trade's market value (cash + streets at today's value, mortgaged at half)
+const sideValue = (s, side) => side.money + side.props.reduce((a, i) => a + (s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i)), 0);
+// Finance: trades move the market. Each side pays a 5% land transfer tax on the streets it receives (into the
+// pot, or the bank), the sale price is recorded, and a sale above or below market value nudges that set's
+// demand (at most 5% a trade, so friends can't pump a set by trading at silly prices).
+function tradeMarket(s, t) {
+  for (const [side, other, buyer] of [[t.give, t.get, t.to], [t.get, t.give, t.from]]) {
+    if (!side.props.length) continue;
+    const val = sideValue(s, { money: 0, props: side.props });
+    const paid = sideValue(s, other);
+    const tax = Math.round(val * FIN.transferTax);
+    if (tax) charge(s, buyer, null, tax, 'land transfer tax on a trade', s.usePot);
+    const ratio = val ? paid / val : 1;
+    const lastSale = s.fin.lastSale || (s.fin.lastSale = {});
+    for (const i of side.props) lastSale[i] = { ratio: Math.round(ratio * 100) / 100, round: s.round || 1 };
+    const d = Math.max(-FIN.tradeNudge, Math.min(FIN.tradeNudge, (ratio - 1) * 0.1));
+    for (const k of new Set(side.props.map(marketOf))) {
+      const st = s.fin.stocks[k];
+      const d0 = st.demand; setDemand(st, st.demand * (1 + d));
+      if (Math.abs(st.demand - d0) > 0.0005) noteMove(st, { k: 'sale', d: st.demand - d0, ratio });
+    }
+    log(s, `🧾 ${side.props.map((i) => SPACES[i].name).join(' + ')} sold for ${Math.round(ratio * 100)}% of market value${tax ? ` (${money(tax)} land transfer tax)` : ''}.`);
+  }
+}
 function acceptTrade(s, pid, id) {
   const t = s.trades.find((x) => x.id === id);
   assert(t && t.to === pid, 'That offer is gone.');
@@ -1185,6 +1211,7 @@ function acceptTrade(s, pid, id) {
   if (t.get.money) cashEv(s, t.to, t.from, t.get.money, 'a trade', '🤝');
   a.money += t.get.money - t.give.money;
   b.money += t.give.money - t.get.money;
+  if (s.fin) tradeMarket(s, t);
   t.give.props.forEach((i) => { s.owner[i] = t.to; });
   t.get.props.forEach((i) => { s.owner[i] = t.from; });
   s.trades = s.trades.filter((x) => x.id !== id);
@@ -1692,6 +1719,7 @@ function view(s, pid) {
       paid: (s.fin.paid || {})[pid] || {},
       earned: (s.fin.earned || {})[pid] || 0,
       realised: (s.fin.realised || {})[pid] || 0,
+      lastSale: s.fin.lastSale || {}, transferTax: FIN.transferTax,
       econ: (() => { const e = s.fin.econ || { mode: 'steady' }; return { on: econOn(s), phase: e.phase, label: e.phase ? ECON[e.phase].label : 'Steady', rate: baseRate(s), myRate: P(s, pid) ? bankRateFor(s, pid) : baseRate(s), next: e.fc ? { to: e.fc.to, label: ECON[e.fc.to].label, p: e.fc.p } : null, shock: e.shock || 0, phases: econOn(s) ? Object.fromEntries(Object.entries(ECON).map(([k, x]) => [k, { label: x.label, rate: x.rate }])) : null }; })(),
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
       rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: baseRate(s), spreads: ECON_SPREAD, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, premium: FIN.rentPremium, priceRounds: FIN.priceRounds, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },

@@ -1172,7 +1172,7 @@ function tradeModal(v, pid) {
       <div><div class="section-title">YOU GIVE</div>${list(state.me, 'give')}<label class="field"><span>Cash (you have ${$m(me.money)})</span><input id="give-money" inputmode="numeric" placeholder="0"></label></div>
       <div><div class="section-title">YOU GET</div>${list(pid, 'get')}<label class="field"><span>Cash (they have ${$m(partner.money)})</span><input id="get-money" inputmode="numeric" placeholder="0"></label></div>
     </div>
-    <div class="row"><span class="small muted">Streets with buildings can't be traded.</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
+    <div class="row"><span class="small muted">Streets with buildings can't be traded.${v.fin ? ` Each side pays ${Math.round((v.fin.transferTax || 0.05) * 100)}% land transfer tax on the streets it gets, and a sale above or below market value moves that set's demand.` : ''}</span><div class="spacer"></div><button class="btn" data-cmd="close">CANCEL</button><button class="btn green" data-cmd="send-trade" data-value="${pid}">SEND OFFER</button></div></div>`;
 }
 
 const DIE_FACE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
@@ -1361,7 +1361,16 @@ function renderDrawerHtml() {
       if ([...t.give.props, ...t.get.props].some(builtSet)) return 'A set in this deal has buildings now.';
       return null;
     };
-    body = `<div class="pc-title">${ic('trade')} TRADES</div>${inc.map((t) => { const pr = problem(t); return `<div class="offer"><b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
+    // Finance: both sides at today's market value, with a verdict
+    const mv = (sd) => sd.money + sd.props.reduce((a, i) => a + (v.fin && v.fin.values[i] ? (v.mortgaged[i] ? v.fin.values[i].value / 2 : v.fin.values[i].value) : v.board[i].price), 0);
+    const verdict = (t) => {
+      if (!v.fin) return '';
+      const get = mv(t.give); const give = mv(t.get); const tax = Math.round(t.give.props.reduce((a, i) => a + (v.fin.values[i] ? v.fin.values[i].value : 0), 0) * (v.fin.transferTax || 0.05));
+      const r = give ? get / give : 9;
+      const word = r >= 1.15 ? ['Steal', 'up'] : r >= 0.9 ? ['Fair', ''] : ['You overpay', 'down'];
+      return `<div class="verdict ${word[1]}"><b>${word[0]}</b><span>You get ${$m(Math.round(get))} of market value for ${$m(Math.round(give))}${give ? ` (${Math.round(r * 100)}%)` : ''}${tax ? ` · you'd pay ${$m(tax)} transfer tax` : ''}</span></div>`;
+    };
+    body = `<div class="pc-title">${ic('trade')} TRADES</div>${inc.map((t) => { const pr = problem(t); return `<div class="offer">${verdict(t)}<b>${esc(nameOf(t.from))}</b> offers <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for your <b>${side(t.get)}</b>` : ' as a gift 🎁'}
         <div class="row">${btn('✅ ACCEPT', { type: 'acceptTrade', id: t.id }, 'green small', pr ? 'disabled' : '')}${btn('DECLINE', { type: 'declineTrade', id: t.id }, 'small')}</div>${pr ? `<div class="small muted">ⓘ ${esc(pr)}</div>` : ''}</div>`; }).join('')}
       ${out.map((t) => `<div class="offer muted">You offered ${esc(nameOf(t.to))} <b>${side(t.give)}</b>${t.get.money || t.get.props.length ? ` for <b>${side(t.get)}</b>` : ''} ${btn('WITHDRAW', { type: 'declineTrade', id: t.id }, 'small')}</div>`).join('')}
       ${!inc.length && !out.length ? '<p class="muted">No offers. Tap 🤝 on a player panel at the bottom to make one.</p>' : ''}`;

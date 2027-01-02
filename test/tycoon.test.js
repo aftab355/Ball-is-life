@@ -836,3 +836,17 @@ test('finance phase 2: loans float with the rate, riskier borrowers pay a little
   assert.strictEqual(st.fin.econ.mode, 'steady'); g.finRound(st); assert.strictEqual(g.baseRate(st), 0.1);
   assert.ok(!g.CARDS.concat([]).some((c) => c.fx && c.fx.market), 'no random market crash or bull run cards');
 });
+
+test('finance phase 3: trades pay land transfer tax into the pot and a premium sale lifts its set', () => {
+  const { ctx, s } = setup(2, { edition: 'finance', economy: 'steady' });
+  const [a, b] = s.players.map((p) => p.id);
+  const hp = idx('High Park'); s.owner[hp] = a;
+  const pot0 = s.pot; const d0 = s.fin.stocks.orange.demand;
+  g.action(s, b, { type: 'propose', to: a, give: { money: 360, props: [] }, get: { money: 0, props: [hp] } }, ctx);
+  g.action(s, a, { type: 'acceptTrade', id: s.trades[0].id }, ctx);
+  assert.strictEqual(s.owner[hp], b);
+  assert.strictEqual(s.pot - pot0, Math.round(180 * 0.05), 'the buyer pays 5% tax into the pot');
+  assert.ok(s.fin.stocks.orange.demand > d0 && s.fin.stocks.orange.demand <= d0 * 1.05 + 1e-9, 'a 200% sale lifts orange, capped at 5%');
+  assert.strictEqual(s.fin.lastSale[hp].ratio, 2);
+  assert.match(s.log.map((x) => x.text).join('\n'), /sold for 200% of market value/);
+});

@@ -939,3 +939,5 @@ tr.live-head .lh-why { margin-top: 3px; font-size: 11.5px; font-weight: 500; col
 .ticker { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
 .ticker::-webkit-scrollbar { display: none; }
 .ticker > * { flex: none; }
+.offer .verdict { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,.06); font-size: 12px; }
+.offer .verdict b { font-family: Montserrat, sans-serif; font-weight: 800; } .offer .verdict.up b { color: #4ee28f; } .offer .verdict.down b { color: #ff6b6b; }
