@@ -850,3 +850,50 @@ test('finance phase 3: trades pay land transfer tax into the pot and a premium s
   assert.strictEqual(s.fin.lastSale[hp].ratio, 2);
   assert.match(s.log.map((x) => x.text).join('\n'), /sold for 200% of market value/);
 });
+
+test('finance phase 3: shares and rent deals can be traded; a rent deal pays its cut and expires', () => {
+  const { ctx, s } = setup(2, { edition: 'finance', economy: 'steady' });
+  const [a, b] = s.players.map((p) => p.id);
+  asTurn(s, a, () => g.action(s, a, { type: 'buyShares', market: 'transit', n: 2 }, ctx));
+  const un = idx('Union Station'); s.owner[un] = b;
+  g.action(s, a, { type: 'propose', to: b, give: { money: 0, props: [], shares: { transit: 2 } }, get: { money: 0, props: [], deal: { k: 'transit', pct: 50, rounds: 3 } } }, ctx);
+  g.action(s, b, { type: 'acceptTrade', id: s.trades[0].id }, ctx);
+  assert.strictEqual(s.fin.stocks.transit.holders[b], 2); assert.ok(!s.fin.stocks.transit.holders[a]);
+  assert.strictEqual(s.fin.deals.length, 1);
+  // a lands on Union: b collects rent, pays 50% to a through the deal (shareholder b is the owner: no dividend)
+  const rent = g.rentFor(s, un, 7);
+  const a0 = P(s, a).money; const b0 = P(s, b).money;
+  P(s, a).pos = un - 3; s.turn = { ...s.turn, pid: a, stage: 'roll' };
+  withDice([1, 2], () => roll(s, a, ctx));
+  assert.strictEqual(P(s, a).money, a0 - rent + Math.floor(rent / 2));
+  assert.strictEqual(P(s, b).money, b0 + rent - Math.floor(rent / 2));
+  for (let r = 0; r < 4; r++) { s.round += 1; g.finRound(s); }
+  assert.strictEqual(s.fin.deals.length, 0, 'the deal expires');
+  assert.throws(() => g.action(s, a, { type: 'propose', to: b, give: { money: 0, props: [], shares: { transit: 1 } }, get: { money: 10, props: [] } }, ctx), /doesn't hold/);
+});
+
+test('finance phase 3: buyouts need 150%, can\'t break a set, the leader can\'t bid, and refusing pays the pot', () => {
+  const { ctx, s } = setup(3, { edition: 'finance', economy: 'steady', buyouts: 'on' });
+  const [a, b, c] = s.players.map((p) => p.id);
+  const hp = idx('High Park'); s.owner[hp] = b;
+  P(s, c).money = 5000; // c leads
+  assert.throws(() => g.action(s, c, { type: 'buyout', space: hp, amount: 999 }, ctx), /richest/);
+  g.action(s, a, { type: 'buyout', space: hp, amount: 10 }, ctx);
+  assert.strictEqual(s.fin.buyout.amount, Math.ceil(180 * 1.5), 'raised to the 150% minimum');
+  assert.throws(() => g.action(s, a, { type: 'buyout', space: hp }, ctx), /waiting/);
+  const pot0 = s.pot;
+  g.action(s, b, { type: 'buyoutReply', accept: false }, ctx);
+  assert.strictEqual(s.pot - pot0, Math.round(270 * 0.1), 'the refusal fee goes into the pot, not to the bidder');
+  assert.throws(() => g.action(s, a, { type: 'buyout', space: hp }, ctx), /One buyout offer a round/);
+  s.round += 1;
+  g.action(s, a, { type: 'buyout', space: hp }, ctx);
+  g.action(s, b, { type: 'buyoutReply', accept: true }, ctx);
+  assert.strictEqual(s.owner[hp], a);
+  s.owner[idx('Queen Street West')] = b; s.owner[hp] = b; s.round += 1;
+  assert.throws(() => g.action(s, a, { type: 'buyout', space: hp }, ctx), /break up a complete set/);
+  // no answer: lapses, no fee
+  s.owner[hp] = c; P(s, c).money = 100; s.round += 1;
+  g.action(s, a, { type: 'buyout', space: hp }, ctx);
+  g.check(s, { ...ctx, now: ctx.now + 60000 });
+  assert.strictEqual(s.fin.buyout, null); assert.strictEqual(s.owner[hp], c);
+});

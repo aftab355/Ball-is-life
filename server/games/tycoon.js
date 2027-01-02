@@ -100,6 +100,10 @@ const options = [
     { value: 'cycle', label: 'Business cycle: booms and recessions move rates and demand (announced a round ahead)' },
     { value: 'steady', label: 'Steady: a fixed 10% bank rate, no cycle' },
   ] },
+  { key: 'buyouts', label: 'Buyout offers', default: 'off', showIf: { edition: 'finance' }, choices: [
+    { value: 'off', label: 'Off' },
+    { value: 'on', label: 'On: once a round, offer 150%+ of value for a street; refusing costs the owner 10% (into the pot)' },
+  ] },
   { key: 'deckMode', label: 'Surprise deck', default: 'mix', choices: [
     { value: 'mix', label: 'Standard cards + your own' }, { value: 'custom', label: 'Only your own cards' },
   ] },
@@ -188,7 +192,8 @@ const FIN = {
   trafficK: 0.03, trafficBase: 0.94, // market squares get about 94% of the board-average traffic (measured over 200 bot games) // demand change per unit of above/below-average forecast traffic (steady state: about ±45% at most)
   priceRounds: 3, // a share is priced at the dividends it's expected to pay over the next 3 rounds
   nudge: 0.02, // instant demand move per share traded
-  transferTax: 0.05, tradeNudge: 0.05, // trades: 5% land transfer tax on streets received; a sale moves its set's demand by up to 5%
+  transferTax: 0.05, tradeNudge: 0.05, dealPcts: [10, 20, 30, 50], dealRounds: [3, 5, 8],
+  buyoutMin: 1.5, buyoutFee: 0.1, buyoutMs: 25000, // trades: 5% land transfer tax on streets received; a sale moves its set's demand by up to 5%
   spread: 0.9,
   bankRate: 0.1, bankTurns: 12, bankShare: 0.5,
   sharkRate: 0.3, sharkTurns: 8, sharkAmounts: [200, 400],
@@ -481,6 +486,10 @@ function finRound(s) {
     st.hist.push(st.demand);
     if (st.hist.length > 16) st.hist.shift();
   }
+  if (s.fin.deals && s.fin.deals.length) {
+    for (const d of s.fin.deals.filter((x) => (s.round || 1) >= x.until)) log(s, `🤝 ${nm(s, d.from)}'s rent deal with ${nm(s, d.to)} (${d.pct}% of ${d.k} rent) has ended.`);
+    s.fin.deals = s.fin.deals.filter((x) => (s.round || 1) < x.until);
+  }
   if (s.fin.seized && s.round >= s.fin.seized.until) { log(s, `🏛️ ${SPACES[s.fin.seized.i].name} is unfrozen.`); s.fin.seized = null; }
 }
 function accrueInterest(s, p) {
@@ -729,7 +738,7 @@ function init(players, settings = {}) {
     discard: [],
     pot: 0,
     usePot: opts.pot !== 'off',
-    rules: { doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited', overtime: opts.overtime !== 'off',
+    rules: { buyouts: opts.edition === 'finance' && opts.buyouts === 'on', doubleGo: opts.doubleGo !== 'off', jailRent: opts.jailRent !== 'off', auctions: opts.auctions !== 'off', limited: opts.supply !== 'unlimited', overtime: opts.overtime !== 'off',
       overtimeRounds: [10, 15, 25, 40].includes(Number(opts.overtimeRounds)) ? Number(opts.overtimeRounds) : 25,
       overtimePayday: ['none', 'half', 'full'].includes(opts.overtimePayday) ? opts.overtimePayday : 'none',
       overtimeRent: [1.5, 2, 3].includes(Number(opts.overtimeRent)) ? Number(opts.overtimeRent) : 2 },
@@ -811,7 +820,7 @@ function land(s, p, dice) {
     const rent = rentFor(s, i, dice);
     const debts = s.debts.length;
     charge(s, p.id, o, rent, `rent at ${sp.name}`);
-    if (s.fin && s.debts.length === debts) payRentDividends(s, o, i, rent);
+    if (s.fin && s.debts.length === debts) { payRentDividends(s, o, i, rent); payRentDeals(s, o, i, rent); }
   } else if (sp.type === 'card') {
     drawCard(s, p, dice);
   } else if (sp.type === 'tax') {
@@ -1044,6 +1053,8 @@ function goBankrupt(s, pid, how = 'bankrupt') {
     p.money += portfolio(s, pid);
     MARKETS.forEach((k) => { delete s.fin.stocks[k].holders[pid]; });
     delete s.fin.loans[pid];
+    s.fin.deals = (s.fin.deals || []).filter((d) => d.from !== pid && d.to !== pid);
+    if (s.fin.buyout && (s.fin.buyout.from === pid || s.fin.buyout.to === pid)) s.fin.buyout = null;
   }
   const debt = s.debts.find((d) => d.pid === pid);
   const to = debt ? debt.to : null;
@@ -1148,8 +1159,33 @@ function unmortgage(s, pid, i) {
 function cleanSide(side) {
   const m = Math.max(0, Math.floor(Number(side && side.money) || 0));
   const props = Array.isArray(side && side.props) ? [...new Set(side.props.map(Number))] : [];
-  return { money: m, props };
+  const out = { money: m, props };
+  // Finance: shares ({ market: n }) and a rent deal (this side pays pct of its rent in a market for some rounds)
+  const sh = side && side.shares && typeof side.shares === 'object' ? side.shares : {};
+  const shares = {};
+  for (const [k, n] of Object.entries(sh)) if (MARKETS.includes(k) && Math.floor(Number(n)) > 0) shares[k] = Math.min(FIN.maxShares, Math.floor(Number(n)));
+  if (Object.keys(shares).length) out.shares = shares;
+  const d = side && side.deal;
+  if (d && MARKETS.includes(d.k) && FIN.dealPcts.includes(Number(d.pct)) && FIN.dealRounds.includes(Number(d.rounds))) out.deal = { k: d.k, pct: Number(d.pct), rounds: Number(d.rounds) };
+  return out;
 }
+const sideEmpty = (x) => !x.money && !x.props.length && !x.shares && !x.deal;
+// can this player give these shares and this rent deal (and can the other side take the shares)?
+function finSideOk(s, giver, taker, side) {
+  if (!side.shares && !side.deal) return;
+  assert(s.fin, 'Shares and rent deals need the Finance Bro edition.');
+  for (const [k, n] of Object.entries(side.shares || {})) {
+    const st = s.fin.stocks[k];
+    assert((st.holders[giver] || 0) >= n, `${nm(s, giver)} doesn't hold ${n} ${k} share${n === 1 ? '' : 's'}.`);
+    assert((st.holders[taker] || 0) + n <= FIN.perPlayerSet, `${nm(s, taker)} can hold at most ${FIN.perPlayerSet} shares of one set.`);
+  }
+  const moving = Object.values(side.shares || {}).reduce((a, x) => a + x, 0);
+  assert(heldBy(s, taker) + moving <= FIN.perPlayerTotal, `${nm(s, taker)} can hold at most ${FIN.perPlayerTotal} shares in all.`);
+  if (side.deal) assert(marketSpaces(side.deal.k).some((i) => s.owner[i] === giver), `${nm(s, giver)} owns no streets there to share the rent of.`);
+}
+// expected rent a player collects in a market each round (for pricing rent deals)
+const rentPerRound = (s, pid, k) => marketSpaces(k).reduce((a, i) => a + (s.owner[i] === pid && !s.mortgaged[i] ? rentFor(s, i, 7) * payingLandings(s, i, 1) : 0), 0);
+const dealValue = (s, giver, d) => Math.round(rentPerRound(s, giver, d.k) * (d.pct / 100) * d.rounds);
 
 function tradable(s, pid, props) {
   for (const i of props) {
@@ -1161,13 +1197,15 @@ function tradable(s, pid, props) {
 
 function proposeTrade(s, pid, act) {
   const to = act.to;
+  if (P(s, pid)) P(s, pid).tradeTurn = P(s, pid).turns;
   const partner = P(s, to);
   assert(partner && !partner.bankrupt && to !== pid, 'Pick another player still in the game.');
   const give = cleanSide(act.give);
   const get = cleanSide(act.get);
-  assert(give.money || give.props.length || get.money || get.props.length, 'Add something to the trade.');
+  assert(!sideEmpty(give) || !sideEmpty(get), 'Add something to the trade.');
   tradable(s, pid, give.props);
   tradable(s, to, get.props);
+  finSideOk(s, pid, to, give); finSideOk(s, to, pid, get);
   assert(P(s, pid).money >= give.money, "You don't have that much cash.");
   s.trades = s.trades.filter((t) => !(t.from === pid && t.to === to));
   s.trades.push({ id: s.tradeSeq++, from: pid, to, give, get });
@@ -1175,15 +1213,46 @@ function proposeTrade(s, pid, act) {
 }
 
 // Finance: a trade's market value (cash + streets at today's value, mortgaged at half)
-const sideValue = (s, side) => side.money + side.props.reduce((a, i) => a + (s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i)), 0);
+const sideValue = (s, side, giver) => side.money + side.props.reduce((a, i) => a + (s.mortgaged[i] ? valueOf(s, i) / 2 : valueOf(s, i)), 0)
+  + Object.entries(side.shares || {}).reduce((a, [k, n]) => a + n * Math.floor(sharePrice(s, k, Math.max(0, sharesOut(s.fin.stocks[k]) - 1)) * FIN.spread), 0)
+  + (side.deal && giver ? dealValue(s, giver, side.deal) : 0);
 // Finance: trades move the market. Each side pays a 5% land transfer tax on the streets it receives (into the
 // pot, or the bank), the sale price is recorded, and a sale above or below market value nudges that set's
 // demand (at most 5% a trade, so friends can't pump a set by trading at silly prices).
+function moveFinSide(s, giver, taker, side) {
+  for (const [k, n] of Object.entries(side.shares || {})) {
+    const st = s.fin.stocks[k];
+    const have = st.holders[giver] || 0;
+    const value = n * Math.floor(sharePrice(s, k, sharesOut(st) - 1) * FIN.spread);
+    const paid = ((s.fin.paid || {})[giver] || {})[k] || 0;
+    const basis = have === n ? paid : Math.round((paid * n) / have);
+    addPaid(s, giver, k, -basis);
+    const real = s.fin.realised || (s.fin.realised = {});
+    real[giver] = (real[giver] || 0) + value - basis;
+    addPaid(s, taker, k, value);
+    if (have === n) delete st.holders[giver]; else st.holders[giver] = have - n;
+    st.holders[taker] = (st.holders[taker] || 0) + n;
+  }
+  if (side.deal) {
+    const deals = s.fin.deals || (s.fin.deals = []);
+    deals.push({ id: (s.fin.dealSeq = (s.fin.dealSeq || 0) + 1), from: giver, to: taker, k: side.deal.k, pct: side.deal.pct, until: (s.round || 1) + side.deal.rounds });
+  }
+}
+// a rent deal pays its share of a rent the owner just collected
+function payRentDeals(s, owner, i, rent) {
+  for (const d of (s.fin.deals || [])) {
+    if (d.from !== owner || d.k !== marketOf(i) || !P(s, d.to) || P(s, d.to).bankrupt) continue;
+    const x = Math.min(Math.floor((rent * d.pct) / 100), P(s, owner).money);
+    if (x <= 0) continue;
+    P(s, owner).money -= x; P(s, d.to).money += x;
+    cashEv(s, owner, d.to, x, `a rent deal on ${SPACES[i].name}`, '🤝');
+  }
+}
 function tradeMarket(s, t) {
   for (const [side, other, buyer] of [[t.give, t.get, t.to], [t.get, t.give, t.from]]) {
     if (!side.props.length) continue;
     const val = sideValue(s, { money: 0, props: side.props });
-    const paid = sideValue(s, other);
+    const paid = sideValue(s, other, other === t.give ? t.from : t.to);
     const tax = Math.round(val * FIN.transferTax);
     if (tax) charge(s, buyer, null, tax, 'land transfer tax on a trade', s.usePot);
     const ratio = val ? paid / val : 1;
@@ -1198,11 +1267,58 @@ function tradeMarket(s, t) {
     log(s, `🧾 ${side.props.map((i) => SPACES[i].name).join(' + ')} sold for ${Math.round(ratio * 100)}% of market value${tax ? ` (${money(tax)} land transfer tax)` : ''}.`);
   }
 }
+// Buyout offers (lobby option): once a round, offer at least 150% of a street's value. No buildings in its
+// set, and it can't break up a complete set. The net-worth leader can't make them. The owner accepts, or
+// refuses by paying 10% of the offer into the pot (not to the bidder, so spraying offers earns nothing).
+// No answer in time counts as a refusal with no fee.
+const leaderId = (s) => { const a = s.players.filter((q) => !q.bankrupt).sort((x, y) => netWorth(s, y.id) - netWorth(s, x.id)); return a.length > 1 ? a[0].id : null; };
+const buyoutMinFor = (s, i) => Math.ceil(valueOf(s, i) * FIN.buyoutMin);
+function buyoutBlock(s, pid, i) {
+  if (!s.fin || !s.rules.buyouts) return 'Buyout offers are off in this game.';
+  const o = s.owner[i]; const sp = SPACES[i];
+  if (!o || o === pid) return 'Pick a street another player owns.';
+  if (s.fin.buyout) return 'Another buyout offer is waiting for an answer.';
+  if (leaderId(s) === pid) return 'The richest player can\'t make buyout offers.';
+  if (P(s, pid).buyoutRound === s.round) return 'One buyout offer a round.';
+  if (sp.group && groupSpaces(sp.group).some((j) => s.houses[j])) return 'Not while its set has buildings.';
+  if (sp.group && groupSpaces(sp.group).every((j) => s.owner[j] === o)) return 'It would break up a complete set.';
+  return null;
+}
+function makeBuyout(s, pid, act, now) {
+  const i = Number(act.space);
+  const why = buyoutBlock(s, pid, i);
+  assert(!why, why || '');
+  const amount = Math.max(buyoutMinFor(s, i), Math.floor(Number(act.amount) || 0));
+  assert(P(s, pid).money >= amount, `That needs ${money(amount)} in cash.`);
+  P(s, pid).buyoutRound = s.round;
+  s.fin.buyout = { from: pid, to: s.owner[i], i, amount, by: (now || Date.now()) + FIN.buyoutMs };
+  log(s, `💼 ${nm(s, pid)} offered ${nm(s, s.owner[i])} ${money(amount)} (${Math.round((amount / valueOf(s, i)) * 100)}% of value) for ${SPACES[i].name}.`);
+}
+function answerBuyout(s, pid, accept, timedOut) {
+  const b = s.fin.buyout;
+  assert(b && (timedOut || b.to === pid), 'There is no buyout offer for you.');
+  s.fin.buyout = null;
+  if (s.owner[b.i] !== b.to || P(s, b.from).money < b.amount) { log(s, `💼 The buyout of ${SPACES[b.i].name} fell through.`); return; }
+  if (accept) {
+    const t = { from: b.from, to: b.to, give: { money: b.amount, props: [] }, get: { money: 0, props: [b.i] } };
+    tradeMarket(s, t);
+    P(s, b.from).money -= b.amount; P(s, b.to).money += b.amount;
+    cashEv(s, b.from, b.to, b.amount, `buying ${SPACES[b.i].name}`, '💼');
+    s.owner[b.i] = b.from;
+    log(s, `💼 ${nm(s, b.to)} accepted: ${SPACES[b.i].name} now belongs to ${nm(s, b.from)}.`);
+  } else if (timedOut) log(s, `💼 ${nm(s, b.to)} didn't answer: the buyout of ${SPACES[b.i].name} lapsed.`);
+  else {
+    const fee = Math.min(Math.round(b.amount * FIN.buyoutFee), P(s, b.to).money);
+    if (fee) charge(s, b.to, null, fee, `refusing a buyout of ${SPACES[b.i].name}`, true);
+    log(s, `💼 ${nm(s, b.to)} refused the buyout of ${SPACES[b.i].name}${fee ? ` and paid ${money(fee)} into the pot` : ''}.`);
+  }
+}
 function acceptTrade(s, pid, id) {
   const t = s.trades.find((x) => x.id === id);
   assert(t && t.to === pid, 'That offer is gone.');
   tradable(s, t.from, t.give.props);
   tradable(s, t.to, t.get.props);
+  finSideOk(s, t.from, t.to, t.give); finSideOk(s, t.to, t.from, t.get);
   const a = P(s, t.from);
   const b = P(s, t.to);
   assert(a.money >= t.give.money, `${nm(s, t.from)} no longer has enough cash.`);
@@ -1214,8 +1330,9 @@ function acceptTrade(s, pid, id) {
   if (s.fin) tradeMarket(s, t);
   t.give.props.forEach((i) => { s.owner[i] = t.to; });
   t.get.props.forEach((i) => { s.owner[i] = t.from; });
+  if (s.fin) { moveFinSide(s, t.from, t.to, t.give); moveFinSide(s, t.to, t.from, t.get); }
   s.trades = s.trades.filter((x) => x.id !== id);
-  const describe = (side) => [side.money ? money(side.money) : null, ...side.props.map((i) => SPACES[i].name)].filter(Boolean).join(' + ') || 'nothing';
+  const describe = (side) => [side.money ? money(side.money) : null, ...side.props.map((i) => SPACES[i].name), ...Object.entries(side.shares || {}).map(([k, n]) => `${n} ${k} share${n === 1 ? '' : 's'}`), side.deal ? `${side.deal.pct}% of their ${side.deal.k} rent for ${side.deal.rounds} rounds` : null].filter(Boolean).join(' + ') || 'nothing';
   log(s, `🤝 Deal! ${nm(s, t.from)} gave ${describe(t.give)} for ${nm(s, t.to)}'s ${describe(t.get)}.`);
 }
 
@@ -1334,6 +1451,8 @@ function actionInner(s, pid, act, ctx) {
       break;
     case 'propose': proposeTrade(s, pid, act); break;
     case 'acceptTrade': acceptTrade(s, pid, Number(act.id)); break;
+    case 'buyout': makeBuyout(s, pid, act, ctx.now); break;
+    case 'buyoutReply': answerBuyout(s, pid, !!act.accept); break;
     case 'declineTrade': {
       const tr = s.trades.find((x) => x.id === Number(act.id));
       assert(tr && (tr.to === pid || tr.from === pid), 'That offer is gone.');
@@ -1466,7 +1585,7 @@ function check(s, ctx) {
   if (s.over) return;
   if (s.endsAt && ctx.now >= s.endsAt) return finish(s, "Time's up!");
   if (s.auction && (ctx.now >= s.auction.endsAt || auctionSettled(s, ctx))) closeAuction(s);
-  if (s.fin) { checkSets(s, ctx.now); if (s.fin.ipo && ctx.now >= s.fin.ipo.by) decideIpo(s, s.fin.ipo.pid, false); }
+  if (s.fin) { checkSets(s, ctx.now); if (s.fin.ipo && ctx.now >= s.fin.ipo.by) decideIpo(s, s.fin.ipo.pid, false); if (s.fin.buyout && ctx.now >= s.fin.buyout.by) answerBuyout(s, null, false, true); }
   const t = s.turn;
   if (t.stage === 'rolled' && !s.debts.length && ctx.now >= t.goBy) doMove(s);
   // debts owed by someone who has gone away: give them a minute, then the bank settles
@@ -1554,6 +1673,11 @@ function botAct(s, pid, ctx, level = 'normal') {
     return { type: 'bankrupt' };
   }
   if (s.debts.length) return null;
+  if (s.fin && s.fin.buyout && s.fin.buyout.to === pid) {
+    const b = s.fin.buyout;
+    const keep = propValue(s, pid, b.i) * cfg.accept * (leaderId(s) === b.from ? 2 : 1);
+    return { type: 'buyoutReply', accept: b.amount >= keep || me.money < b.amount * FIN.buyoutFee };
+  }
   if (s.fin && s.fin.ipo) {
     if (s.fin.ipo.pid !== pid) return null;
     if (cfg.simple) return { type: 'goPublic' };
@@ -1563,9 +1687,14 @@ function botAct(s, pid, ctx, level = 'normal') {
 
   const offer = s.trades.find((t) => t.to === pid);
   if (offer) {
-    const val = (side) => side.money + side.props.reduce((n, i) => n + propValue(s, pid, i), 0);
-    const getting = val(offer.give);
-    const giving = val(offer.get) * cfg.accept;
+    const val = (side, giver) => side.money + side.props.reduce((n, i) => n + propValue(s, pid, i), 0) + (s.fin ? sideValue(s, { money: 0, props: [], shares: side.shares, deal: side.deal }, giver) : 0);
+    // an offer that's gone stale (cash spent, a street gone or built on, shares sold): decline it
+    const stale = (() => { try { tradable(s, offer.from, offer.give.props); tradable(s, pid, offer.get.props); if (s.fin) { finSideOk(s, offer.from, pid, offer.give); finSideOk(s, pid, offer.from, offer.get); } return P(s, offer.from).money < offer.give.money; } catch (e) { return true; } })();
+    if (stale) return { type: 'declineTrade', id: offer.id };
+    const getting = val(offer.give, offer.from);
+    // no kingmaking: selling the leader the street that completes a set costs double
+    const completes = offer.get.props.some((i) => SPACES[i].group && groupSpaces(SPACES[i].group).every((j) => j === i || s.owner[j] === offer.from));
+    const giving = val(offer.get, pid) * cfg.accept * (completes && leaderId(s) === offer.from ? 2 : 1);
     return getting >= giving && me.money >= offer.get.money ? { type: 'acceptTrade', id: offer.id } : { type: 'declineTrade', id: offer.id };
   }
 
@@ -1611,6 +1740,7 @@ function botAct(s, pid, ctx, level = 'normal') {
       return { type: 'build', space: set.find((j) => (s.houses[j] || 0) === low) };
     }
     if (s.fin && !cfg.simple) { const f = botFinance(s, pid, me, cfg); if (f) return f; }
+    if (!cfg.simple) { const d = botDeal(s, pid, me, cfg); if (d) return d; }
     const mort = mineList.filter((i) => s.mortgaged[i]).sort((a, b) => propValue(s, pid, b) - propValue(s, pid, a));
     if (mort.length && me.money - Math.ceil(SPACES[mort[0]].price * 0.55) > cfg.reserve * 3) return { type: 'unmortgage', space: mort[0] };
     return { type: 'endTurn' };
@@ -1658,6 +1788,25 @@ function botFinance(s, pid, me, cfg) {
     .filter((x) => x.ret > x.price * (fc && ECON[fc.to].mood > econMood(s) ? 0.35 : fc && ECON[fc.to].mood < econMood(s) ? 0.6 : 0.45) && me.money - x.price > cfg.reserve * 2.5).sort((a, b) => b.ret / b.price - a.ret / a.price)[0];
   if (pick) return { type: 'buyShares', market: pick.k, n: 1 };
   return null;
+}
+
+// AI trading: every few turns, try to buy the one street missing from a set (priced at what the owner is
+// likely to accept, capped at what completing the set is worth); with buyouts on, use one instead.
+function botDeal(s, pid, me, cfg) {
+  if ((me.turns || 0) % 3 !== 0 || me.tradeTurn === me.turns || s.trades.some((x) => x.from === pid) || leaderId(s) === pid) return null;
+  const want = Object.keys(GROUPS).map((k) => { const set = groupSpaces(k); const miss = set.filter((j) => s.owner[j] !== pid); return miss.length === 1 && s.owner[miss[0]] && set.every((j) => !s.houses[j]) && !s.mortgaged[miss[0]] ? miss[0] : null; }).filter((i) => i != null)[0];
+  if (want == null) return null;
+  const seller = s.owner[want];
+  const base = s.fin ? valueOf(s, want) : SPACES[want].price;
+  const ask = propValue(s, seller, want) * BOT.normal.accept * 1.05;
+  const cap = base * 3;
+  if (s.fin && s.rules.buyouts && !buyoutBlock(s, pid, want)) {
+    const amt = Math.max(buyoutMinFor(s, want), Math.round(ask / 10) * 10);
+    if (amt <= cap && me.money - amt >= cfg.reserve) return { type: 'buyout', space: want, amount: amt };
+  }
+  const price = Math.ceil(ask / 10) * 10;
+  if (price > cap || me.money - price < cfg.reserve) return null;
+  return { type: 'propose', to: seller, give: { money: price, props: [] }, get: { money: 0, props: [want] } };
 }
 
 // How long the room should pause after an AI move so everyone can watch it play out.
@@ -1720,6 +1869,9 @@ function view(s, pid) {
       earned: (s.fin.earned || {})[pid] || 0,
       realised: (s.fin.realised || {})[pid] || 0,
       lastSale: s.fin.lastSale || {}, transferTax: FIN.transferTax,
+      deals: s.fin.deals || [], buyout: s.fin.buyout || null, buyouts: !!(s.rules && s.rules.buyouts), buyoutMin: FIN.buyoutMin, buyoutFee: FIN.buyoutFee, dealPcts: FIN.dealPcts, dealRounds: FIN.dealRounds,
+      leader: leaderId(s), canBuyout: P(s, pid) && s.rules && s.rules.buyouts ? Object.fromEntries(SPACES.map((_, i) => i).filter((i) => s.owner[i] && s.owner[i] !== pid).map((i) => [i, buyoutBlock(s, pid, i) || buyoutMinFor(s, i)])) : {},
+      rentRound: Object.fromEntries(MARKETS.map((k) => [k, Object.fromEntries(s.players.filter((q) => !q.bankrupt).map((q) => [q.id, Math.round(rentPerRound(s, q.id, k))]))])),
       econ: (() => { const e = s.fin.econ || { mode: 'steady' }; return { on: econOn(s), phase: e.phase, label: e.phase ? ECON[e.phase].label : 'Steady', rate: baseRate(s), myRate: P(s, pid) ? bankRateFor(s, pid) : baseRate(s), next: e.fc ? { to: e.fc.to, label: ECON[e.fc.to].label, p: e.fc.p } : null, shock: e.shock || 0, phases: econOn(s) ? Object.fromEntries(Object.entries(ECON).map(([k, x]) => [k, { label: x.label, rate: x.rate }])) : null }; })(),
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
       rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: baseRate(s), spreads: ECON_SPREAD, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, premium: FIN.rentPremium, priceRounds: FIN.priceRounds, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
@@ -1748,5 +1900,5 @@ module.exports = {
   botPause,
   // exported for tests
   SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
-  forecast, AVG_LAND, ECON, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
+  forecast, AVG_LAND, ECON, sideValue, leaderId, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
 };
