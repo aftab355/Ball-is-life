@@ -513,7 +513,7 @@ const giveSet = (s, pid, g) => { Object.keys(g === 'brown' ? {} : {}); s.players
 const asTurn = (s, pid, fn) => { const t = s.turn; s.turn = { ...t, pid }; try { return fn(); } finally { s.turn = t; } };
 
 test('finance: completing a colour set means choosing public (free, shares listed) or private (105% of value)', () => {
-  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const { ctx, s, first } = setup(3, { edition: 'finance', economy: 'steady' });
   const [owner, investor] = s.players.filter((p) => p.id !== first).map((p) => p.id);
   assert.throws(() => asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'orange', n: 1 }, ctx)), /listed/, 'no colour shares before a set is complete');
   giveSet(s, owner, 'orange');
@@ -539,7 +539,7 @@ test('finance: completing a colour set means choosing public (free, shares liste
 });
 
 test('finance: shareholders take a cut of every rent out of the owner\'s pocket, more when the owner looks shaky', () => {
-  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const { ctx, s, first } = setup(3, { edition: 'finance', economy: 'steady' });
   const [owner, investor] = s.players.filter((p) => p.id !== first).map((p) => p.id);
   giveSet(s, owner, 'brown'); g.check(s, ctx); g.action(s, owner, { type: 'goPublic' }, ctx);
   asTurn(s, investor, () => g.action(s, investor, { type: 'buyShares', market: 'brown', n: 2 }, ctx));
@@ -558,7 +558,7 @@ test('finance: shareholders take a cut of every rent out of the owner\'s pocket,
 });
 
 test('finance: demand moves rent and street values, and drifts back to normal', () => {
-  const { ctx, s } = setup(2, { edition: 'finance' });
+  const { ctx, s } = setup(2, { edition: 'finance', economy: 'steady' });
   const a = s.players[1].id;
   const hp = idx('High Park');
   s.owner[hp] = s.players[0].id;
@@ -577,7 +577,7 @@ test('finance: demand moves rent and street values, and drifts back to normal', 
 });
 
 test('finance: mortgages pay on today\'s value, within limits', () => {
-  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   const bp = idx('The Bridle Path');
   s.owner[bp] = first;
   s.fin.stocks.navy.demand = 2;
@@ -587,7 +587,7 @@ test('finance: mortgages pay on today\'s value, within limits', () => {
 });
 
 test('finance: mortgaged streets still charge rent, collected by the bank into the pot', () => {
-  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   const other = s.players.find((p) => p.id !== first).id;
   const fl = idx('Flemingdon Park');
   s.owner[fl] = other;
@@ -599,7 +599,7 @@ test('finance: mortgaged streets still charge rent, collected by the bank into t
 });
 
 test('finance: bank loans are capped, grow at Payday and are collected (seizing streets) when due', () => {
-  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   const me = P(s, first);
   assert.throws(() => g.action(s, first, { type: 'loan', kind: 'bank', amount: 5000 }, ctx), /up to/);
   g.action(s, first, { type: 'loan', kind: 'bank', amount: 500 }, ctx);
@@ -627,7 +627,7 @@ test('finance: bank loans are capped, grow at Payday and are collected (seizing 
 });
 
 test('finance: missing a loan shark payment costs a street and a trip to jail', () => {
-  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   const me = P(s, first);
   g.action(s, first, { type: 'loan', kind: 'shark', amount: 400 }, ctx);
   assert.throws(() => g.action(s, first, { type: 'loan', kind: 'shark', amount: 200 }, ctx), /first loan/);
@@ -681,7 +681,7 @@ test('finance: AI players play whole Finance Bro games, using the market', () =>
 });
 
 test('finance: the portfolio tracks what you paid and the dividends you collected', () => {
-  const { ctx, s, first } = setup(3, { edition: 'finance' });
+  const { ctx, s, first } = setup(3, { edition: 'finance', economy: 'steady' });
   const other = s.players.find((p) => p.id !== first).id;
   const owner = s.players.find((p) => p.id !== first && p.id !== other).id;
   s.owner[UNION] = owner;
@@ -696,7 +696,7 @@ test('finance: the portfolio tracks what you paid and the dividends you collecte
 });
 
 test('finance: games saved by an older version are upgraded when loaded', () => {
-  const { s, first } = setup(2, { edition: 'finance' });
+  const { s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   s.fin.stocks = { 5: { start: 20, price: 20, holders: { [first]: 2 }, hit: false, hist: [20] } }; // the old station-only format
   s.fin.loans[first] = { bank: { principal: 100, owed: 110, due: 9 } };
   g.restore(s, Date.now(), 0);
@@ -707,7 +707,7 @@ test('finance: games saved by an older version are upgraded when loaded', () => 
 });
 
 test('finance: loans can be paid down in parts; interest first, then the principal (so interest falls)', () => {
-  const { ctx, s, first } = setup(2, { edition: 'finance' });
+  const { ctx, s, first } = setup(2, { edition: 'finance', economy: 'steady' });
   g.action(s, first, { type: 'loan', kind: 'bank', amount: 500 }, ctx);
   s.fin.loans[first].bank.owed = 550; // one Payday of interest
   g.action(s, first, { type: 'repay', kind: 'bank', amount: 100 }, ctx);
@@ -718,7 +718,7 @@ test('finance: loans can be paid down in parts; interest first, then the princip
 });
 
 test('finance: each market explains in one line why it last moved', () => {
-  const { ctx, s } = setup(3, { edition: 'finance' });
+  const { ctx, s } = setup(3, { edition: 'finance', economy: 'steady' });
   const [a, b] = s.players.map((p) => p.id);
   const st = (k) => g.view(s, a).fin.stocks.find((x) => x.key === k);
   assert.match(st('transit').why, /no moves yet/);
@@ -737,8 +737,9 @@ test('finance: each market explains in one line why it last moved', () => {
 });
 
 test('finance phase 1: a share costs the dividends it should pay over the next rounds (the owner\'s own landings pay nothing)', () => {
-  const { ctx, s } = setup(3, { edition: 'finance' });
+  const { ctx, s } = setup(3, { edition: 'finance', economy: 'steady' });
   const [a, b, c] = s.players.map((p) => p.id);
+  s.fin.econ.mode = 'steady'; // no investor mood from the cycle in this check
   giveSet(s, a, 'orange'); g.check(s, ctx); g.action(s, a, { type: 'goPublic' }, ctx);
   s.houses[idx('High Park')] = 5; s.houses[idx('Queen Street West')] = 5;
   P(s, b).pos = idx('High Park') - 7; P(s, c).pos = idx('High Park') - 6;
@@ -762,7 +763,7 @@ test('finance phase 1: a share costs the dividends it should pay over the next r
 
 test('finance phase 1: building never lowers demand, and traffic is measured against the board average', () => {
   const run = (built) => {
-    const { s } = setup(4, { edition: 'finance' });
+    const { s } = setup(4, { edition: 'finance', economy: 'steady' });
     for (const i of [idx('Yorkville'), idx('Aftab Tower')]) { s.owner[i] = s.players[0].id; s.houses[i] = built ? 5 : 0; }
     s.players.forEach((p, n) => { p.pos = 18 + n; });
     g.finRound(s);
@@ -777,7 +778,7 @@ test('finance phase 1: building never lowers demand, and traffic is measured aga
 });
 
 test('finance phase 1: realised profit counts sales and survives old saves', () => {
-  const { ctx, s } = setup(3, { edition: 'finance' });
+  const { ctx, s } = setup(3, { edition: 'finance', economy: 'steady' });
   const b = s.players[1].id;
   delete s.fin.realised; // an older save
   asTurn(s, b, () => g.action(s, b, { type: 'buyShares', market: 'transit', n: 2 }, ctx));
@@ -790,4 +791,48 @@ test('finance phase 1: realised profit counts sales and survives old saves', () 
   const v = g.view(s, b).fin;
   assert.ok(v.realised < 0, 'selling below the buying price shows as a loss');
   assert.strictEqual(v.paid.transit || 0, 0);
+});
+
+test('finance phase 2: the business cycle moves the bank rate, announces the next phase a round ahead, and can miss', () => {
+  const { s } = setup(3, { edition: 'finance' });
+  const e = s.fin.econ;
+  assert.strictEqual(e.mode, 'cycle'); assert.ok(g.ECON[e.phase], 'games start in a random phase');
+  assert.strictEqual(g.baseRate(s), g.ECON[e.phase].rate);
+  const seen = new Set([e.phase]); let announced = 0; let missed = 0; let hits = 0;
+  for (let r = 0; r < 400; r++) {
+    const before = e.phase; const fc = e.fc;
+    g.finRound(s);
+    if (!fc && e.fc) { announced++; assert.ok(e.fc.p >= 0.6 && e.fc.p <= 0.85); assert.match(s.log[s.log.length - 1].text, /likely next round/); }
+    if (fc) { if (e.phase === before) missed++; else { hits++; assert.strictEqual(e.phase, g.ECON[before].next, 'phases run in order'); } }
+    seen.add(e.phase);
+  }
+  assert.deepStrictEqual([...seen].sort(), ['boom', 'expansion', 'recession', 'slowdown']);
+  assert.ok(announced > 20 && missed > 0 && hits > missed, `forecasts mostly right but not always (${hits} right, ${missed} missed)`);
+  // recession is cheap money, a boom is dear
+  e.phase = 'recession'; e.shock = 0; assert.strictEqual(g.baseRate(s), 0.05);
+  e.phase = 'boom'; assert.strictEqual(g.baseRate(s), 0.15);
+});
+
+test('finance phase 2: loans float with the rate, riskier borrowers pay a little more, and old games keep a steady rate', () => {
+  const { ctx, s } = setup(2, { edition: 'finance' });
+  const a = s.players[1].id;
+  s.fin.econ.phase = 'recession'; s.fin.econ.shock = 0;
+  g.action(s, a, { type: 'loan', kind: 'bank', amount: 200 }, ctx);
+  assert.strictEqual(g.bankRateFor(s, a), 0.05, 'a safe borrower pays the base rate');
+  // a distressed borrower: broke, with a big rent ahead
+  const bp = idx('The Bridle Path'); s.owner[bp] = s.players[0].id; s.houses[bp] = 5;
+  P(s, a).pos = (bp - 6 + 32) % 32; P(s, a).money = 5;
+  assert.strictEqual(g.bankRateFor(s, a), 0.09, 'distressed: +4 points');
+  // rate cards are a shock on top of the phase until it changes
+  s.fin.econ.shock = 0.03; assert.strictEqual(g.baseRate(s), 0.08);
+  // a save from before the cycle
+  delete s.fin.econ;
+  const v = g.view(s, a);
+  assert.strictEqual(v.fin.econ.on, false); assert.strictEqual(v.fin.econ.rate, g.FIN.bankRate);
+  g.finRound(s);
+  assert.strictEqual(s.fin.econ.mode, 'steady');
+  // the steady lobby option
+  const st = setup(2, { edition: 'finance', economy: 'steady' }).s;
+  assert.strictEqual(st.fin.econ.mode, 'steady'); g.finRound(st); assert.strictEqual(g.baseRate(st), 0.1);
+  assert.ok(!g.CARDS.concat([]).some((c) => c.fx && c.fx.market), 'no random market crash or bull run cards');
 });

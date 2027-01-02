@@ -686,8 +686,8 @@ function optionsHtml(r, isHost) {
       const fin = cur.value === 'finance';
       return `<div class="edition-pick">${isHost ? `
         <button class="ed-card ${fin ? '' : 'on'}" data-cmd="edition" data-value="classic"><b>Classic</b><small>Buy, build, bankrupt your friends.</small></button>
-        <button class="ed-card fin ${fin ? 'on' : ''}" data-cmd="edition" data-value="finance"><b>Finance Bro</b><small>Stocks, loans, a loan shark and brutal market cards.</small></button>`
-        : `<div class="ed-card ${fin ? 'fin' : ''} on"><b>${fin ? 'Finance Bro Edition' : 'Classic'}</b><small>${fin ? 'Stocks, loans, a loan shark and brutal market cards.' : 'Buy, build, bankrupt your friends.'}</small></div>`}
+        <button class="ed-card fin ${fin ? 'on' : ''}" data-cmd="edition" data-value="finance"><b>Finance Bro</b><small>Stocks, loans, a loan shark and a boom-and-bust economy.</small></button>`
+        : `<div class="ed-card ${fin ? 'fin' : ''} on"><b>${fin ? 'Finance Bro Edition' : 'Classic'}</b><small>${fin ? 'Stocks, loans, a loan shark and a boom-and-bust economy.' : 'Buy, build, bankrupt your friends.'}</small></div>`}
         ${fin ? `<button class="btn small" data-cmd="guide">${ic('guide')} How the market works</button>` : ''}</div>`;
     }
     return isHost
@@ -768,9 +768,28 @@ function topButtons() {
     <button class="btn icon" data-cmd="drawer" data-value="chat" title="Chat">💬${state.unread ? `<i class="badge-dot">${state.unread}</i>` : ''}</button>
   </div>${v && v.fin ? tickerHtml(v) : ''}`;
 }
+// the economy in one line (phase, bank rate, what's signalled next), with the details behind a tap
+function econLine(v, compact) {
+  const e = v.fin.econ;
+  if (!e) return '';
+  const cls = e.on ? e.phase : 'steady';
+  const next = compact ? (e.next ? `→ ${esc(e.next.label)} ${pct(e.next.p)}` : '') : e.on ? (e.next ? `next: <b>${esc(e.next.label)}</b> ${pct(e.next.p)} likely` : 'no change signalled') : 'no cycle';
+  return `<button class="econ-line ${cls} ${compact ? 'compact' : ''}" data-cmd="econ" title="The economy: tap for details"><i class="eco-dot"></i><b>${esc(e.label)}</b><span>rate ${pct(e.rate)}</span>${next ? `<span class="en">${next}</span>` : ''}</button>`;
+}
+function econDetails(v) {
+  const e = v.fin.econ;
+  if (!e || !state.econOpen) return '';
+  const R = v.fin.rules;
+  const spread = e.myRate - e.rate;
+  const rows = e.on ? Object.entries(e.phases).map(([k, x]) => `<div class="ed-row ${k === e.phase ? 'on' : ''} ${k}"><i class="eco-dot"></i><b>${esc(x.label)}</b><span>bank rate ${pct(x.rate)}</span><small>${{ expansion: 'demand creeps up', boom: 'demand runs hot, shares pricier', slowdown: 'demand cools', recession: 'demand sags, shares cheaper' }[k]}</small></div>`).join('') : '';
+  return `<div class="econ-details">
+    ${e.on ? `<p>The economy runs <b>Expansion → Boom → Slowdown → Recession</b>, a few rounds each. The central bank raises the rate in a boom and cuts it in a recession. The next phase is announced a round ahead with its odds, and forecasts can miss.</p><div class="ed-rows">${rows}</div>` : '<p>Steady economy: the bank rate stays put and nothing drifts demand.</p>'}
+    <p>Bank loans float: interest is charged at the rate on the day you pass Payday. ${spread > 0.001 ? `<b>You pay ${pct(e.myRate)}</b>: +${Math.round(spread * 100)} points because you look ${spread > 0.03 ? 'distressed' : 'stretched'}.` : `You pay the base rate (${pct(e.myRate)}). Riskier borrowers pay +${Math.round((R.spreads || {}).stretched * 100 || 2)} or +${Math.round((R.spreads || {}).distressed * 100 || 4)} points.`}${e.shock ? ` A rate ${e.shock > 0 ? 'hike' : 'cut'} card moved it ${Math.round(Math.abs(e.shock) * 100)} points until the phase changes.` : ''} The loan shark charges ${pct(R.sharkRate)} whatever happens.</p>
+  </div>`;
+}
 // a slim stock ticker under the top bar (tap it for the market)
 function tickerHtml(v) {
-  return `<div class="ticker"><span class="tk-label" data-cmd="guide" title="What is this?">RENT DEMAND</span>${v.fin.stocks.map((st) => {
+  return `<div class="ticker">${econLine(v, true)}<span class="tk-label" data-cmd="guide" title="What is this?">RENT DEMAND</span>${v.fin.stocks.map((st) => {
     const c = st.chg || 0; const up = c >= 0;
     return `<span class="tk ${c > 0.004 ? 'up' : c < -0.004 ? 'down' : 'flat'}" style="--g:${marketColor(v, st.key)}" data-cmd="mkt-focus" data-value="${st.key}" title="${esc(marketName(st.key))}: ${mood(st.demand)[0]}. ${esc(st.why || '')} Tap for details"><b>${esc(st.key === 'utility' ? 'UTIL' : st.key.toUpperCase())}</b> <i>${up ? '▲' : '▼'}${Math.abs(Math.round(c * 100))}%</i></span>`;
   }).join('')}</div>`;
@@ -842,8 +861,8 @@ function marketHtml(v, part = 'market') {
   // pay a loan down a bit at a time: payments clear the interest first, then shrink what the interest is charged on
   const payDown = (kind, loan) => [50, 100, 250].filter((a) => a < loan.owed).map((a) => btn(`PAY ${$m(a)}`, { type: 'repay', kind, amount: a }, 'small', me.money < a ? 'disabled' : '')).join('')
     + btn(`PAY ALL ${$m(loan.owed)}`, { type: 'repay', kind }, 'green small', me.money < loan.owed ? 'disabled' : '');
-  const loans = `<div class="loan bank"><div class="loan-head">${ic('bank')} <b>Bank loan</b><small>${pct(R.bankRate)} interest each Payday · due in ${R.bankTurns} turns · up to half your net worth</small></div>
-      ${bank ? `<div class="loan-owe">You owe <b>${$m(bank.owed)}</b> · due in <b>${bank.dueIn}</b> turn${bank.dueIn === 1 ? '' : 's'} · next interest <b>${$m(Math.round(bank.principal * R.bankRate))}</b></div>` : ''}
+  const loans = `<div class="loan bank"><div class="loan-head">${ic('bank')} <b>Bank loan</b><small>${pct(f.econ ? f.econ.myRate : R.bankRate)} interest each Payday right now (it floats with the economy) · due in ${R.bankTurns} turns · up to half your net worth</small></div>
+      ${bank ? `<div class="loan-owe">You owe <b>${$m(bank.owed)}</b> · due in <b>${bank.dueIn}</b> turn${bank.dueIn === 1 ? '' : 's'} · next interest <b>${$m(Math.round(bank.principal * (f.econ ? f.econ.myRate : R.bankRate)))}</b></div>` : ''}
       ${live ? `<div class="row">${borrow.map((a) => btn(`BORROW ${$m(a)}`, { type: 'loan', kind: 'bank', amount: a }, 'small')).join('')}${f.maxBank >= 50 && !borrow.includes(f.maxBank) ? btn(`MAX ${$m(f.maxBank)}`, { type: 'loan', kind: 'bank', amount: f.maxBank }, 'small') : ''}${!borrow.length && f.maxBank < 50 && !bank ? '<span class="small muted">The bank won\'t lend you anything right now.</span>' : ''}</div>${bank ? `<div class="row paydown">${payDown('bank', bank)}</div>` : ''}` : ''}</div>
     <div class="loan shark"><div class="loan-head">${ic('shark')} <b>Loan shark</b><small>Cash now, no questions. ${pct(R.sharkRate)} interest each Payday, due in ${R.sharkTurns} turns. Miss it: he takes your best street and you go to Jail.</small></div>
       ${shark ? `<div class="loan-owe danger">You owe <b>${$m(shark.owed)}</b> · due in <b>${shark.dueIn}</b> turn${shark.dueIn === 1 ? '' : 's'} · next interest <b>${$m(Math.round(shark.principal * R.sharkRate))}</b></div>` : ''}
@@ -866,10 +885,10 @@ function marketHtml(v, part = 'market') {
     const portfolio = `<div class="loan portfolio"><div class="loan-head">${ic('shares')} <b>Your portfolio</b><small>What your shares would sell for now, against what you paid, plus everything they've already made you.</small></div>
       ${held.length ? `<div class="pf-rows">${rows}</div>` : '<div class="small muted">No shares yet. Buy some in the Market.</div>'}
       <div class="pf-sum"><span>Held now <b>${$m(worthAll)}</b> <em class="${plAll >= 0 ? 'up' : 'down'}">${signed(plAll)}</em></span><span>Dividends <b class="up">${$m(f.earned || 0)}</b></span><span>From shares sold <b class="${(f.realised || 0) >= 0 ? 'up' : 'down'}">${signed(f.realised || 0)}</b></span><span class="pf-total">Total profit <b class="${total >= 0 ? 'up' : 'down'}">${signed(total)}</b></span>${owedAll ? `<span>Owed <b class="down">${$m(owedAll)}</b></span>` : ''}</div></div>`;
-    return `<div class="pc-title">${ic('bank')} LOANS &amp; PORTFOLIO <button class="btn tiny" data-cmd="guide">How it works</button></div>${portfolio}${loans}
+    return `<div class="pc-title">${ic('bank')} LOANS &amp; PORTFOLIO <button class="btn tiny" data-cmd="guide">How it works</button></div>${econLine(v)}${econDetails(v)}${portfolio}${loans}
       ${debtors ? `<div class="section-title">WHO OWES</div><div class="row">${debtors}</div>` : ''}`;
   }
-  return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>
+  return `<div class="pc-title">${ic('trend')} THE MARKET <button class="btn tiny" data-cmd="guide">How it works</button></div>${econLine(v)}${econDetails(v)}
     <p class="small muted mk-intro">A set lists when its owner completes it and takes it public. A share earns a cut of every rent paid there, and its price is roughly what it's expected to earn over the next ${R.priceRounds || 3} rounds. Demand, from Cold to Hot, sets the rent; the line under each name says what moved it.</p>
     <div class="mk-limits small">You hold <b>${f.held}</b>/${R.perPlayerTotal} shares · max ${R.perPlayerSet} per set · ${myTurn ? '<b class="up">your turn: you can buy</b>' : 'buy on your turn, sell any time'}</div>
     <div class="stocks">${stocks || '<p class="small muted">Nothing listed yet.</p>'}</div>
@@ -884,7 +903,8 @@ function guideHtml() {
     <div class="g-sec"><b>🔔 Public or private</b><p>Complete a colour set and you choose: <b>go public</b> (free; ${R.maxShares || 5} shares are listed and you get the money for the first ${R.ipoShares || 3}) or <b>go private</b> (${Math.round((R.privateCost || 1.05) * 100)}% of the set's value; no shares ever). Transit and utility shares trade from the start.</p></div>
     <div class="g-sec"><b>${ic('shares')} Shares</b><p>Buy on your own turn, sell any time: at most ${R.perPlayerSet || 3} per set and ${R.perPlayerTotal || 10} in all. Each share takes <b>8%</b> of every rent paid there, out of the owner's pocket: <b>10%</b> if the owner looks stretched, <b>12%</b> if distressed (cash short of the worst rent ahead). A broken-up set pays nothing, and neither does a mortgaged street: lenders come first. A share costs about what it's expected to pay over the next ${R.priceRounds || 3} rounds (from the rent there and how likely others are to land), never less than its floor, and each sold share makes the next dearer. The Market shows what a share earns per rent paid and what to expect next round; your Portfolio shows your total profit, shares already sold included.</p></div>
     <div class="g-sec"><b>${ic('worth')} Read the board</b><p>The Market shows each set's <i>landing chance</i> for next round, worked out from where every piece is. Buy before the traffic arrives, sell after the spike (you get ${Math.round(R.spread * 100)}% of the price). Mortgages pay on today's value: mortgage while a set is hot.</p></div>
-    <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Open Loans (bank button). Borrow up to half your net worth. ${Math.round(R.bankRate * 100)}% interest each time you pass Payday, due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
+    <div class="g-sec"><b>${ic('trend')} The economy</b><p>Unless the host picked a steady economy, it runs in a cycle: <b>Expansion → Boom → Slowdown → Recession</b>, a few rounds each. Booms lift demand on every set and make shares pricier, but the bank rate goes up (about 15%). Recessions pull demand down and make shares cheaper, and money is cheap (about 5%). The next phase is announced a round ahead with its odds ("a Boom is 70% likely"), and forecasts can miss. Buy shares before the recovery, pay loans down before a hike. Tap the Economy line for details.</p></div>
+    <div class="g-sec"><b>${ic('bank')} Bank loan</b><p>Open Loans (bank button). Borrow up to half your net worth. Interest is charged each time you pass Payday at the rate that day (it floats with the economy), plus 2 points if you look stretched or 4 if distressed. Due in ${R.bankTurns} turns. Can't pay? The bank takes your most valuable street.</p></div>
     <div class="g-sec"><b>${ic('shark')} Loan shark</b><p>Instant cash, no checks, ${Math.round(R.sharkRate * 100)}% interest each Payday, due in ${R.sharkTurns} turns. Miss it and he takes your best street <i>and</i> you go to Jail.</p></div>
     <div class="g-sec"><b>${ic('house')} Mortgages</b><p>A mortgaged street still charges rent. The bank collects it into the Tims Run pot.</p></div>
     <div class="g-sec"><b>${ic('frozen')} Market cards</b><p>The Surprise deck adds a CRA freeze on the richest player's best street, tax audits, market crashes, bull runs, bailouts and dividend days.</p></div>
@@ -1570,6 +1590,7 @@ document.addEventListener('click', async (e) => {
     case 'estate-who': state.drawer = val; renderDrawer(); break;
     case 'close': state.selected = null; state.tradeWith = null; state.guide = false; render(); break;
     case 'guide': state.guide = !state.guide; render(); break;
+    case 'econ': if (state.drawer !== 'market' && state.drawer !== 'loans') { state.drawer = 'market'; state.econOpen = true; } else state.econOpen = !state.econOpen; render(); break;
     case 'mkt-focus': {
       // a ticker tap opens the Market at that set's row and highlights it for a moment
       state.drawer = 'market'; state.mktFocus = val; render();

@@ -94,7 +94,11 @@ const jailCardIndex = (s) => { const k = (s.cards || CARDS).findIndex((c) => c.f
 const options = [
   { key: 'edition', label: 'Edition', default: 'classic', choices: [
     { value: 'classic', label: 'Classic' },
-    { value: 'finance', label: '6ix Finance Bro Edition: stocks, loans and market cards' },
+    { value: 'finance', label: '6ix Finance Bro Edition: stocks, loans and a boom-and-bust economy' },
+  ] },
+  { key: 'economy', label: 'Economy', default: 'cycle', showIf: { edition: 'finance' }, choices: [
+    { value: 'cycle', label: 'Business cycle: booms and recessions move rates and demand (announced a round ahead)' },
+    { value: 'steady', label: 'Steady: a fixed 10% bank rate, no cycle' },
   ] },
   { key: 'deckMode', label: 'Surprise deck', default: 'mix', choices: [
     { value: 'mix', label: 'Standard cards + your own' }, { value: 'custom', label: 'Only your own cards' },
@@ -188,11 +192,56 @@ const FIN = {
   bankRate: 0.1, bankTurns: 12, bankShare: 0.5,
   sharkRate: 0.3, sharkTurns: 8, sharkAmounts: [200, 400],
 };
+// The business cycle: Expansion -> Boom -> Slowdown -> Recession, a few rounds each. Each phase sets the bank
+// rate (the central bank raises it in a boom and cuts it in a recession), nudges demand on every set, and
+// moves investor mood (share prices). The next phase is announced a round ahead with an honest probability,
+// and the forecast can miss (the current phase then runs on). Over a full cycle the drifts cancel out.
+const ECON = {
+  expansion: { label: 'Expansion', rate: 0.1, drift: 0.01, mood: 1.05, next: 'boom', why: 'Expansion: spending is up, so every set heats up a little.', signal: 'Strong growth: a Boom' },
+  boom: { label: 'Boom', rate: 0.15, drift: 0.025, mood: 1.1, next: 'slowdown', why: 'Boom: money is everywhere and demand runs hot.', signal: 'The Bank of Canada hints the party is ending: a Slowdown' },
+  slowdown: { label: 'Slowdown', rate: 0.1, drift: -0.01, mood: 0.95, next: 'recession', why: 'Slowdown: spending is cooling across the board.', signal: 'The Bank of Canada signals rate cuts: a Recession' },
+  recession: { label: 'Recession', rate: 0.05, drift: -0.025, mood: 0.9, next: 'expansion', why: 'Recession: everyone is tightening their belts, so demand sags.', signal: 'Recovery signs: an Expansion' },
+};
+const ECON_SPREAD = { safe: 0, stretched: 0.02, distressed: 0.04 }; // riskier borrowers pay a little more (the shark doesn't care)
+function initEcon(mode) {
+  if (mode === 'steady') return { mode: 'steady', phase: null, left: 0, fc: null, shock: 0 };
+  // a random starting phase, so no game leans towards boom or bust on average
+  const phases = Object.keys(ECON);
+  return { mode: 'cycle', phase: phases[Math.floor(Math.random() * phases.length)], left: 3 + Math.floor(Math.random() * 3), fc: null, shock: 0 };
+}
+const econOn = (s) => !!(s.fin && s.fin.econ && s.fin.econ.mode === 'cycle');
+const baseRate = (s) => Math.max(0.02, (econOn(s) ? ECON[s.fin.econ.phase].rate : FIN.bankRate) + ((s.fin && s.fin.econ && s.fin.econ.shock) || 0));
+const bankRateFor = (s, pid) => Math.round((baseRate(s) + ECON_SPREAD[riskOf(s, pid)]) * 1000) / 1000;
+const econMood = (s) => (econOn(s) ? ECON[s.fin.econ.phase].mood : 1);
+// one round of the cycle: count down, announce the next phase a round ahead, then move (or miss)
+function econRound(s) {
+  if (!econOn(s)) return 0;
+  const e = s.fin.econ;
+  e.left -= 1;
+  if (e.left === 1 && !e.fc) {
+    const p = 0.6 + Math.floor(Math.random() * 6) * 0.05; // 60% to 85%
+    const to = ECON[e.phase].next;
+    e.fc = { to, p, hit: Math.random() < p };
+    log(s, `🏦 ${ECON[e.phase].signal} is ${Math.round(p * 100)}% likely next round.`);
+  }
+  if (e.left <= 0) {
+    if (!e.fc || e.fc.hit) {
+      const was = e.phase;
+      e.phase = ECON[e.phase].next; e.left = 3 + Math.floor(Math.random() * 3); e.shock = 0;
+      log(s, `${e.phase === 'boom' || e.phase === 'expansion' ? '📈' : '📉'} The economy moved from ${ECON[was].label} into ${ECON[e.phase].label}: the bank rate is now ${Math.round(baseRate(s) * 100)}%.`);
+    } else {
+      e.left = 2;
+      log(s, `🏦 The forecast missed: ${ECON[e.phase].label} carries on for now.`);
+    }
+    e.fc = null;
+  }
+  return ECON[e.phase].drift;
+}
 const FIN_CARDS = [
   { text: 'The CRA froze the richest player\'s best street. Its rent goes to the pot for a round.', fx: { seize: true } },
   { text: 'Tax audit! Pay 10% of your cash into the pot.', fx: { audit: 0.1 } },
-  { text: 'Market crash on Bay Street! Demand drops 30% everywhere.', fx: { market: -0.3 } },
-  { text: 'Bull run! Demand jumps 20% everywhere.', fx: { market: 0.2 } },
+  { text: 'Surprise rate cut! Bank loans are 3 points cheaper until the economy changes phase.', fx: { rateShock: -0.03 } },
+  { text: 'Surprise rate hike! Bank loans are 3 points dearer until the economy changes phase.', fx: { rateShock: 0.03 } },
   { text: 'Government bailout: the poorest player gets $150.', fx: { bailout: 150 } },
   { text: 'Dividend day: the bank pays every shareholder $10 a share.', fx: { dividendDay: 10 } },
 ];
@@ -205,7 +254,7 @@ function initFin() {
     const open = k === 'transit' || k === 'utility';
     stocks[k] = { start, price: start, demand: 1, flow: 0, holders: {}, hist: [1], status: open ? 'public' : 'none', ipoLeft: open ? 0 : FIN.ipoShares, ipoOwner: null };
   }
-  return { stocks, loans: {}, seized: null, paid: {}, earned: {}, realised: {}, ipo: null };
+  return { stocks, loans: {}, seized: null, paid: {}, earned: {}, realised: {}, ipo: null, econ: initEcon('cycle') };
 }
 // Games saved by an older version (station-only shares, or markets without the public/private status)
 // are brought up to date when they're loaded: loans and cash carry over, the share market starts afresh.
@@ -223,6 +272,7 @@ function upgradeFin(s) {
   for (const k of Object.keys(GROUPS)) if (!(old[k] && old[k].status) && marketSpaces(k).every((i) => s.owner[i] && s.owner[i] === s.owner[marketSpaces(k)[0]])) { stocks[k].status = 'public'; stocks[k].ipoOwner = s.owner[marketSpaces(k)[0]]; }
   s.fin.stocks = stocks;
   s.fin.paid = s.fin.paid || {}; s.fin.earned = s.fin.earned || {}; s.fin.loans = s.fin.loans || {}; s.fin.realised = s.fin.realised || {};
+  if (!s.fin.econ) s.fin.econ = initEcon('steady'); // games from before the cycle keep the fixed rate
   if (s.fin.ipo === undefined) s.fin.ipo = null;
   for (const k of MARKETS) if (s.fin.stocks[k].price == null) setDemand(s.fin.stocks[k], s.fin.stocks[k].demand || 1);
 }
@@ -293,7 +343,7 @@ const expectedDividends = (s, k, rounds) => marketSpaces(k).reduce((a, i) => a +
 // starting price moved by demand), and each share already sold makes the next one dearer.
 function sharePrice(s, k, out) {
   const st = s.fin.stocks[k];
-  return Math.max(st.start * st.demand, expectedDividends(s, k, FIN.priceRounds)) * FIN.priceStep ** (out == null ? sharesOut(st) : out);
+  return Math.max(st.start * st.demand, expectedDividends(s, k, FIN.priceRounds)) * econMood(s) * FIN.priceStep ** (out == null ? sharesOut(st) : out);
 }
 const heldBy = (s, pid) => MARKETS.reduce((a, k) => a + (s.fin.stocks[k].holders[pid] || 0), 0);
 // how exposed a player is: the worst rent they could land on next turn against the cash they hold
@@ -399,6 +449,8 @@ function liveWhy(s, st) {
 }
 function finRound(s) {
   if (!s.fin) return;
+  if (!s.fin.econ) s.fin.econ = initEcon('steady');
+  const drift = econRound(s);
   // traffic is measured against the board average, not against the other markets, so the whole board
   // isn't pushed below normal when pieces bunch up
   const f = Object.fromEntries(MARKETS.map((k) => [k, forecast(s, k) / marketSpaces(k).length]));
@@ -410,7 +462,7 @@ function finRound(s) {
     const revert = (1 - d) * FIN.revert;
     const flow = st.flow * FIN.flowK;
     const traffic = (Math.min(2.5, f[k] / avg) - 1) * FIN.trafficK;
-    d += revert + flow + traffic;
+    d += revert + flow + traffic + drift;
     setDemand(st, d);
     st.flow = 0;
     // how much of the traffic comes from players sitting in Jail (they all leave by the same few squares)
@@ -418,6 +470,7 @@ function finRound(s) {
     const fromJail = traffic > 0 && jailed > forecast(s, k) * 0.4;
     const parts = [
       ...tradeParts(s, st, flow),
+      ...(drift ? [{ d: drift, t: ECON[s.fin.econ.phase].why }] : []),
       { d: revert, t: revert < 0 ? 'The hype is fading back towards normal.' : 'Bouncing back towards normal after a dip.' },
       { d: traffic, t: traffic > 0 ? (fromJail ? 'Players leaving Jail roll right past here: more landings, more rent.' : 'Pieces are heading this way: more landings mean more rent.') : 'Few pieces are close: fewer landings expected soon.' },
     ];
@@ -431,7 +484,7 @@ function finRound(s) {
 function accrueInterest(s, p) {
   const L = s.fin && s.fin.loans[p.id];
   if (!L) return;
-  for (const [kind, rate, who] of [['bank', FIN.bankRate, 'the bank'], ['shark', FIN.sharkRate, 'the loan shark']]) {
+  for (const [kind, rate, who] of [['bank', bankRateFor(s, p.id), 'the bank'], ['shark', FIN.sharkRate, 'the loan shark']]) {
     if (!L[kind]) continue;
     const add = Math.round(L[kind].principal * rate);
     L[kind].owed += add;
@@ -539,9 +592,10 @@ function finAction(s, pid, act) {
       assert(amount >= 50, 'Borrow at least $50.');
       assert(amount <= max, max ? `The bank will lend you up to ${money(max)} more.` : 'The bank won\'t lend you any more right now.');
       if (L.bank) { L.bank.principal += amount; L.bank.owed += amount; } else L.bank = { principal: amount, owed: amount, due: (me.turns || 0) + FIN.bankTurns };
+      L.bank.taken = me.turns || 0;
       me.money += amount;
       cashEv(s, null, pid, amount, 'a bank loan', '🏦');
-      log(s, `🏦 ${nm(s, pid)} borrowed ${money(amount)} from the bank (${FIN.bankRate * 100}% interest every Payday).`);
+      log(s, `🏦 ${nm(s, pid)} borrowed ${money(amount)} from the bank (${Math.round(bankRateFor(s, pid) * 100)}% interest every Payday right now; the rate floats with the economy).`);
     }
     return;
   }
@@ -666,7 +720,7 @@ function init(players, settings = {}) {
     id: Math.random().toString(36).slice(2, 10),
     names: Object.fromEntries(players.map((p) => [p.id, p.name])),
     players: order.map((id, i) => ({ id, money: cash, pos: 0, jail: 0, jailCards: 0, bankrupt: false, turns: i === 0 ? 1 : 0, color: COLORS[i % COLORS.length] })),
-    fin: opts.edition === 'finance' ? initFin() : null,
+    fin: opts.edition === 'finance' ? { ...initFin(), econ: initEcon(opts.economy) } : null,
     owner: {}, houses: {}, mortgaged: {},
     cards: buildCards(opts),
     deck: null,
@@ -803,6 +857,7 @@ function drawCard(s, p, dice) {
     const best = rich && SPACES.map((_, i) => i).filter((i) => s.owner[i] === rich.id && !s.mortgaged[i]).sort((a, b) => rentFor(s, b, 7) - rentFor(s, a, 7))[0];
     if (best != null && s.fin) { s.fin.seized = { i: best, until: (s.round || 1) + 1 }; log(s, `🏛️ The CRA froze ${SPACES[best].name} (${nm(s, rich.id)}): its rent goes to the pot until next round.`); } else log(s, 'Nothing to freeze this time.');
   } else if (fx.audit) charge(s, p.id, null, Math.floor(p.money * fx.audit), 'a tax audit', true);
+  else if (fx.rateShock && s.fin) { s.fin.econ.shock = (s.fin.econ.shock || 0) + fx.rateShock; log(s, `🏦 The bank rate is now ${Math.round(baseRate(s) * 100)}%.`); }
   else if (fx.market && s.fin) { MARKETS.forEach((k) => { const st = s.fin.stocks[k]; const d0 = st.demand; setDemand(st, st.demand * (1 + fx.market)); noteMove(st, { k: 'card', d: st.demand - d0 }); }); log(s, `${fx.market < 0 ? '📉' : '📈'} Every share price ${fx.market < 0 ? 'fell' : 'rose'} ${Math.abs(fx.market * 100)}%: demand and rents moved with it.`); }
   else if (fx.bailout) {
     const poor = s.players.filter((q) => !q.bankrupt).sort((a, b) => netWorth(s, a.id) - netWorth(s, b.id))[0];
@@ -1540,13 +1595,26 @@ function botAct(s, pid, ctx, level = 'normal') {
 // other pieces are most likely to land on next round.
 function botFinance(s, pid, me, cfg) {
   const L = s.fin.loans[pid];
-  if (L) for (const kind of ['shark', 'bank']) if (L[kind] && me.money - L[kind].owed >= cfg.reserve * 2) return { type: 'repay', kind };
+  const e = s.fin.econ || {};
+  const fc = econOn(s) && e.fc;
+  // dear money (a boom, or a hike on the way): pay loans back sooner
+  const dear = econOn(s) && (baseRate(s) >= 0.12 || (fc && ECON[fc.to].rate > baseRate(s)));
+  if (L) for (const kind of ['shark', 'bank']) if (L[kind] && L[kind].taken !== me.turns && me.money - L[kind].owed >= cfg.reserve * (dear ? 1 : 2)) return { type: 'repay', kind };
+  // cheap money: borrow to build on a complete set when cash is what's holding it back
+  if (econOn(s) && baseRate(s) <= 0.1 && !(L && L.shark) && (!L || !L.bank || (L.bank.principal < 400 && L.bank.taken !== me.turns)) && !dear) {
+    const sup = supply(s);
+    const canBuild = (k) => { const low = Math.min(...groupSpaces(k).map((j) => s.houses[j] || 0)); return low < 5 && (!(s.rules && s.rules.limited) || (low < 4 ? sup.houses > 0 : sup.hotels > 0)); };
+    const g = Object.keys(GROUPS).find((k) => ownsSet(s, pid, k) && groupSpaces(k).every((j) => !s.mortgaged[j]) && canBuild(k));
+    if (g && me.money < GROUPS[g].house + cfg.reserve * cfg.build && maxBankLoan(s, pid) >= 250 && GROUPS[g].house * 3 <= 600) return { type: 'loan', kind: 'bank', amount: 250 };
+  }
   if (me.mktTurn === me.turns || s.turn.pid !== pid) return null; // one trade per turn, on its own turn
   for (const k of MARKETS) {
     const st = s.fin.stocks[k];
     const have = st.holders[pid] || 0;
     // take profits when a set is hot, get out when it broke up or its traffic dried up
     if (have && (st.demand >= 1.55 || !paying(s, k) || (st.demand > 1.15 && forecast(s, k) < 0.15))) return { type: 'sellShares', market: k, n: have };
+    // a downturn is announced: take profits on hot sets before the mood turns
+    if (have && fc && ECON[fc.to].mood < econMood(s) && fc.p >= 0.7 && st.demand >= 1.1) return { type: 'sellShares', market: k, n: have };
   }
   if (heldBy(s, pid) >= FIN.perPlayerTotal) return null;
   const canBuy = (k) => { const st = s.fin.stocks[k]; return st.status === 'public' && paying(s, k) && sharesOut(st) < FIN.maxShares && (st.holders[pid] || 0) < FIN.perPlayerSet; };
@@ -1560,7 +1628,7 @@ function botFinance(s, pid, me, cfg) {
   // a share bought now and sold later gets back about 78% of its price, so the dividends over the time it's
   // held (about 8 rounds) have to cover the rest with room to spare
   const pick = MARKETS.filter(canBuy).map((k) => ({ k, price: sharePrice(s, k), ret: expectedDividends(s, k, 8) }))
-    .filter((x) => x.ret > x.price * 0.45 && me.money - x.price > cfg.reserve * 2.5).sort((a, b) => b.ret / b.price - a.ret / a.price)[0];
+    .filter((x) => x.ret > x.price * (fc && ECON[fc.to].mood > econMood(s) ? 0.35 : fc && ECON[fc.to].mood < econMood(s) ? 0.6 : 0.45) && me.money - x.price > cfg.reserve * 2.5).sort((a, b) => b.ret / b.price - a.ret / a.price)[0];
   if (pick) return { type: 'buyShares', market: pick.k, n: 1 };
   return null;
 }
@@ -1624,8 +1692,9 @@ function view(s, pid) {
       paid: (s.fin.paid || {})[pid] || {},
       earned: (s.fin.earned || {})[pid] || 0,
       realised: (s.fin.realised || {})[pid] || 0,
+      econ: (() => { const e = s.fin.econ || { mode: 'steady' }; return { on: econOn(s), phase: e.phase, label: e.phase ? ECON[e.phase].label : 'Steady', rate: baseRate(s), myRate: P(s, pid) ? bankRateFor(s, pid) : baseRate(s), next: e.fc ? { to: e.fc.to, label: ECON[e.fc.to].label, p: e.fc.p } : null, shock: e.shock || 0, phases: econOn(s) ? Object.fromEntries(Object.entries(ECON).map(([k, x]) => [k, { label: x.label, rate: x.rate }])) : null }; })(),
       maxBank: P(s, pid) ? maxBankLoan(s, pid) : 0,
-      rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: FIN.bankRate, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, premium: FIN.rentPremium, priceRounds: FIN.priceRounds, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
+      rules: { perPlayerSet: FIN.perPlayerSet, perPlayerTotal: FIN.perPlayerTotal, privateCost: FIN.privateCost, ipoShares: FIN.ipoShares, cuts: [FIN.cutSafe, FIN.cutStretched, FIN.cutDistressed], maxShares: FIN.maxShares, bankRate: baseRate(s), spreads: ECON_SPREAD, bankTurns: FIN.bankTurns, sharkRate: FIN.sharkRate, sharkTurns: FIN.sharkTurns, sharkAmounts: FIN.sharkAmounts, rentCut: FIN.rentCut, premium: FIN.rentPremium, priceRounds: FIN.priceRounds, spread: FIN.spread, minD: FIN.minD, maxD: FIN.maxD },
       values: s.fin ? Object.fromEntries(SPACES.map((sp, i) => (sp.price ? [i, { value: valueOf(s, i), mortgage: mortgageValue(s, i), unmortgage: unmortgageCost(s, i) }] : null)).filter(Boolean)) : null,
     } : null,
     over: s.over,
@@ -1651,5 +1720,5 @@ module.exports = {
   botPause,
   // exported for tests
   SPACES, GROUPS, CARDS, rentFor, netWorth, parseCustomCards, MARKETS, FIN, landChance, finRound, marketOf,
-  forecast, AVG_LAND, sharePrice, expectedDividends, payingLandings, marketSpaces,
+  forecast, AVG_LAND, ECON, bankRateFor, baseRate, sharePrice, expectedDividends, payingLandings, marketSpaces,
 };

@@ -915,3 +915,27 @@ tr.live-head .lh-why { margin-top: 3px; font-size: 11.5px; font-weight: 500; col
 }
 .pf-sum .pf-total { flex-basis: 100%; font-size: 13.5px; color: #e6eaf4; font-weight: 700; }
 .pf-sum .pf-total b { font-size: 15px; }
+
+/* ---- the economy line (phase, bank rate, what's signalled next) ---- */
+.econ-line { --e: #9aa3b8; display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05);
+  color: #dfe4f0; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; min-height: 36px; flex-wrap: wrap; }
+.econ-line:hover { background: rgba(255,255,255,.09); }
+.econ-line b { color: #fff; font-family: Montserrat, sans-serif; font-weight: 800; }
+.econ-line .en { color: var(--muted); margin-left: auto; } .econ-line .en b { color: #fff; font-family: inherit; }
+.eco-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--e); box-shadow: 0 0 8px var(--e); display: inline-block; }
+.expansion { --e: #4ee28f; } .boom { --e: #ffb648; } .slowdown { --e: #ffe066; } .recession { --e: #ff6b6b; } .steady { --e: #9aa3b8; }
+.econ-line.compact { width: auto; min-height: 0; padding: 1px 8px; border-radius: 6px; font-size: 10.5px; gap: 5px; margin-right: 8px; flex-wrap: nowrap; white-space: nowrap; background: rgba(255,255,255,.06); }
+.econ-line.compact .eco-dot { width: 7px; height: 7px; }
+.econ-details { font-size: 12px; line-height: 1.45; color: #cfd5e4; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.25); }
+.econ-details p { margin: 0 0 6px; }
+.ed-rows { display: grid; gap: 3px; margin: 4px 0 8px; }
+.ed-row { display: grid; grid-template-columns: 12px 80px 92px 1fr; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; }
+.ed-row.on { background: rgba(255,255,255,.08); } .ed-row b { color: #fff; } .ed-row small { color: var(--muted); }
+@media (max-width: 720px), (max-height: 560px) and (orientation: landscape) {
+  .econ-line { font-size: 12px; padding: 6px 9px; }
+  .ed-row { grid-template-columns: 12px 74px 1fr; } .ed-row small { grid-column: 2 / -1; }
+}
+/* the ticker scrolls sideways when it's longer than the space (nothing hidden off the end) */
+.ticker { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; }
+.ticker::-webkit-scrollbar { display: none; }
+.ticker > * { flex: none; }
