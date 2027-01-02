@@ -78,3 +78,21 @@ What the baseline already says:
 
 Phase 1 items 2–5, the Phase 2 cycle with announced probabilities, the Phase 3 value panel and
 verdict, the transfer tax into the pot, and Phase 5 staying optional.
+
+## Results (400 bot games per row unless noted; `node scripts/tycoon-balance.js`)
+
+| | 4p median / mean | 6p median / mean | strategic bot win rate (4p) | last at halfway won |
+|---|---|---|---|---|
+| Before (no bot trading) Classic | 46 / 71 | 78 / 105 | 23% | 1–7% |
+| Before Finance | 49 / 75 | 95 / 115 | 25% | 1–5% |
+| Phase 1 Finance | 50 / 75 | 102 / 120 | 28% | 1–5% |
+| Phase 2 Finance (cycle) | 50 / 77 | 99 / 116 | 28% (27% steady) | 1–4% |
+| Phase 3+ Classic (bots trade) | 37 / 39 | 38 / 42 | 59% | 5–12% |
+| Phase 3+ Finance (bots trade) | 35 / 37 | 36 / 39 | 66% | 7–10% |
+
+- Bots trading is the biggest change: about 4–5 trades a game, and games are about half as long in
+  both editions. Finance is now as long as or shorter than Classic.
+- Every option was also run on its own (200 games): buyouts, transit sets, inflation, shorts and fire
+  sales each leave the mean between 36 and 42 rounds. None slows the game.
+- Caveat: the skill numbers overstate game skill, because the simple bots never propose trades.
+  Demand averages ×1.01–1.02 with trading, slightly above the ×1.00 target.

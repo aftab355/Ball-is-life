@@ -927,3 +927,45 @@ test('transit sets: airports and rail are 2-stop sets with Terminal and Express 
   const c = setup(2).s; c.owner[bb] = a; c.owner[pe] = a;
   assert.strictEqual(g.rentFor(c, bb, 7), 50);
 });
+
+test('phase 5: inflation lifts rents and building costs at each Payday, and unbuilt expensive streets pay property tax', () => {
+  const { s } = setup(2, { inflation: 'on' });
+  const [a] = s.players.map((p) => p.id);
+  const bp = idx('The Bridle Path'); s.owner[bp] = a;
+  const r0 = g.rentFor(s, bp, 7); const pot0 = s.pot; const m0 = P(s, a).money;
+  P(s, a).pos = 30; s.turn = { ...s.turn, pid: a, stage: 'roll' };
+  withDice([1, 2], () => roll(s, a, { now: 0, present: new Set(s.players.map((p) => p.id)) }));
+  assert.ok(s.infl > 1, 'Payday created money');
+  assert.ok(g.rentFor(s, bp, 7) >= r0);
+  assert.strictEqual(s.pot - pot0, Math.round(400 * 0.02), '2% tax on the unbuilt $400 street, into the pot');
+  assert.ok(P(s, a).money < m0 + 200);
+});
+
+test('phase 5: shorts pay the dividends, count against net worth, and get a margin call', () => {
+  const { ctx, s } = setup(2, { edition: 'finance', economy: 'steady', shorts: 'on' });
+  const [a, b] = s.players.map((p) => p.id);
+  const w0 = g.netWorth(s, a);
+  asTurn(s, a, () => g.action(s, a, { type: 'short', market: 'transit' }, ctx));
+  assert.strictEqual(s.fin.shorts[a].transit.n, 1);
+  assert.ok(g.netWorth(s, a) <= w0, 'a short is a liability, not free money');
+  asTurn(s, a, () => g.action(s, a, { type: 'short', market: 'transit' }, ctx));
+  assert.throws(() => asTurn(s, a, () => g.action(s, a, { type: 'short', market: 'transit' }, ctx)), /At most 2/);
+  P(s, a).money = 1; g.finRound(s);
+  assert.ok(!s.fin.shorts[a].transit, 'margin call closed it');
+  assert.throws(() => asTurn(s, b, () => g.action(setup(2, { edition: 'finance' }).s, b, { type: 'short', market: 'transit' }, ctx)));
+});
+
+test('phase 5: a bankrupt player\'s streets go to a fire-sale auction between turns', () => {
+  const { ctx, s } = setup(3, { fireSale: 'auction' });
+  const [a, b] = s.players.map((p) => p.id);
+  const hp = idx('High Park'); s.owner[hp] = b;
+  s.turn = { ...s.turn, pid: a, stage: 'roll' };
+  s.debts.push({ pid: b, to: null, amount: 99999, why: 'a test', toPot: false });
+  g.action(s, b, { type: 'bankrupt' }, ctx);
+  assert.ok(!s.owner[hp]);
+  g.check(s, ctx);
+  assert.ok(s.auction && s.auction.space === hp && s.auction.fire);
+  assert.throws(() => g.action(s, a, { type: 'roll' }, ctx));
+  g.check(s, { ...ctx, now: ctx.now + 60000 });
+  assert.strictEqual(s.turn.stage, 'roll', 'the turn carries on after the sale');
+});
